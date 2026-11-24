@@ -43,7 +43,7 @@ import {
   TagListItem,
 } from '../../api/apiSchemas';
 import {timeLimitLabel, useConstraintsForTags} from '../../constraints';
-import accessConfig, {requireDescriptions} from '../../config/accessConfig';
+import accessConfig, {defaultRequestAccessTime, requireDescriptions} from '../../config/accessConfig';
 import {requestErrorMessage} from '../../helpers';
 
 dayjs.extend(IsSameOrBefore);
@@ -131,7 +131,7 @@ function CreateRequestContainer(props: CreateRequestContainerProps) {
   const [tagSearchInput, setTagSearchInput] = React.useState('');
   const [nameInput, setNameInput] = React.useState('');
   const [selectedTags, setSelectedTags] = React.useState<Array<TagListItem>>([]);
-  const [ownershipUntil, setOwnershipUntil] = React.useState(accessConfig.DEFAULT_ACCESS_TIME);
+  const [ownershipUntil, setOwnershipUntil] = React.useState(defaultRequestAccessTime(true));
   const [membershipUntil, setMembershipUntil] = React.useState(accessConfig.DEFAULT_ACCESS_TIME);
   const [ownerUsers, setOwnerUsers] = React.useState<OktaUserSummary[]>([]);
   const [ownerRoles, setOwnerRoles] = React.useState<RoleOption[]>([]);
@@ -307,7 +307,7 @@ function CreateRequestContainer(props: CreateRequestContainerProps) {
 
   return (
     <FormContainer<CreateGroupRequestForm>
-      defaultValues={{type: 'okta_group', ownershipUntil: '1209600', membershipUntil: '1209600'}}
+      defaultValues={{type: 'okta_group', ownershipUntil: defaultRequestAccessTime(true), membershipUntil: '1209600'}}
       onSuccess={(formData) => submit(formData)}>
       <DialogTitle> Create Group Request</DialogTitle>
       <DialogContent>
