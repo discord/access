@@ -114,6 +114,27 @@ make ruff            # ruff check + ruff format --check
 make ty              # ty check (type checking)
 ```
 
+## Screenshots
+
+`npm run screenshots` captures the main pages at phone (375px), tablet (768px) and desktop (1280px) widths, for reviewing layout changes. It recreates a local SQLite database with fake data from [scripts/screenshots/seed.py](scripts/screenshots/seed.py), builds the production frontend, serves it from FastAPI on port 6070 (see [scripts/screenshots/serve.sh](scripts/screenshots/serve.sh)), and saves one PNG per page and width to `e2e/screenshots/<width>/<page>.png`. Okta is never contacted, and your own `.env` is not read.
+
+```
+npm install
+npx playwright install chromium   # once
+npm run screenshots
+```
+
+The pages are listed in [e2e/screenshots.spec.ts](e2e/screenshots.spec.ts). The run fails if a page shows an error or "Not Found". You are signed in as the seeded admin, `avery.admin@example.com`.
+
+Options (environment variables):
+
+- `SCREENSHOTS_DIR`: where to write the PNGs, for example to keep a "before" set when comparing a change.
+- `SCREENSHOTS_PORT`: port for the screenshot server (default `6070`).
+- `SCREENSHOTS_SKIP_BUILD=1`: reuse the existing `build/` directory.
+- `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`: use another Chromium if Playwright's own can't run on your machine.
+
+Pass Playwright options after `--`, for example `npm run screenshots -- --project=375 -g requests`.
+
 ## Production Setup
 
 Create a `.env.production` file in the repo root with the following variables. Access supports running against PostgreSQL 14 and above.

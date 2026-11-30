@@ -32,7 +32,8 @@
     "build": "env-cmd -f .env.production -- vite build",
     "preview": "vite preview",
     "test": "vitest",
-    "typecheck": "tsc --noEmit --project .",
+    "screenshots": "playwright test",
+    "typecheck": "tsc --noEmit --project . && tsc --noEmit --project e2e",
     "lint": "eslint .",
     "check:engines": "node scripts/check-node-engines.js",
     "prepare": "husky"
@@ -63,6 +64,7 @@
     "@eslint/js": "^10.0.1",
     "@openapi-codegen/cli": "^3.1.0",
     "@openapi-codegen/typescript": "^11.1.0",
+    "@playwright/test": "^1.65.1",
     "@sentry/vite-plugin": "^4.9.1",
     "@tanstack/eslint-plugin-query": "^5.107.1",
     "@testing-library/dom": "^10.4.2",
