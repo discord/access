@@ -7,6 +7,7 @@ one. Reads are open to every authenticated user.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -18,12 +19,20 @@ from api.auth.dependencies import CurrentRequester, CurrentUserId
 from api.auth.permissions import is_access_admin
 from api.database import DbSession
 from api.models import AccessRequestStatus, AppRequest, OktaUser
+from api.models.request_reviewers import is_assigned_reviewer
 from api.operations import ApproveAppRequest, CreateAppRequest, RejectAppRequest
+from api.operations._ending_at import KEEP, Keep
 from api.pagination import Page, validated
+from api.plugins.app_group_lifecycle import (
+    AppGroupLifecyclePluginFilteringError,
+    raise_http_for_plugin_filtering_error,
+)
 from api.routers._eager import service_principal_options
 from api.routers._fan_out import defer_fan_out
 from api.routers._named_principals import attach_named_principals
 from api.routers._requests import filter_by_requester, join_requester_for_search, withdraw_prior_requests
+from api.routers._reviewers import request_reviewers_response
+from api.schemas import RequestReviewers
 from api.schemas.app_requests import (
     AppRequestDetail,
     CreateAppRequestBody,
@@ -35,6 +44,7 @@ router = APIRouter(prefix="/api/app-requests", tags=["app-requests"], dependenci
 
 
 def _load_options() -> tuple:
+    """Eager-load the requester and resolver, user or service principal, that `AppRequestDetail` serializes."""
     return (
         joinedload(AppRequest.requester),
         joinedload(AppRequest.requester_service_principal).options(*service_principal_options()),
@@ -44,27 +54,24 @@ def _load_options() -> tuple:
 
 
 async def _attach_named_principals(db: DbSession, details: Sequence[AppRequestDetail]) -> None:
+    """Fill each detail's `named_users` / `named_roles` from its owners group and initial app groups."""
     await attach_named_principals(
         db,
         details,
-        lambda d: [
-            *d.requested_owner_user_ids,
-            *(u for g in d.requested_app_groups for u in (*g.owner_user_ids, *g.member_user_ids)),
-        ],
-        lambda d: [
-            *d.requested_owner_role_ids,
-            *(r for g in d.requested_app_groups for r in (*g.owner_role_ids, *g.member_role_ids)),
-        ],
+        lambda d: [*d.requested_owners_group.user_ids, *(u for g in d.requested_app_groups for u in g.grants.user_ids)],
+        lambda d: [*d.requested_owners_group.role_ids, *(r for g in d.requested_app_groups for r in g.grants.role_ids)],
     )
 
 
 async def _load(db: DbSession, app_request_id: str) -> AppRequest | None:
+    """Load an app request with what its detail serializes."""
     return (
         await db.scalars(select(AppRequest).options(*_load_options()).where(AppRequest.id == app_request_id))
     ).first()
 
 
 async def _detail(db: DbSession, app_request_id: str) -> AppRequestDetail:
+    """Serialize an app request as committed, with the users and roles it names."""
     db.expire_all()
     app_request = await _load(db, app_request_id)
     assert app_request is not None
@@ -88,15 +95,15 @@ async def list_app_requests(
         stmt = filter_by_requester(stmt, AppRequest, q_args.requester_user_id, current_user_id)
 
     if q_args.assignee_user_id:
-        # "Requests I can resolve": Access admins resolve every app request, except their own.
+        # Requests whose assigned reviewers include the assignee.
         assignee_user_id = current_user_id if q_args.assignee_user_id == "@me" else q_args.assignee_user_id
         assignee = (
             await db.scalars(
                 select(OktaUser).where(or_(OktaUser.id == assignee_user_id, OktaUser.email.ilike(assignee_user_id)))
             )
         ).first()
-        if assignee is not None and await is_access_admin(db, assignee.id):
-            stmt = stmt.where(or_(AppRequest.requester_user_id.is_(None), AppRequest.requester_user_id != assignee.id))
+        if assignee is not None:
+            stmt = stmt.where(is_assigned_reviewer(AppRequest, assignee.id))
         else:
             stmt = stmt.where(false())
 
@@ -132,6 +139,22 @@ async def get_app_request(app_request_id: str, db: DbSession, current_user_id: C
     return await _detail(db, app_request_id)
 
 
+@router.get("/{app_request_id}/reviewers", name="app_request_reviewers")
+async def get_app_request_reviewers(
+    app_request_id: str, db: DbSession, current_user_id: CurrentUserId
+) -> RequestReviewers:
+    """Eligible reviewers of an app request by owner level, nearest first; the first level is assigned."""
+    request = await db.get(AppRequest, app_request_id)
+    if request is None:
+        raise HTTPException(404, "Not Found")
+    return await request_reviewers_response(request)
+
+
+def _ending_at_choice(body: ResolveAppRequestBody, field: str) -> datetime | None | Keep:
+    """The approver's end date from `body`: a date, None when sent as null (indefinite), or `KEEP` when omitted."""
+    return getattr(body, field) if field in body.model_fields_set else KEEP
+
+
 @router.post("", name="app_requests_create", status_code=201)
 async def post_app_request(
     body: CreateAppRequestBody,
@@ -144,14 +167,20 @@ async def post_app_request(
         requested_app_name=body.requested_app_name,
         requested_app_description=body.requested_app_description,
         requested_app_tags=body.requested_app_tags,
-        requested_owner_user_ids=body.requested_owner_user_ids,
-        requested_owner_role_ids=body.requested_owner_role_ids,
+        requested_owners_group=body.requested_owners_group,
         requested_app_groups=body.requested_app_groups,
         requested_ownership_ending_at=body.requested_ownership_ending_at,
         requested_membership_ending_at=body.requested_membership_ending_at,
+        requested_app_group_lifecycle_plugin=body.requested_app_group_lifecycle_plugin,
+        requested_plugin_data=body.requested_plugin_data,
         request_reason=body.request_reason or "",
+        access_reason=body.access_reason or "",
     )
-    await create.validate()
+    # An unknown plugin id is bad input (400); a misconfigured plugin is a server error (500).
+    try:
+        await create.validate()
+    except AppGroupLifecyclePluginFilteringError as e:
+        raise_http_for_plugin_filtering_error(e)
 
     # A retry replaces the requester's pending request for the same app name.
     await withdraw_prior_requests(
@@ -167,7 +196,10 @@ async def post_app_request(
         ).execute(),
     )
 
-    app_request = await create.execute()
+    try:
+        app_request = await create.execute()
+    except AppGroupLifecyclePluginFilteringError as e:
+        raise_http_for_plugin_filtering_error(e)
     return await _detail(db, app_request.id)
 
 
@@ -196,13 +228,16 @@ async def put_app_request(
     if body.approved:
         # A sent end date replaces the requested one for this approval, as on group
         # requests, without being saved onto the request should the approval fail.
-        await ApproveAppRequest(
-            app_request=app_request_id,
-            approver_user=current_user_id,
-            approval_reason=body.reason or "",
-            approver_ownership_ending_at=body.resolved_ownership_ending_at,
-            approver_membership_ending_at=body.resolved_membership_ending_at,
-        ).execute()
+        try:
+            await ApproveAppRequest(
+                app_request=app_request_id,
+                approver_user=current_user_id,
+                approval_reason=body.reason or "",
+                approver_ownership_ending_at=_ending_at_choice(body, "resolved_ownership_ending_at"),
+                approver_membership_ending_at=_ending_at_choice(body, "resolved_membership_ending_at"),
+            ).execute()
+        except AppGroupLifecyclePluginFilteringError as e:
+            raise_http_for_plugin_filtering_error(e)
     else:
         await RejectAppRequest(
             app_request=app_request_id,

@@ -53,6 +53,14 @@ async def apply_conditional_access(
 
 
 async def current_status(model: Any, request_id: str) -> AccessRequestStatus:
-    """Read a request's status from the database, bypassing any stale instance in the session."""
+    """Read a request's status from the database, bypassing any stale instance in the session.
+
+    Args:
+        model: The request model.
+        request_id: The request's id.
+
+    Returns:
+        The request's current status.
+    """
     status = (await db.session.scalars(select(model.status).where(model.id == request_id))).one()
     return status

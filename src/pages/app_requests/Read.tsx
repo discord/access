@@ -34,16 +34,17 @@ import IsSameOrBefore from 'dayjs/plugin/isSameOrBefore';
 import RelativeTime from 'dayjs/plugin/relativeTime';
 
 import {AppRequestByIdPutError, useAppRequestById, useAppRequestByIdPut} from '../../api/apiComponents';
-import {AppRequestDetail, ResolveAppRequestBody} from '../../api/apiSchemas';
+import {AppRequestDetail, NamedGrants, ResolveAppRequestBody} from '../../api/apiSchemas';
 import {useCurrentUser} from '../../authentication';
 import {canApproveAppRequest} from '../../authorization';
 import {timeLimitLabel, useConstraintsForTags} from '../../constraints';
 import ConstraintsUnavailableAlert from '../../components/ConstraintsUnavailableAlert';
 import DepartedPrincipalsWarning, {departedIds, departedLabel} from '../../components/DepartedPrincipalsWarning';
 import Loading from '../../components/Loading';
-import RequesterLink, {requesterName} from '../../components/RequesterLink';
+import PrincipalLink, {principalName} from '../../components/PrincipalLink';
 import {PrincipalChips, pickByIds} from '../../components/Principals';
-import {AccessEndingField, untilIdFor, useTagsByIds} from '../group_requests/Read';
+import {AccessEndingField, untilIdFor} from '../../components/AccessDuration';
+import {useTagsByIds} from '../../useTagsByIds';
 import ServicePrincipalOwners from '../../components/ServicePrincipalOwners';
 import ChangeTitle from '../../tab-title';
 import NotFound from '../NotFound';
@@ -166,9 +167,10 @@ export default function ReadAppRequest() {
   const tagConstraints = useConstraintsForTags(appRequest.requested_app_tags ?? []);
 
   const appGroups = appRequest.requested_app_groups ?? [];
-  const namesMembers = appGroups.some(
-    (group) => (group.member_user_ids ?? []).length > 0 || (group.member_role_ids ?? []).length > 0,
-  );
+  const ownersGroup = appRequest.requested_owners_group;
+  const hasMembers = (grants: NamedGrants | undefined) =>
+    (grants?.member_user_ids ?? []).length > 0 || (grants?.member_role_ids ?? []).length > 0;
+  const namesMembers = hasMembers(ownersGroup) || appGroups.some((group) => hasMembers(group.grants));
 
   const ownershipTimeLimit = tagConstraints.timeLimit(true);
   const membershipTimeLimit = tagConstraints.timeLimit(false);
@@ -184,19 +186,29 @@ export default function ReadAppRequest() {
 
   const appOwners: NamedPrincipals = {
     label: 'App owners',
-    userIds: appRequest.requested_owner_user_ids ?? [],
-    roleIds: appRequest.requested_owner_role_ids ?? [],
+    userIds: ownersGroup?.owner_user_ids ?? [],
+    roleIds: ownersGroup?.owner_role_ids ?? [],
+  };
+  const ownersGroupMembers: NamedPrincipals = {
+    label: 'Owners group members',
+    userIds: ownersGroup?.member_user_ids ?? [],
+    roleIds: ownersGroup?.member_role_ids ?? [],
   };
   const groupPrincipals = appGroups.map((group) => ({
     group,
-    owners: {label: 'Owners', userIds: group.owner_user_ids ?? [], roleIds: group.owner_role_ids ?? []},
-    members: {label: 'Members', userIds: group.member_user_ids ?? [], roleIds: group.member_role_ids ?? []},
+    owners: {label: 'Owners', userIds: group.grants?.owner_user_ids ?? [], roleIds: group.grants?.owner_role_ids ?? []},
+    members: {
+      label: 'Members',
+      userIds: group.grants?.member_user_ids ?? [],
+      roleIds: group.grants?.member_role_ids ?? [],
+    },
   }));
   const departedCount = (principals: NamedPrincipals) =>
     departedIds(principals.userIds, appRequest.named_users).length +
     departedIds(principals.roleIds, appRequest.named_roles).length;
   const departedPlaces = [
     {where: 'app owners', count: departedCount(appOwners)},
+    {where: 'owners group members', count: departedCount(ownersGroupMembers)},
     ...groupPrincipals.flatMap(({group, owners, members}) => [
       {where: `${group.name} owners`, count: departedCount(owners)},
       {where: `${group.name} members`, count: departedCount(members)},
@@ -262,7 +274,7 @@ export default function ReadAppRequest() {
     });
   };
 
-  const requesterDisplayName = requesterName(appRequest.requester, appRequest.requester_service_principal);
+  const requesterDisplayName = principalName(appRequest.requester, appRequest.requester_service_principal);
   const appName = appRequest.requested_app_name ?? 'Unknown App';
   const appLink = (
     <Link
@@ -333,7 +345,7 @@ export default function ReadAppRequest() {
               <Grid container>
                 <Grid sx={{textAlign: 'center', wordBreak: 'break-word'}} size={8}>
                   <Typography variant="h4">
-                    <RequesterLink
+                    <PrincipalLink
                       user={appRequest.requester}
                       servicePrincipal={appRequest.requester_service_principal}
                       fontWeight={500}
@@ -385,7 +397,7 @@ export default function ReadAppRequest() {
                   <Paper sx={{p: 2, my: 1}}>
                     <Typography variant="body1">
                       <b>
-                        <RequesterLink
+                        <PrincipalLink
                           user={appRequest.requester}
                           servicePrincipal={appRequest.requester_service_principal}
                           showEmail
@@ -398,6 +410,11 @@ export default function ReadAppRequest() {
                     <Typography variant="body2" sx={{pt: 1}}>
                       <b>Reason:</b> {appRequest.request_reason ? appRequest.request_reason : 'No reason given'}
                     </Typography>
+                    {appRequest.access_reason ? (
+                      <Typography variant="body2" sx={{pt: 1}}>
+                        <b>Access justification:</b> {appRequest.access_reason}
+                      </Typography>
+                    ) : null}
                   </Paper>
                   <Paper sx={{p: 2, mt: 1, mb: 0}}>
                     <Typography variant="h6" gutterBottom>
@@ -416,6 +433,9 @@ export default function ReadAppRequest() {
                       </Grid>
                       <Grid size={12}>
                         <PrincipalsLine {...appOwners} appRequest={appRequest} />
+                        {ownersGroupMembers.userIds.length + ownersGroupMembers.roleIds.length > 0 && (
+                          <PrincipalsLine {...ownersGroupMembers} appRequest={appRequest} />
+                        )}
                       </Grid>
                       {requestedTags.length > 0 && (
                         <Grid size={12}>
@@ -669,7 +689,7 @@ export default function ReadAppRequest() {
                       <Typography variant="body1">
                         {appRequest.resolver_service_principal != null ? (
                           <b>
-                            <RequesterLink servicePrincipal={appRequest.resolver_service_principal} />
+                            <PrincipalLink servicePrincipal={appRequest.resolver_service_principal} />
                           </b>
                         ) : appRequest.resolver == null ? (
                           <b>Access</b>

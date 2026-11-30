@@ -3,11 +3,13 @@ import logging
 from sqlalchemy import func, select
 
 from api.context import get_request_context
-from api.exceptions import ConflictError
+from api.exceptions import ConflictError, ResourceGoneError
 from api.extensions import db
 from api.models import AccessRequestStatus, AppRequest, OktaUser, ServicePrincipal
 from api.models.app_group import get_access_owners
+from api.models.request_reviewers import get_assigned_reviewers
 from api.operations._fan_out import defer_notification
+from api.operations._requesters import load_active_requester, split_requester
 from api.operations._service_principals import audit_ref
 from api.plugins import NotificationHook
 from api.schemas import AuditLogSchema, EventType
@@ -28,6 +30,7 @@ class RejectAppRequest:
         current_user_id: The rejecting user or service principal, or None.
 
     Raises:
+        ResourceGoneError: The request does not exist.
         ConflictError: The request is no longer pending.
     """
 
@@ -51,22 +54,21 @@ class RejectAppRequest:
         app_request = (
             await db.session.scalars(select(AppRequest).where(AppRequest.id == self.app_request_id).with_for_update())
         ).first()
-        assert app_request is not None
+        if app_request is None:
+            raise ResourceGoneError("App request not found")
         if app_request.status != AccessRequestStatus.PENDING or app_request.resolved_at is not None:
             raise ConflictError("App request is no longer pending")
 
-        rejecter: OktaUser | None = None
+        # The requester, while active, may withdraw its request; only Access admins reject others'.
+        acting = await load_active_requester(self.current_user_id)
+        rejecter, rejecter_service_principal = split_requester(acting)
         if self.current_user_id is not None:
-            if not app_request.is_requested_by(self.current_user_id):
-                rejecter = (
-                    await db.session.scalars(
-                        select(OktaUser).where(OktaUser.id == self.current_user_id).where(OktaUser.deleted_at.is_(None))
-                    )
-                ).first()
-                if rejecter is None or rejecter.id not in {u.id for u in await get_access_owners()}:
-                    return app_request
-            elif not ServicePrincipal.is_service_principal_id(self.current_user_id):
-                rejecter = await db.session.get(OktaUser, self.current_user_id)
+            if acting is None:
+                return app_request
+            if not app_request.is_requested_by(acting.id) and (
+                rejecter is None or rejecter.id not in {u.id for u in await get_access_owners()}
+            ):
+                return app_request
 
         requester_user = (
             await db.session.get(OktaUser, app_request.requester_user_id) if app_request.requester_user_id else None
@@ -96,15 +98,15 @@ class RejectAppRequest:
         app_request.status = AccessRequestStatus.REJECTED
         app_request.resolved_at = func.now()
         app_request.resolver_user_id = rejecter.id if rejecter else None
-        if ServicePrincipal.is_service_principal_id(self.current_user_id):
-            app_request.resolver_service_principal_id = self.current_user_id
+        if rejecter_service_principal is not None:
+            app_request.resolver_service_principal_id = rejecter_service_principal.id
         app_request.resolution_reason = self.rejection_reason
         await db.session.commit()
 
         # A service principal learns the outcome by polling the request, so only a
         # user requester is notified.
         if self.notify and requester_user is not None:
-            approvers = await get_access_owners()
+            approvers = await get_assigned_reviewers(app_request)
             await defer_notification(
                 db.session,
                 NotificationHook.ACCESS_APP_REQUEST_COMPLETED,

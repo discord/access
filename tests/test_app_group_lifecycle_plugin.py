@@ -4732,3 +4732,52 @@ async def test_delete_push_mapping_unlinks_without_deleting_target_by_default(mo
     await _push_ctx().delete_push_mapping(_OKTA_APP_ID, "map-1")
 
     delete.assert_called_once_with(appId=_OKTA_APP_ID, mappingId="map-1", deleteTargetGroup=False)
+
+
+class TestAppRequestPluginConfig:
+    """An app request carries the app's lifecycle plugin, validated as POST /api/apps validates it."""
+
+    @pytest.fixture(autouse=True)
+    def _mock_okta(self, mocker: MockerFixture) -> None:
+        from okta.models.group import Group as OktaGroupModel
+
+        mocker.patch.object(okta, "create_group", return_value=OktaGroupModel.from_dict({"id": "test-okta-id-ar"}))
+        mocker.patch.object(okta, "add_user_to_group")
+        mocker.patch.object(okta, "add_owner_to_group")
+
+    async def test_approval_applies_the_requested_plugin(
+        self, client: AsyncClient, db: Db, test_plugin: DummyPlugin, mock_user: Any
+    ) -> None:
+        from api.operations import CreateAppRequest
+        from tests.factories import OktaUserFactory
+
+        configuration = {"enabled": True, "category": "valid_id"}
+        ar = await CreateAppRequest(
+            requester=await OktaUserFactory.create_async(),
+            requested_app_name="Requested-Plugin",
+            requested_app_group_lifecycle_plugin=DummyPlugin.ID,
+            requested_plugin_data={DummyPlugin.ID: {"configuration": configuration}},
+        ).execute()
+
+        response = await client.put(f"/api/app-requests/{ar.id}", json={"approved": True})
+        assert response.status_code == 200, response.text
+        created = await db.session.get(App, response.json()["approved_app_id"])
+        assert created is not None
+        assert created.app_group_lifecycle_plugin == DummyPlugin.ID
+        assert created.plugin_data[DummyPlugin.ID]["configuration"] == configuration
+
+    async def test_request_validates_the_plugin(self, client: AsyncClient, db: Db, test_plugin: DummyPlugin) -> None:
+        response = await client.post(
+            "/api/app-requests",
+            json={
+                "requested_app_name": "Bad-Plugin",
+                "requested_app_group_lifecycle_plugin": DummyPlugin.ID,
+                "requested_plugin_data": {DummyPlugin.ID: {"configuration": {}}},
+            },
+        )
+        assert response.status_code == 400
+        response = await client.post(
+            "/api/app-requests",
+            json={"requested_app_name": "Unknown-Plugin", "requested_app_group_lifecycle_plugin": "nope"},
+        )
+        assert response.status_code == 400

@@ -667,6 +667,93 @@ export const useAppRequestByIdPut = (
   });
 };
 
+export type AppRequestReviewersPathParams = {
+  appRequestId: string;
+};
+
+export type AppRequestReviewersError = Fetcher.ErrorWrapper<{
+  status: Exclude<ClientErrorStatus | ServerErrorStatus, 200>;
+  payload: Schemas.ProblemDetail;
+}>;
+
+export type AppRequestReviewersVariables = {
+  pathParams: AppRequestReviewersPathParams;
+} & ApiContext['fetcherOptions'];
+
+/**
+ * Eligible reviewers of an app request by owner level, nearest first; the first level is assigned.
+ */
+export const fetchAppRequestReviewers = (variables: AppRequestReviewersVariables, signal?: AbortSignal) =>
+  apiFetch<Schemas.RequestReviewers, AppRequestReviewersError, undefined, {}, {}, AppRequestReviewersPathParams>({
+    url: '/api/app-requests/{appRequestId}/reviewers',
+    method: 'get',
+    ...variables,
+    signal,
+  });
+
+/**
+ * Eligible reviewers of an app request by owner level, nearest first; the first level is assigned.
+ */
+export function appRequestReviewersQuery(variables: AppRequestReviewersVariables): {
+  queryKey: reactQuery.QueryKey;
+  queryFn: (options: QueryFnOptions) => Promise<Schemas.RequestReviewers>;
+};
+
+export function appRequestReviewersQuery(variables: AppRequestReviewersVariables | reactQuery.SkipToken): {
+  queryKey: reactQuery.QueryKey;
+  queryFn: ((options: QueryFnOptions) => Promise<Schemas.RequestReviewers>) | reactQuery.SkipToken;
+};
+
+export function appRequestReviewersQuery(variables: AppRequestReviewersVariables | reactQuery.SkipToken) {
+  return {
+    queryKey: queryKeyFn({
+      path: '/api/app-requests/{appRequestId}/reviewers',
+      operationId: 'appRequestReviewers',
+      variables,
+    }),
+    queryFn:
+      variables === reactQuery.skipToken
+        ? reactQuery.skipToken
+        : ({signal}: QueryFnOptions) => fetchAppRequestReviewers(variables, signal),
+  };
+}
+
+/**
+ * Eligible reviewers of an app request by owner level, nearest first; the first level is assigned.
+ */
+export const useSuspenseAppRequestReviewers = <TData = Schemas.RequestReviewers>(
+  variables: AppRequestReviewersVariables,
+  options?: Omit<
+    reactQuery.UseQueryOptions<Schemas.RequestReviewers, AppRequestReviewersError, TData>,
+    'queryKey' | 'queryFn' | 'initialData'
+  >,
+) => {
+  const {queryOptions, fetcherOptions} = useApiContext(options);
+  return reactQuery.useSuspenseQuery<Schemas.RequestReviewers, AppRequestReviewersError, TData>({
+    ...appRequestReviewersQuery(deepMerge(fetcherOptions, variables)),
+    ...options,
+    ...queryOptions,
+  });
+};
+
+/**
+ * Eligible reviewers of an app request by owner level, nearest first; the first level is assigned.
+ */
+export const useAppRequestReviewers = <TData = Schemas.RequestReviewers>(
+  variables: AppRequestReviewersVariables | reactQuery.SkipToken,
+  options?: Omit<
+    reactQuery.UseQueryOptions<Schemas.RequestReviewers, AppRequestReviewersError, TData>,
+    'queryKey' | 'queryFn' | 'initialData'
+  >,
+) => {
+  const {queryOptions, fetcherOptions} = useApiContext(options);
+  return reactQuery.useQuery<Schemas.RequestReviewers, AppRequestReviewersError, TData>({
+    ...appRequestReviewersQuery(variables === reactQuery.skipToken ? variables : deepMerge(fetcherOptions, variables)),
+    ...options,
+    ...queryOptions,
+  });
+};
+
 export type AppsQueryParams = {
   q?: string | null;
   /**
@@ -4529,6 +4616,11 @@ export type QueryOperation =
       path: '/api/app-requests/{appRequestId}';
       operationId: 'appRequestById';
       variables: AppRequestByIdVariables | reactQuery.SkipToken;
+    }
+  | {
+      path: '/api/app-requests/{appRequestId}/reviewers';
+      operationId: 'appRequestReviewers';
+      variables: AppRequestReviewersVariables | reactQuery.SkipToken;
     }
   | {
       path: '/api/apps';

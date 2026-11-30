@@ -226,12 +226,13 @@ class _AuditAppRequestRef(BaseModel):
     id: str | None = None
     requested_app_name: str | None = None
     requested_app_tags: list[str] | None = None
-    requested_owner_user_ids: list[str] | None = None
-    requested_owner_role_ids: list[str] | None = None
+    requested_owners_group: NamedGrants | None = None
     requested_app_groups: list[dict[str, Any]] | None = None
     requested_ownership_ending_at: datetime | None = None
     requested_membership_ending_at: datetime | None = None
+    requested_app_group_lifecycle_plugin: str | None = None
     request_reason: str | None = None
+    access_reason: str | None = None
     resolved_ownership_ending_at: datetime | None = None
     resolved_membership_ending_at: datetime | None = None
     resolution_reason: str | None = None

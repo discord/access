@@ -27,7 +27,7 @@ import CreateAppRequest from './Create';
 import {useAppRequests} from '../../api/apiComponents';
 import {emptyTableRows, displayUserName, perPage} from '../../helpers';
 import TablePaginationActions from '../../components/actions/TablePaginationActions';
-import RequesterLink, {requesterName} from '../../components/RequesterLink';
+import PrincipalLink, {principalName} from '../../components/PrincipalLink';
 import TableTopBar, {TableTopBarAutocomplete} from '../../components/TableTopBar';
 import StatusFilter, {StatusFilterValue} from '../../components/StatusFilter';
 import {AppRequestDetail} from '../../api/apiSchemas';
@@ -160,7 +160,7 @@ export default function ListAppRequests() {
               (row: AppRequestDetail) =>
                 row.id +
                 ';' +
-                requesterName(row.requester, row.requester_service_principal) +
+                principalName(row.requester, row.requester_service_principal) +
                 ';' +
                 row.requested_app_name +
                 ';' +
@@ -235,11 +235,11 @@ export default function ListAppRequests() {
                   )}
                 </TableCell>
                 <TableCell>
-                  <RequesterLink user={row.requester} servicePrincipal={row.requester_service_principal} />
+                  <PrincipalLink user={row.requester} servicePrincipal={row.requester_service_principal} />
                 </TableCell>
                 <TableCell>
                   {row.resolver_service_principal != null ? (
-                    <RequesterLink servicePrincipal={row.resolver_service_principal} />
+                    <PrincipalLink servicePrincipal={row.resolver_service_principal} />
                   ) : row.resolver == null && row.status != 'PENDING' ? (
                     'Access'
                   ) : (row.resolver?.deleted_at ?? null) != null ? (

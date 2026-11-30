@@ -294,6 +294,9 @@ export type AppIdRef = {
   app_group_lifecycle_plugin?: string | null;
 };
 
+/**
+ * An app request as the app request routes return it.
+ */
 export type AppRequestDetail = {
   id: string;
   status: string;
@@ -303,15 +306,22 @@ export type AppRequestDetail = {
    */
   requested_app_description?: string | null;
   requested_app_tags?: string[];
-  requested_owner_user_ids?: string[];
-  requested_owner_role_ids?: string[];
+  requested_owners_group?: NamedGrants;
   requested_app_groups?: AppRequestGroup[];
   requested_ownership_ending_at?: string | null;
   requested_membership_ending_at?: string | null;
+  requested_app_group_lifecycle_plugin?: string | null;
+  requested_plugin_data?: {
+    [key: string]: any;
+  };
   /**
    * @default
    */
   request_reason?: string | null;
+  /**
+   * @default
+   */
+  access_reason?: string;
   resolved_ownership_ending_at?: string | null;
   resolved_membership_ending_at?: string | null;
   /**
@@ -345,10 +355,7 @@ export type AppRequestGroup = {
    * @default
    */
   description?: string;
-  owner_user_ids?: string[];
-  owner_role_ids?: string[];
-  member_user_ids?: string[];
-  member_role_ids?: string[];
+  grants?: NamedGrants;
 };
 
 export type AppSummary = {
@@ -461,9 +468,9 @@ export type CreateAppBody = {
 /**
  * Body for POST /api/app-requests.
  *
- * `requested_owner_*` name the app's owners, who own and are members of its
- * owners group. A user's request that names no owners makes the requester the
- * owner; a service principal's request must name one.
+ * `requested_owners_group` names the app's owners, who own its owners group,
+ * and any members of that group. A user's request that names no owners makes
+ * the requester the owner; a service principal's request must name one.
  */
 export type CreateAppRequestBody = {
   /**
@@ -477,15 +484,22 @@ export type CreateAppRequestBody = {
    */
   requested_app_description?: string;
   requested_app_tags?: string[];
-  requested_owner_user_ids?: string[];
-  requested_owner_role_ids?: string[];
+  requested_owners_group?: NamedGrants;
   requested_app_groups?: AppRequestGroup[];
   requested_ownership_ending_at?: string | null;
   requested_membership_ending_at?: string | null;
+  requested_app_group_lifecycle_plugin?: string | null;
+  requested_plugin_data?: {
+    [key: string]: any;
+  };
   /**
    * @default
    */
   request_reason?: string | null;
+  /**
+   * @default
+   */
+  access_reason?: string | null;
 };
 
 export type CreateRoleRequestBody = {
@@ -1259,8 +1273,8 @@ export type ResolveAccessRequestBody = {
 /**
  * Body for PUT /api/app-requests/{id}.
  *
- * Each end date, when sent, replaces the requested one on approval. The app's
- * tag limits still cap the result.
+ * Each end date, when sent, replaces the requested one on approval; sent as
+ * null, it approves indefinitely. The app's tag limits still cap the result.
  */
 export type ResolveAppRequestBody = {
   approved: boolean;

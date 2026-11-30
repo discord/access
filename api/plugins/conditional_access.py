@@ -107,8 +107,10 @@ class ConditionalAccessPluginSpec:
         ``requester`` is the user or service principal that filed the request; a
         service principal has no ``email``.
 
-        An approval creates the app with the owners, tags, and initial app groups
-        the request names, recorded with no resolver. The response's
+        An approval creates the app with the owners, owners group members, tags,
+        plugin, and initial app groups the request names, recorded with no
+        resolver. The app's owners own its owners group; members of that group
+        are named separately in ``requested_owners_group``. The response's
         ``ending_at`` caps the owner grants (including the app's owners) and
         ``membership_ending_at`` caps the member grants; neither can extend what
         the request asked for, and tag limits still apply. When the app can't be

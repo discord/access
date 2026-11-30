@@ -15,9 +15,7 @@ from api.models import AccessRequestStatus, OktaUser, ServicePrincipal
 def filter_by_requester(stmt: Select[Any], model: Any, value: str, current_user_id: str) -> Select[Any]:
     """Keep requests filed by `value`: "@me", or a user's id or email, or a service principal's id or display name."""
     if value == "@me":
-        return stmt.where(
-            or_(model.requester_user_id == current_user_id, model.requester_service_principal_id == current_user_id)
-        )
+        return stmt.where(model.is_requested_by(current_user_id))
     user = aliased(OktaUser)
     service_principal = aliased(ServicePrincipal)
     return (
@@ -25,9 +23,8 @@ def filter_by_requester(stmt: Select[Any], model: Any, value: str, current_user_
         .outerjoin(model.requester_service_principal.of_type(service_principal))
         .where(
             or_(
-                model.requester_user_id == value,
+                model.is_requested_by(value),
                 user.email.ilike(value),
-                model.requester_service_principal_id == value,
                 service_principal.display_name.ilike(value),
             )
         )
@@ -69,13 +66,10 @@ async def withdraw_prior_requests(
         same_target: Conditions matching a request for the same target.
         reject: Rejects one prior request.
     """
-    requester_column = (
-        model.requester_service_principal_id if isinstance(requester, ServicePrincipal) else model.requester_user_id
-    )
     priors = (
         await db.scalars(
             select(model)
-            .where(requester_column == requester.id)
+            .where(model.is_requested_by(requester.id))
             .where(*same_target)
             .where(model.status == AccessRequestStatus.PENDING)
             .where(model.resolved_at.is_(None))

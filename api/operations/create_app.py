@@ -26,11 +26,14 @@ async def owner_group_conflict(app_name: str) -> str | None:
     An app absorbs an existing group already named like its owners group. That
     is refused when the group has owners, since they would silently become the
     new app's owners.
+
+    Args:
+        app_name: The app's name.
+
+    Returns:
+        The reason the app can't be created, or None.
     """
-    owner_group_name = (
-        f"{AppGroup.APP_GROUP_NAME_PREFIX}{app_name}{AppGroup.APP_NAME_GROUP_NAME_SEPARATOR}"
-        f"{AppGroup.APP_OWNERS_GROUP_NAME_SUFFIX}"
-    )
+    owner_group_name = AppGroup.owners_group_name_for(app_name)
     poly_group = with_polymorphic(OktaGroup, [AppGroup, RoleGroup])
     existing_owner_group = (
         await db.session.scalars(
@@ -100,10 +103,8 @@ class CreateApp:
         self.owner_id = owner_id
         self.owner_role_ids = owner_role_ids
 
-        self.app_group_prefix = (
-            f"{AppGroup.APP_GROUP_NAME_PREFIX}{self.app.name}{AppGroup.APP_NAME_GROUP_NAME_SEPARATOR}"
-        )
-        self.owner_group_name = f"{self.app_group_prefix}{AppGroup.APP_OWNERS_GROUP_NAME_SUFFIX}"
+        self.app_group_prefix = AppGroup.prefix_for(self.app.name)
+        self.owner_group_name = AppGroup.owners_group_name_for(self.app.name)
         self.additional_app_groups = []
         if additional_app_groups is not None:
             for group in additional_app_groups:

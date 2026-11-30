@@ -713,6 +713,16 @@ class AppGroup(OktaGroup):
     APP_NAME_GROUP_NAME_SEPARATOR = "-"
     APP_OWNERS_GROUP_NAME_SUFFIX = "Owners"
 
+    @classmethod
+    def prefix_for(cls, app_name: str) -> str:
+        """The prefix every app group of the app named `app_name` carries, such as "App-Wiki-"."""
+        return f"{cls.APP_GROUP_NAME_PREFIX}{app_name}{cls.APP_NAME_GROUP_NAME_SEPARATOR}"
+
+    @classmethod
+    def owners_group_name_for(cls, app_name: str) -> str:
+        """The name of the owners group of the app named `app_name`, such as "App-Wiki-Owners"."""
+        return f"{cls.prefix_for(app_name)}{cls.APP_OWNERS_GROUP_NAME_SUFFIX}"
+
     __tablename__ = "app_group"
     id: Mapped[str] = mapped_column(Unicode(50), ForeignKey("okta_group.id"), primary_key=True)
 
@@ -1241,21 +1251,11 @@ class AppRequest(Base, RequestedByMixin):
         default=list,
         server_default="[]",
     )
-    # Owners of the app: owners and members of its owners group.
-    requested_owner_user_ids: Mapped[list[str]] = mapped_column(
-        mutable_json_type(dbtype=JSON().with_variant(JSONB, "postgresql"), nested=True),
-        nullable=False,
-        default=list,
-        server_default="[]",
+    # The app's owners, who own its owners group, and that group's members.
+    requested_owners_group: Mapped[NamedGrants] = mapped_column(
+        NamedGrantsType(), nullable=False, default=NamedGrants, server_default=_EMPTY_GRANTS
     )
-    requested_owner_role_ids: Mapped[list[str]] = mapped_column(
-        mutable_json_type(dbtype=JSON().with_variant(JSONB, "postgresql"), nested=True),
-        nullable=False,
-        default=list,
-        server_default="[]",
-    )
-    # Initial app groups, each {"name", "description", "owner_user_ids",
-    # "owner_role_ids", "member_user_ids", "member_role_ids"}.
+    # Initial app groups, each {"name", "description", "grants"}, with "grants" a `NamedGrants`.
     requested_app_groups: Mapped[list[dict[str, Any]]] = mapped_column(
         mutable_json_type(dbtype=JSON().with_variant(JSONB, "postgresql"), nested=True),
         nullable=False,
@@ -1265,7 +1265,17 @@ class AppRequest(Base, RequestedByMixin):
     # End dates for the owner grants (including the app's owners) and the member grants.
     requested_ownership_ending_at: Mapped[datetime | None] = mapped_column(NaiveUTCDateTime())
     requested_membership_ending_at: Mapped[datetime | None] = mapped_column(NaiveUTCDateTime())
+    # The app's group lifecycle plugin and its app-level config.
+    requested_app_group_lifecycle_plugin: Mapped[str | None] = mapped_column(Unicode(255))
+    requested_plugin_data: Mapped[dict[str, Any]] = mapped_column(
+        mutable_json_type(dbtype=JSON().with_variant(JSONB, "postgresql"), nested=True),
+        nullable=False,
+        default=dict,
+        server_default="{}",
+    )
     request_reason: Mapped[str] = mapped_column(Unicode(1024), nullable=False, default="")
+    # Why the named owners and members need their access; recorded as each grant's reason.
+    access_reason: Mapped[str] = mapped_column(Unicode(1024), nullable=False, default="", server_default="")
 
     resolver_user_id: Mapped[str | None] = mapped_column(Unicode(50), ForeignKey("okta_user.id"))
     # Set instead of `resolver_user_id` when a service principal withdraws its own request.
