@@ -60,7 +60,9 @@ def upgrade():
         as_array(),
     )
     op.execute(group_request.update().values(requested_grants=requester_owns))
-    op.execute(group_request.update().where(group_request.c.status == "APPROVED").values(resolved_grants=requester_owns))
+    op.execute(
+        group_request.update().where(group_request.c.status == "APPROVED").values(resolved_grants=requester_owns)
+    )
 
 
 def downgrade():
