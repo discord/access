@@ -19,6 +19,7 @@ from api.auth.permissions import is_access_admin, require_access_admin
 from api.database import DbSession
 from api.models import ServicePrincipal, ServicePrincipalOwner
 from api.operations import CreateServicePrincipal, DeleteServicePrincipal, ModifyServicePrincipal
+from api.operations._service_principals import load_active_service_principal
 from api.pagination import Page, validated
 from api.schemas import DeleteMessage
 from api.schemas.service_principals import (
@@ -32,6 +33,7 @@ router = APIRouter(prefix="/api/service-principals", tags=["service-principals"]
 
 
 def _load_options() -> tuple:
+    """Eager-load each principal's owners and the users and roles they name, for the list route."""
     return (
         selectinload(ServicePrincipal.owners).options(
             joinedload(ServicePrincipalOwner.active_user),
@@ -40,18 +42,8 @@ def _load_options() -> tuple:
     )
 
 
-async def _load(db: DbSession, service_principal_id: str) -> ServicePrincipal | None:
-    return (
-        await db.scalars(
-            select(ServicePrincipal)
-            .options(*_load_options())
-            .where(ServicePrincipal.id == service_principal_id)
-            .where(ServicePrincipal.deleted_at.is_(None))
-        )
-    ).first()
-
-
 def _detail(service_principal: ServicePrincipal, show_subject: bool) -> ServicePrincipalDetail:
+    """Serialize a service principal, hiding its subject unless `show_subject`."""
     detail = ServicePrincipalDetail.model_validate(service_principal, from_attributes=True)
     if not show_subject:
         detail.subject = None
@@ -72,10 +64,12 @@ async def list_service_principals(
     )
     show_subject = await is_access_admin(db, current_user_id)
     if q_args.q:
-        like = f"%{q_args.q}%"
-        clauses = [ServicePrincipal.id.like(f"{q_args.q}%"), ServicePrincipal.display_name.ilike(like)]
+        clauses = [
+            ServicePrincipal.id.startswith(q_args.q, autoescape=True),
+            ServicePrincipal.display_name.icontains(q_args.q, autoescape=True),
+        ]
         if show_subject:
-            clauses.append(ServicePrincipal.subject.ilike(like))
+            clauses.append(ServicePrincipal.subject.icontains(q_args.q, autoescape=True))
         stmt = stmt.where(or_(*clauses))
     page = await apaginate(db, stmt, transformer=validated(ServicePrincipalDetail))
     if not show_subject:
@@ -88,7 +82,7 @@ async def list_service_principals(
 async def get_service_principal(
     service_principal_id: str, db: DbSession, current_user_id: CurrentUserId
 ) -> ServicePrincipalDetail:
-    service_principal = await _load(db, service_principal_id)
+    service_principal = await load_active_service_principal(service_principal_id)
     if service_principal is None:
         raise HTTPException(404, "Not Found")
     return _detail(service_principal, await is_access_admin(db, current_user_id))
@@ -103,17 +97,14 @@ async def post_service_principal(
 ) -> ServicePrincipalDetail:
     created = await CreateServicePrincipal(
         display_name=body.display_name,
+        description=body.description,
         provider=body.provider,
         subject=body.subject,
         owner_user_ids=body.owner_user_ids,
         owner_role_ids=body.owner_role_ids,
         current_user_id=current_user_id,
     ).execute()
-    created_id = created.id
-    db.expire_all()
-    refreshed = await _load(db, created_id)
-    assert refreshed is not None
-    return _detail(refreshed, show_subject=True)
+    return _detail(created, show_subject=True)
 
 
 @router.put("/{service_principal_id}", name="service_principal_by_id_put")
@@ -124,20 +115,16 @@ async def put_service_principal(
     current_user_id: CurrentUserId,
     _admin: Annotated[str, Depends(require_access_admin)],
 ) -> ServicePrincipalDetail:
-    if await _load(db, service_principal_id) is None:
-        raise HTTPException(404, "Not Found")
-    await ModifyServicePrincipal(
+    modified = await ModifyServicePrincipal(
         service_principal=service_principal_id,
         display_name=body.display_name,
+        description=body.description,
         subject=body.subject,
         owner_user_ids=body.owner_user_ids,
         owner_role_ids=body.owner_role_ids,
         current_user_id=current_user_id,
     ).execute()
-    db.expire_all()
-    refreshed = await _load(db, service_principal_id)
-    assert refreshed is not None
-    return _detail(refreshed, show_subject=True)
+    return _detail(modified, show_subject=True)
 
 
 @router.delete("/{service_principal_id}", name="service_principal_by_id_delete")
@@ -147,7 +134,5 @@ async def delete_service_principal(
     current_user_id: CurrentUserId,
     _admin: Annotated[str, Depends(require_access_admin)],
 ) -> DeleteMessage:
-    if await _load(db, service_principal_id) is None:
-        raise HTTPException(404, "Not Found")
     await DeleteServicePrincipal(service_principal=service_principal_id, current_user_id=current_user_id).execute()
     return DeleteMessage(deleted=True)
