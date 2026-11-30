@@ -44,9 +44,9 @@ from api.models import (
 )
 
 # Models the merge base may not have yet; their rows are seeded only on a side that does.
-ServicePrincipal = getattr(_models, "ServicePrincipal", None)
-ServicePrincipalOwner = getattr(_models, "ServicePrincipalOwner", None)
-ServicePrincipalProvider = getattr(_models, "ServicePrincipalProvider", None)
+ServicePrincipal: Any = getattr(_models, "ServicePrincipal", None)
+ServicePrincipalOwner: Any = getattr(_models, "ServicePrincipalOwner", None)
+ServicePrincipalProvider: Any = getattr(_models, "ServicePrincipalProvider", None)
 
 FIXTURES = json.loads((Path(__file__).parent / "fixtures.json").read_text())
 DAY = timedelta(days=1)
