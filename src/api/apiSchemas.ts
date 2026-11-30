@@ -1165,6 +1165,7 @@ export type ResolveGroupRequestBody = {
     [key: string]: any;
   } | null;
   resolved_grants?: NamedGrants | null;
+  access_reason?: string | null;
   resolved_membership_ending_at?: string | null;
 };
 

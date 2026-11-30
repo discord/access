@@ -382,6 +382,7 @@ async def put_group_request(
                 approver_user=current_user_id,
                 approval_reason=resolution_reason,
                 grants=body.resolved_grants,
+                access_reason=body.access_reason,
                 ownership_ending_at=_ending_at_choice(body, "resolved_ownership_ending_at"),
                 membership_ending_at_choice=_ending_at_choice(body, "resolved_membership_ending_at"),
             ).execute()

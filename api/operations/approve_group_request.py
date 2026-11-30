@@ -28,7 +28,7 @@ from api.models.tag import effective_ended_at
 from api.operations._active_ids import require_active_ids
 from api.operations._ending_at import KEEP, Keep, resolve_ending_at
 from api.operations._fan_out import defer_notification
-from api.operations._grants import carry_out_grants, grants_on_group
+from api.operations._grants import carry_out_grants, fit_resolution_reason, grants_on_group
 from api.operations._requesters import load_active_requester, split_requester
 from api.operations._service_principals import audit_ref
 from api.operations.constraints import CheckForReason, CheckForSelfAdd, prospective_group
@@ -58,6 +58,8 @@ class ApproveGroupRequest:
             indefinite, or `KEEP` for the one already resolved on the request, else the
             requested one.
         membership_ending_at_choice: The same for the member grants.
+        access_reason: The approver's access justification, replacing the request's, or None to
+            keep it. Lets an approver who adds grants, or whose tags require a reason, supply one.
 
     Raises:
         ConflictError: The request is no longer pending, its requester is no longer active,
@@ -81,6 +83,7 @@ class ApproveGroupRequest:
         grants: NamedGrants | None = None,
         ownership_ending_at: datetime | None | Keep = KEEP,
         membership_ending_at_choice: datetime | None | Keep = KEEP,
+        access_reason: str | None = None,
     ):
         self.group_request_id = group_request if isinstance(group_request, str) else group_request.id
         self.approver_user_id = (
@@ -95,6 +98,7 @@ class ApproveGroupRequest:
         self.grants = grants
         self.ownership_ending_at = ownership_ending_at
         self.membership_ending_at_choice = membership_ending_at_choice
+        self.access_reason = access_reason
 
     async def execute(self) -> GroupRequest | None:
         # Lock the request row for the transaction so concurrent approvers
@@ -262,6 +266,14 @@ class ApproveGroupRequest:
             return group_request
 
         named = self.grants if self.grants is not None else group_request.requested_grants
+        # A request saved without owners (one filed by an older release mid-deploy, say)
+        # makes its requester the owner, as creating one does.
+        if self.grants is None and not named.has_owners and group_request.requester_user_id is not None:
+            named = NamedGrants(
+                owner_user_ids=[group_request.requester_user_id],
+                member_user_ids=named.member_user_ids,
+                member_role_ids=named.member_role_ids,
+            )
         grants = NamedGrants(
             owner_user_ids=await require_active_ids(OktaUser, named.owner_user_ids, "owner"),
             owner_role_ids=await require_active_ids(RoleGroup, named.owner_role_ids, "owner"),
@@ -285,7 +297,9 @@ class ApproveGroupRequest:
         # it always has; any other grant records the request's access justification.
         requester_only = requester_user is not None and grants == NamedGrants(owner_user_ids=[requester_user.id])
         created_reason = (
-            f"Group request approved: {group_request.request_reason}" if requester_only else group_request.access_reason
+            f"Group request approved: {group_request.request_reason}"
+            if requester_only
+            else (self.access_reason if self.access_reason is not None else group_request.access_reason)
         )
 
         # Check the grants against the new group's self-add and reason constraints
@@ -441,7 +455,7 @@ class ApproveGroupRequest:
         group_request.status = AccessRequestStatus.APPROVED
         group_request.resolved_at = func.now()
         group_request.resolver_user_id = approver_id
-        group_request.resolution_reason = self.approval_reason + outcome.note
+        group_request.resolution_reason = fit_resolution_reason(self.approval_reason, outcome)
         group_request.approved_group_id = created_group_id
 
         await db.session.commit()
