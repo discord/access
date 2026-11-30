@@ -6,6 +6,7 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import joinedload, selectin_polymorphic, selectinload
 
 from api.context import get_request_context
+from api.exceptions import InvalidRequestError
 from api.extensions import db
 from api.models import (
     AccessRequest,
@@ -47,6 +48,7 @@ class ModifyGroupUsers:
         current_user_id: str | None = None,
         created_reason: str = "",
         notify: bool = True,
+        raise_if_blocked: bool = False,
     ):
         self.group_id = group if isinstance(group, str) else group.id
         self.users_added_ended_at = users_added_ended_at
@@ -63,6 +65,8 @@ class ModifyGroupUsers:
 
         self.created_reason = created_reason
         self.notify = notify
+        # Raise instead of returning unchanged when a self-add or reason constraint blocks the change.
+        self.raise_if_blocked = raise_if_blocked
 
     async def execute(self) -> OktaGroup:
         group = (
@@ -196,23 +200,27 @@ class ModifyGroupUsers:
             return group
 
         # Check groups tags to see if self-add is allowed
-        valid, _ = await CheckForSelfAdd(
+        valid, message = await CheckForSelfAdd(
             group=group,
             current_user=self.current_user_id,
             members_to_add=[u.id for u in members_to_add],
             owners_to_add=[u.id for u in owners_to_add],
         ).execute_for_group()
         if not valid:
+            if self.raise_if_blocked:
+                raise InvalidRequestError(message)
             return group
 
         # Check group tags to see if a reason is required for adding members or owners
-        valid, _ = await CheckForReason(
+        valid, message = await CheckForReason(
             group=group,
             reason=self.created_reason,
             members_to_add=[u.id for u in members_to_add],
             owners_to_add=[u.id for u in owners_to_add],
         ).execute_for_group()
         if not valid:
+            if self.raise_if_blocked:
+                raise InvalidRequestError(message)
             return group
 
         # Audit logging

@@ -1,6 +1,5 @@
 import copy
 import logging
-from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -15,6 +14,7 @@ from api.models import (
     App,
     AppGroup,
     GroupRequest,
+    NamedGrants,
     OktaGroup,
     OktaUser,
     OktaUserGroupMember,
@@ -26,14 +26,13 @@ from api.models.okta_group import is_group_name_taken
 from api.models.request_reviewers import get_assigned_reviewers
 from api.models.tag import effective_ended_at
 from api.operations._active_ids import require_active_ids
+from api.operations._ending_at import KEEP, Keep, resolve_ending_at
 from api.operations._fan_out import defer_notification
-from api.operations._grants import carry_out_grants, failed_grants_note
+from api.operations._grants import carry_out_grants, grants_on_group
 from api.operations._requesters import load_active_requester, split_requester
 from api.operations._service_principals import audit_ref
-from api.operations.constraints.check_group_request_self_add import CheckGroupRequestSelfAdd
+from api.operations.constraints import CheckForReason, CheckForSelfAdd, prospective_group
 from api.operations.create_group import CreateGroup
-from api.operations.modify_group_users import ModifyGroupUsers
-from api.operations.modify_role_groups import ModifyRoleGroups
 from api.plugins import NotificationHook
 from api.routers._eager import effective_constraint_options
 from api.schemas import AuditLogSchema, EventType
@@ -54,16 +53,19 @@ class ApproveGroupRequest:
         bypass_self_approval: Let the requester approve their own request (app-owner auto-approval).
             Grants the group's tags forbid the approver from adding to themself are skipped
             instead of failing the approval.
-        owner_user_ids: Replaces the requested owner users, or None to keep them.
-        owner_role_ids: Replaces the requested owner roles, or None to keep them.
-        member_user_ids: Replaces the requested member users, or None to keep them.
-        member_role_ids: Replaces the requested member roles, or None to keep them.
+        grants: Replaces the owners and members the request names, or None to keep them.
+        ownership_ending_at: The approver's end date for the owner grants, None for
+            indefinite, or `KEEP` for the one already resolved on the request, else the
+            requested one.
+        membership_ending_at_choice: The same for the member grants.
 
     Raises:
         ConflictError: The request is no longer pending, its requester is no longer active,
             or its group name is taken.
-        InvalidRequestError: The request can't be carried out as resolved, for example because
-            an end date has passed or no owner is named.
+        InvalidRequestError: The approver is not an active user, or the request can't be
+            carried out as resolved, for example because
+            an end date has passed, no owner is named, or a grant is blocked by the new
+            group's self-add or reason constraints.
     """
 
     def __init__(
@@ -76,10 +78,9 @@ class ApproveGroupRequest:
         membership_ending_at: datetime | None = None,
         notify: bool = True,
         bypass_self_approval: bool = False,
-        owner_user_ids: list[str] | None = None,
-        owner_role_ids: list[str] | None = None,
-        member_user_ids: list[str] | None = None,
-        member_role_ids: list[str] | None = None,
+        grants: NamedGrants | None = None,
+        ownership_ending_at: datetime | None | Keep = KEEP,
+        membership_ending_at_choice: datetime | None | Keep = KEEP,
     ):
         self.group_request_id = group_request if isinstance(group_request, str) else group_request.id
         self.approver_user_id = (
@@ -91,10 +92,9 @@ class ApproveGroupRequest:
         self.membership_ending_at = membership_ending_at
         self.notify = notify
         self.bypass_self_approval = bypass_self_approval
-        self.owner_user_ids = owner_user_ids
-        self.owner_role_ids = owner_role_ids
-        self.member_user_ids = member_user_ids
-        self.member_role_ids = member_role_ids
+        self.grants = grants
+        self.ownership_ending_at = ownership_ending_at
+        self.membership_ending_at_choice = membership_ending_at_choice
 
     async def execute(self) -> GroupRequest | None:
         # Lock the request row for the transaction so concurrent approvers
@@ -114,8 +114,14 @@ class ApproveGroupRequest:
         if self.approver_user_id is None:
             approver_email = None
         else:
-            approver = await db.session.get(OktaUser, self.approver_user_id)
-            assert approver is not None
+            approver = (
+                await db.session.scalars(
+                    select(OktaUser).where(OktaUser.id == self.approver_user_id).where(OktaUser.deleted_at.is_(None))
+                )
+            ).first()
+            # A service principal, or a user since deleted, can't approve anything.
+            if approver is None:
+                raise InvalidRequestError("Only an active user can approve a group request")
             approver_id = approver.id
             approver_email = approver.email
 
@@ -130,14 +136,14 @@ class ApproveGroupRequest:
             raise ConflictError("Group request is no longer pending")
 
         # Don't allow requester to approve their own request
-        if approver_id is not None and group_request.requester_user_id == approver_id and not self.bypass_self_approval:
+        if group_request.is_requested_by(approver_id) and not self.bypass_self_approval:
             return group_request
 
         # Don't allow approving a request whose requester is deleted.
         requester = await load_active_requester(group_request.requester_id)
         if requester is None:
             raise ConflictError("The requester is no longer active")
-        requester_user, requester_service_principal = split_requester(requester)
+        requester_user, _ = split_requester(requester)
 
         # Resolve group fields: use resolved_* if set, otherwise fall back to requested_*
         resolved_name = (
@@ -169,24 +175,13 @@ class ApproveGroupRequest:
             else group_request.requested_plugin_data
         )
 
-        # Same resolved-or-requested fallback as the fields above, hoisted here so
-        # it can be validated before anything is created.
-        resolved_ownership_ending_at = (
-            group_request.resolved_ownership_ending_at
-            if group_request.resolved_ownership_ending_at
-            else group_request.requested_ownership_ending_at
+        # The approver's end dates, capped by a conditional-access plugin's, hoisted
+        # here so they can be validated before anything is created.
+        resolved_ownership_ending_at = resolve_ending_at(
+            self.ownership_ending_at,
+            group_request.resolved_ownership_ending_at or group_request.requested_ownership_ending_at,
+            self.ending_at,
         )
-        if resolved_ownership_ending_at is not None:
-            resolved_ownership_ending_at = _as_utc(resolved_ownership_ending_at)
-        # `ending_at` (a conditional-access plugin's response) caps the ownership
-        # window and never extends it.
-        if self.ending_at is not None:
-            plugin_ending_at = _as_utc(self.ending_at)
-            resolved_ownership_ending_at = (
-                plugin_ending_at
-                if resolved_ownership_ending_at is None
-                else min(resolved_ownership_ending_at, plugin_ending_at)
-            )
         # Refuse to approve into an ownership window that has already closed.
         # Nothing downstream clamps it: effective_ended_at only ever moves the date
         # earlier, so a past value reaches ModifyGroupUsers and writes an ownership
@@ -195,11 +190,8 @@ class ApproveGroupRequest:
         # silently route to the app owner or an Access admin instead of the person
         # who asked for it.
         #
-        # This is reachable four ways, which is why the guard lives here rather
-        # than in the router: any client that omits resolved_ownership_ending_at
-        # (the field is optional and only assigned when present), an approver
-        # selecting "Indefinite" in the UI (which sends nothing, so the stale
-        # requested value survives), an approver leaving the custom date
+        # This is reachable three ways: any client that omits resolved_ownership_ending_at
+        # (which keeps the requested date), an approver leaving the custom date
         # prefilled with the original — already past — date, or a conditional-access
         # plugin returning a past `ending_at`. Failing loudly makes the approver name
         # a window they mean, which is the only safe default: the alternatives
@@ -209,22 +201,12 @@ class ApproveGroupRequest:
                 "The ownership window for this request has already passed. Set an ownership end date when approving it."
             )
 
-        # The same resolution, cap, and expiry check for the member grants, applied
-        # once the member grants are known below.
-        resolved_membership_ending_at = (
-            group_request.resolved_membership_ending_at
-            if group_request.resolved_membership_ending_at
-            else group_request.requested_membership_ending_at
+        # The same for the member grants; its expiry is checked once they are known below.
+        resolved_membership_ending_at = resolve_ending_at(
+            self.membership_ending_at_choice,
+            group_request.resolved_membership_ending_at or group_request.requested_membership_ending_at,
+            self.membership_ending_at,
         )
-        if resolved_membership_ending_at is not None:
-            resolved_membership_ending_at = _as_utc(resolved_membership_ending_at)
-        if self.membership_ending_at is not None:
-            plugin_membership_ending_at = _as_utc(self.membership_ending_at)
-            resolved_membership_ending_at = (
-                plugin_membership_ending_at
-                if resolved_membership_ending_at is None
-                else min(resolved_membership_ending_at, plugin_membership_ending_at)
-            )
 
         # authorization: no approver means a conditional-access plugin approved the
         # request (see `ConditionalAccessPluginSpec.group_request_created`), and that
@@ -279,33 +261,19 @@ class ApproveGroupRequest:
         ):
             return group_request
 
-        owner_user_ids = await require_active_ids(
-            OktaUser,
-            self.owner_user_ids if self.owner_user_ids is not None else group_request.requested_owner_user_ids,
-            "owner",
+        named = self.grants if self.grants is not None else group_request.requested_grants
+        grants = NamedGrants(
+            owner_user_ids=await require_active_ids(OktaUser, named.owner_user_ids, "owner"),
+            owner_role_ids=await require_active_ids(RoleGroup, named.owner_role_ids, "owner"),
+            member_user_ids=await require_active_ids(OktaUser, named.member_user_ids, "member"),
+            member_role_ids=await require_active_ids(RoleGroup, named.member_role_ids, "member"),
         )
-        owner_role_ids = await require_active_ids(
-            RoleGroup,
-            self.owner_role_ids if self.owner_role_ids is not None else group_request.requested_owner_role_ids,
-            "owner",
-        )
-        member_user_ids = await require_active_ids(
-            OktaUser,
-            self.member_user_ids if self.member_user_ids is not None else group_request.requested_member_user_ids,
-            "member",
-        )
-        member_role_ids = await require_active_ids(
-            RoleGroup,
-            self.member_role_ids if self.member_role_ids is not None else group_request.requested_member_role_ids,
-            "member",
-        )
-        if not owner_user_ids and not owner_role_ids:
+        if not grants.has_owners:
             raise InvalidRequestError("A group request must name at least one owner")
-        if resolved_type == "role_group" and (owner_role_ids or member_role_ids):
+        if resolved_type == "role_group" and grants.role_ids:
             raise InvalidRequestError("Roles cannot be added to other Roles")
         # A request without members grants no membership, so it has no membership window.
-        has_members = bool(member_user_ids or member_role_ids)
-        if not has_members:
+        if not grants.has_members:
             resolved_membership_ending_at = None
         elif resolved_membership_ending_at is not None and resolved_membership_ending_at <= datetime.now(UTC):
             raise InvalidRequestError(
@@ -313,27 +281,57 @@ class ApproveGroupRequest:
                 "Set a membership end date when approving it."
             )
 
-        # Hold the approver to the new group's self-add restrictions, as a direct add
-        # would. App-owner auto-approval skips the blocked grants instead: the
-        # requester already manages the group through the app.
-        self_add = await CheckGroupRequestSelfAdd(
-            approver_id=approver_id,
+        # A request making only its requester the owner records the request reason, as
+        # it always has; any other grant records the request's access justification.
+        requester_only = requester_user is not None and grants == NamedGrants(owner_user_ids=[requester_user.id])
+        created_reason = (
+            f"Group request approved: {group_request.request_reason}" if requester_only else group_request.access_reason
+        )
+
+        # Check the grants against the new group's self-add and reason constraints
+        # before anything is created, with the same checks each grant runs. App-owner
+        # auto-approval skips a blocked self-add instead: the requester already
+        # manages the group through the app.
+        candidate = await prospective_group(
+            new_group(resolved_type, resolved_name, resolved_description, resolved_app_id),
             tag_ids=resolved_tags,
             app_id=resolved_app_id if resolved_type == "app_group" else None,
-            owner_user_ids=owner_user_ids,
-            member_user_ids=member_user_ids,
-            owner_role_ids=owner_role_ids,
-            member_role_ids=member_role_ids,
-        ).execute()
-        if self_add.blocked:
+        )
+
+        async def self_add_allowed(valid: bool, message: str) -> bool:
+            if valid:
+                return True
             if not self.bypass_self_approval:
-                raise InvalidRequestError(self_add.message)
-            if self_add.owner_user:
-                owner_user_ids = [u for u in owner_user_ids if u != approver_id]
-            if self_add.member_user:
-                member_user_ids = [u for u in member_user_ids if u != approver_id]
-            owner_role_ids = [r for r in owner_role_ids if r not in self_add.owner_role_ids]
-            member_role_ids = [r for r in member_role_ids if r not in self_add.member_role_ids]
+                raise InvalidRequestError(message)
+            return False
+
+        if grants.owner_user_ids and not await self_add_allowed(
+            *await CheckForSelfAdd(
+                group=candidate, current_user=approver_id, owners_to_add=grants.owner_user_ids
+            ).execute_for_group()
+        ):
+            grants.owner_user_ids = [u for u in grants.owner_user_ids if u != approver_id]
+        if grants.member_user_ids and not await self_add_allowed(
+            *await CheckForSelfAdd(
+                group=candidate, current_user=approver_id, members_to_add=grants.member_user_ids
+            ).execute_for_group()
+        ):
+            grants.member_user_ids = [u for u in grants.member_user_ids if u != approver_id]
+        grants.owner_role_ids = [
+            r
+            for r in grants.owner_role_ids
+            if await self_add_allowed(
+                *await CheckForSelfAdd(group=r, current_user=approver_id, owners_to_add=[candidate]).execute_for_role()
+            )
+        ]
+        grants.member_role_ids = [
+            r
+            for r in grants.member_role_ids
+            if await self_add_allowed(
+                *await CheckForSelfAdd(group=r, current_user=approver_id, members_to_add=[candidate]).execute_for_role()
+            )
+        ]
+        await require_access_reason(candidate, grants, created_reason)
 
         # Raise rather than leave the request pending: otherwise the approver sees a
         # successful response for an approval that created nothing.
@@ -345,9 +343,8 @@ class ApproveGroupRequest:
 
         # Resolve the plugin config the new group will carry, and re-validate it here
         # with the rest of the validation: the app or its plugin config may have
-        # changed since the request was filed, so this can legitimately fail. Raising
-        # after the group_request_approve audit event below would leave an "approved"
-        # audit entry for an approval that never completed — re-emitted on every retry.
+        # changed since the request was filed, so this can legitimately fail, and
+        # failing here is before the group is created.
         new_group_plugin_data: dict[str, Any] = {}
         if resolved_type == "app_group" and resolved_plugin_data:
             resolved_app = await db.session.get(App, resolved_app_id)
@@ -379,50 +376,16 @@ class ApproveGroupRequest:
 
         await db.session.commit()
 
-        # Audit logging
-        _ctx = get_request_context()
+        group_to_create = new_group(resolved_type, resolved_name, resolved_description, resolved_app_id)
+        # Carry the config resolved and validated above onto the group so the
+        # group_created hook (fired inside CreateGroup) sees it.
+        if new_group_plugin_data:
+            group_to_create.plugin_data = new_group_plugin_data
 
-        logging.getLogger("access.audit").info(
-            AuditLogSchema().dumps(
-                {
-                    "event_type": EventType.group_request_approve,
-                    "user_agent": _ctx.user_agent if _ctx else None,
-                    "ip": _ctx.ip if _ctx else None,
-                    "current_user_id": approver_id,
-                    "current_user_email": approver_email,
-                    "group_request": group_request,
-                    "requester": requester_user,
-                    "requester_service_principal": audit_ref(requester_service_principal),
-                }
-            )
-        )
-
-        # Create the group based on resolved fields
-        if resolved_type == "role_group":
-            new_group = RoleGroup(
-                name=resolved_name,
-                description=resolved_description,
-            )
-        elif resolved_type == "app_group":
-            new_group = AppGroup(
-                name=resolved_name,
-                description=resolved_description,
-                app_id=resolved_app_id,
-            )
-            # Carry the config resolved and validated above onto the group so the
-            # group_created hook (fired inside CreateGroup) sees it.
-            if new_group_plugin_data:
-                new_group.plugin_data = new_group_plugin_data
-        else:
-            new_group = OktaGroup(
-                name=resolved_name,
-                description=resolved_description,
-            )
-
-        new_group.created_by_service_principal_id = group_request.requester_service_principal_id
+        group_to_create.created_by_service_principal_id = group_request.requester_service_principal_id
 
         created_group: AppGroup | OktaGroup | RoleGroup = await CreateGroup(
-            group=new_group,
+            group=group_to_create,
             tags=resolved_tags,
             current_user_id=approver_id,
         ).execute()
@@ -448,56 +411,24 @@ class ApproveGroupRequest:
             effective_ended_at(
                 Tag.MEMBER_TIME_LIMIT_CONSTRAINT_KEY, created_group_with_tags, resolved_membership_ending_at
             )
-            if has_members
+            if grants.has_members
             else None
         )
 
-        created_reason = f"Group request approved: {group_request.request_reason}"
         created_group_id = created_group.id
         group_request_id = group_request.id
-
-        def add_users(
-            owners: list[str], members: list[str], ended_at: datetime | None
-        ) -> Callable[[], Awaitable[object]]:
-            return lambda: ModifyGroupUsers(
-                group=created_group_id,
-                owners_to_add=owners,
-                members_to_add=members,
-                users_added_ended_at=ended_at,
+        outcome = await carry_out_grants(
+            grants_on_group(
+                created_group_id,
+                grants,
+                ownership_ending_at=coalesced_ownership_ending_at,
+                membership_ending_at=coalesced_membership_ending_at,
                 current_user_id=approver_id,
-                created_reason=created_reason,
+                created_reason=created_reason or f"Group request approved: {group_request.request_reason}",
                 notify=self.notify,
-            ).execute()
-
-        def add_role(role_id: str, owner: bool, ended_at: datetime | None) -> Callable[[], Awaitable[object]]:
-            return lambda: ModifyRoleGroups(
-                role_group=role_id,
-                owner_groups_to_add=[created_group_id] if owner else [],
-                groups_to_add=[] if owner else [created_group_id],
-                groups_added_ended_at=ended_at,
-                current_user_id=approver_id,
-                created_reason=created_reason,
-                notify=self.notify,
-            ).execute()
-
-        grants: list[tuple[str, Callable[[], Awaitable[object]]]] = []
-        if owner_user_ids:
-            grants.append(
-                (
-                    "owner users " + ", ".join(owner_user_ids),
-                    add_users(owner_user_ids, [], coalesced_ownership_ending_at),
-                )
-            )
-        if member_user_ids:
-            grants.append(
-                (
-                    "member users " + ", ".join(member_user_ids),
-                    add_users([], member_user_ids, coalesced_membership_ending_at),
-                )
-            )
-        grants += [(f"owner role {r}", add_role(r, True, coalesced_ownership_ending_at)) for r in owner_role_ids]
-        grants += [(f"member role {r}", add_role(r, False, coalesced_membership_ending_at)) for r in member_role_ids]
-        failed = await carry_out_grants(grants, f"group request {group_request_id}")
+            ),
+            f"group request {group_request_id}",
+        )
 
         # A failed grant rolled the session back, so re-read the request before resolving it.
         reloaded = await db.session.get(GroupRequest, group_request_id)
@@ -505,22 +436,34 @@ class ApproveGroupRequest:
         group_request = reloaded
         group_request.resolved_ownership_ending_at = coalesced_ownership_ending_at
         group_request.resolved_membership_ending_at = coalesced_membership_ending_at
-        group_request.resolved_owner_user_ids = (
-            [] if any(f.startswith("owner users") for f in failed) else owner_user_ids
-        )
-        group_request.resolved_member_user_ids = (
-            [] if any(f.startswith("member users") for f in failed) else member_user_ids
-        )
-        group_request.resolved_owner_role_ids = [r for r in owner_role_ids if f"owner role {r}" not in failed]
-        group_request.resolved_member_role_ids = [r for r in member_role_ids if f"member role {r}" not in failed]
+        group_request.resolved_grants = outcome.granted
 
         group_request.status = AccessRequestStatus.APPROVED
         group_request.resolved_at = func.now()
         group_request.resolver_user_id = approver_id
-        group_request.resolution_reason = self.approval_reason + failed_grants_note(failed)
+        group_request.resolution_reason = self.approval_reason + outcome.note
         group_request.approved_group_id = created_group_id
 
         await db.session.commit()
+
+        # Logged once the grants are made, so the entry records what was granted. A
+        # failed grant rolled the session back, so the requester is read again.
+        audit_user, audit_service_principal = split_requester(await load_active_requester(group_request.requester_id))
+        _ctx = get_request_context()
+        logging.getLogger("access.audit").info(
+            AuditLogSchema().dumps(
+                {
+                    "event_type": EventType.group_request_approve,
+                    "user_agent": _ctx.user_agent if _ctx else None,
+                    "ip": _ctx.ip if _ctx else None,
+                    "current_user_id": approver_id,
+                    "current_user_email": approver_email,
+                    "group_request": group_request,
+                    "requester": audit_user,
+                    "requester_service_principal": audit_ref(audit_service_principal),
+                }
+            )
+        )
 
         # A service principal learns the outcome by polling the request, so only a
         # user requester is notified.
@@ -550,6 +493,52 @@ class ApproveGroupRequest:
         return group_request
 
 
-def _as_utc(value: datetime) -> datetime:
-    """Return `value` as an aware UTC datetime, reading a naive one as UTC."""
-    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+def new_group(group_type: str, name: str, description: str, app_id: str | None) -> OktaGroup:
+    """Build an unsaved group for a group request.
+
+    Args:
+        group_type: "okta_group", "role_group", or "app_group".
+        name: The group's name.
+        description: The group's description.
+        app_id: The app, for an app group.
+
+    Returns:
+        An `OktaGroup`, `RoleGroup`, or `AppGroup`.
+    """
+    if group_type == "role_group":
+        return RoleGroup(name=name, description=description)
+    if group_type == "app_group":
+        return AppGroup(name=name, description=description, app_id=app_id)
+    return OktaGroup(name=name, description=description)
+
+
+async def require_access_reason(group: OktaGroup, grants: NamedGrants, reason: str) -> None:
+    """Check that `reason` satisfies the reason constraints `grants` meet on `group`.
+
+    Runs the same `CheckForReason` checks each grant runs when it is made.
+
+    Args:
+        group: The group to grant on; an unsaved one from `prospective_group` for a new group.
+        grants: The owners and members to grant.
+        reason: The reason the grants will record.
+
+    Raises:
+        InvalidRequestError: A grant needs a reason and `reason` is blank.
+    """
+    checks = [
+        CheckForReason(
+            group=group, reason=reason, owners_to_add=grants.owner_user_ids, members_to_add=grants.member_user_ids
+        ).execute_for_group(),
+        *(
+            CheckForReason(group=r, reason=reason, owners_to_add=[group]).execute_for_role()
+            for r in grants.owner_role_ids
+        ),
+        *(
+            CheckForReason(group=r, reason=reason, members_to_add=[group]).execute_for_role()
+            for r in grants.member_role_ids
+        ),
+    ]
+    for check in checks:
+        valid, message = await check
+        if not valid:
+            raise InvalidRequestError(f"{message}. Give an access justification for the owners and members it names.")

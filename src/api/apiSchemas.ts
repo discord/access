@@ -646,15 +646,16 @@ export type GroupRequestDetail = {
   requested_app_id?: string | null;
   requested_group_tags?: string[];
   requested_ownership_ending_at?: string | null;
-  requested_owner_user_ids?: string[];
-  requested_owner_role_ids?: string[];
-  requested_member_user_ids?: string[];
-  requested_member_role_ids?: string[];
+  requested_grants?: NamedGrants;
   requested_membership_ending_at?: string | null;
   /**
    * @default
    */
   request_reason?: string | null;
+  /**
+   * @default
+   */
+  access_reason?: string;
   /**
    * @default
    */
@@ -670,10 +671,7 @@ export type GroupRequestDetail = {
   resolved_app_id?: string | null;
   resolved_group_tags?: string[];
   resolved_ownership_ending_at?: string | null;
-  resolved_owner_user_ids?: string[];
-  resolved_owner_role_ids?: string[];
-  resolved_member_user_ids?: string[];
-  resolved_member_role_ids?: string[];
+  resolved_grants?: NamedGrants;
   resolved_membership_ending_at?: string | null;
   /**
    * @default
@@ -707,6 +705,22 @@ export type GroupSummary =
   | (Omit<AppGroupSummary, 'type'> & {
       type: 'app_group';
     });
+
+/**
+ * The users and roles a request names to own a group and to be members of it.
+ *
+ * Attributes:
+ *     owner_user_ids: Users to make owners.
+ *     owner_role_ids: Roles to make owners.
+ *     member_user_ids: Users to make members.
+ *     member_role_ids: Roles to make members.
+ */
+export type NamedGrants = {
+  owner_user_ids?: string[];
+  owner_role_ids?: string[];
+  member_user_ids?: string[];
+  member_role_ids?: string[];
+};
 
 export type OktaGroupDetail = {
   id: string;
@@ -1273,10 +1287,7 @@ export type ResolveGroupRequestBody = {
   resolved_plugin_data?: {
     [key: string]: any;
   } | null;
-  resolved_owner_user_ids?: string[] | null;
-  resolved_owner_role_ids?: string[] | null;
-  resolved_member_user_ids?: string[] | null;
-  resolved_member_role_ids?: string[] | null;
+  resolved_grants?: NamedGrants | null;
   resolved_membership_ending_at?: string | null;
 };
 
@@ -1617,6 +1628,8 @@ export type ServicePrincipalProvider = 'cloudflare';
 
 /**
  * A service principal and the users and roles accountable for it, without its credential's subject.
+ *
+ * The shape embedded wherever a service principal appears, such as a request's requester.
  */
 export type ServicePrincipalSummary = {
   id: string;
@@ -1814,16 +1827,17 @@ export type AppGroupRequestBody = {
    */
   requested_group_description?: string | null;
   requested_group_tags?: string[];
-  requested_owner_user_ids?: string[];
-  requested_owner_role_ids?: string[];
+  requested_grants?: NamedGrants;
   requested_ownership_ending_at?: string | null;
-  requested_member_user_ids?: string[];
-  requested_member_role_ids?: string[];
   requested_membership_ending_at?: string | null;
   /**
    * @default
    */
   request_reason?: string | null;
+  /**
+   * @default
+   */
+  access_reason?: string | null;
   requested_group_type: string;
   requested_app_id: string;
   requested_plugin_data?: {
@@ -1914,16 +1928,17 @@ export type OktaGroupRequestBody = {
    */
   requested_group_description?: string | null;
   requested_group_tags?: string[];
-  requested_owner_user_ids?: string[];
-  requested_owner_role_ids?: string[];
+  requested_grants?: NamedGrants;
   requested_ownership_ending_at?: string | null;
-  requested_member_user_ids?: string[];
-  requested_member_role_ids?: string[];
   requested_membership_ending_at?: string | null;
   /**
    * @default
    */
   request_reason?: string | null;
+  /**
+   * @default
+   */
+  access_reason?: string | null;
   requested_group_type: string;
 };
 
@@ -2006,16 +2021,17 @@ export type RoleGroupRequestBody = {
    */
   requested_group_description?: string | null;
   requested_group_tags?: string[];
-  requested_owner_user_ids?: string[];
-  requested_owner_role_ids?: string[];
+  requested_grants?: NamedGrants;
   requested_ownership_ending_at?: string | null;
-  requested_member_user_ids?: string[];
-  requested_member_role_ids?: string[];
   requested_membership_ending_at?: string | null;
   /**
    * @default
    */
   request_reason?: string | null;
+  /**
+   * @default
+   */
+  access_reason?: string | null;
   requested_group_type: string;
 };
 

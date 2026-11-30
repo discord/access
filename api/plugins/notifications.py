@@ -194,14 +194,15 @@ class NotificationPluginSpec:
         self,
         group_request: GroupRequest,
         group: OktaGroup | None,
-        requester: OktaUser,
+        requester: OktaUser | ServicePrincipal,
         approvers: list[OktaUser],
         notify_requester: bool,
     ) -> None:
         """Notify the requester that their group request has been processed.
 
-        Fired only for a user's request: a service principal learns the outcome
-        by reading the request.
+        ``requester`` is typed like ``access_group_request_created``'s, but Access
+        fires this only for a user's request: a service principal learns the
+        outcome by reading the request.
         """
 
     @hookspec

@@ -66,10 +66,12 @@ const MEMBER_ROLE = {id: 'member-role-0000000', name: 'Role-Support-Agents'};
 // The same request, naming an owner and a member role.
 const NAMING_REQUEST = {
   ...PENDING_APP_GROUP_REQUEST,
-  requested_owner_user_ids: [OWNER_USER.id],
-  requested_owner_role_ids: [],
-  requested_member_user_ids: [],
-  requested_member_role_ids: [MEMBER_ROLE.id],
+  requested_grants: {
+    owner_user_ids: [OWNER_USER.id],
+    owner_role_ids: [],
+    member_user_ids: [],
+    member_role_ids: [MEMBER_ROLE.id],
+  },
   requested_membership_ending_at: '2026-09-15T00:00:00Z',
   named_users: [OWNER_USER],
   named_roles: [MEMBER_ROLE],
@@ -274,6 +276,19 @@ describe('an approver choosing how long ownership lasts', () => {
     await waitFor(() => expect(resolveMutate).toHaveBeenCalledTimes(1));
     expect(resolveMutate.mock.calls[0][0].body.resolved_ownership_ending_at).toBeUndefined();
   });
+
+  it('sends null for Indefinite when the request asked for an end date', async () => {
+    groupRequest = FIVE_DAY_REQUEST;
+    renderPage();
+
+    const approve = await screen.findByRole('button', {name: /Approve/});
+    await userEvent.click(screen.getByRole('combobox', {name: /Ownership Ending At/}));
+    await userEvent.click(await screen.findByRole('option', {name: 'Indefinite'}));
+    await userEvent.click(approve);
+
+    await waitFor(() => expect(resolveMutate).toHaveBeenCalledTimes(1));
+    expect(resolveMutate.mock.calls[0][0].body.resolved_ownership_ending_at).toBeNull();
+  });
 });
 
 // A group created under an app carries that app's tags on top of the ones the
@@ -304,10 +319,7 @@ describe('a request naming owners and members', () => {
     await waitFor(() => expect(resolveMutate).toHaveBeenCalledTimes(1));
     const body = resolveMutate.mock.calls[0][0].body;
     // Unchanged lists are left for the backend to read from the request.
-    expect(body.resolved_owner_user_ids).toBeUndefined();
-    expect(body.resolved_owner_role_ids).toBeUndefined();
-    expect(body.resolved_member_user_ids).toBeUndefined();
-    expect(body.resolved_member_role_ids).toBeUndefined();
+    expect(body.resolved_grants).toBeUndefined();
     expect(body.resolved_membership_ending_at).toEqual(expect.any(String));
   });
 
@@ -316,21 +328,24 @@ describe('a request naming owners and members', () => {
   it('warns about a named user who is gone and refuses approval until the picker is edited', async () => {
     groupRequest = {
       ...NAMING_REQUEST,
-      requested_owner_user_ids: [OWNER_USER.id, 'deleted-user-000000'],
-      requested_owner_role_ids: [MEMBER_ROLE.id],
+      requested_grants: {
+        ...NAMING_REQUEST.requested_grants,
+        owner_user_ids: [OWNER_USER.id, 'deleted-user-000000'],
+        owner_role_ids: [MEMBER_ROLE.id],
+      },
     };
     renderPage();
 
     const approve = await screen.findByRole('button', {name: /Approve/});
     expect(screen.getByText(/no longer active/)).toHaveTextContent(
-      '1 named user or role is no longer active (1 in Owners: users).',
+      '1 named user or role is no longer active (1 in Owners).',
     );
     expect(screen.getByText('1 departed user')).toBeInTheDocument();
     expect(approve).toBeDisabled();
     expect(screen.getByRole('button', {name: /Reject/})).toBeEnabled();
 
-    const ownerUsers = screen.getByRole('combobox', {name: 'Owners: users'}).closest('.MuiAutocomplete-root');
-    await userEvent.click(within(ownerUsers as HTMLElement).getByTestId('CancelIcon'));
+    const ownerUsers = screen.getByRole('combobox', {name: 'Owners'}).closest('.MuiAutocomplete-root');
+    await userEvent.click(within(ownerUsers as HTMLElement).getAllByTestId('CancelIcon')[0]);
 
     await waitFor(() => expect(approve).toBeEnabled());
     expect(screen.queryByText(/no longer active/)).not.toBeInTheDocument();
@@ -338,8 +353,13 @@ describe('a request naming owners and members', () => {
 
     await waitFor(() => expect(resolveMutate).toHaveBeenCalledTimes(1));
     const body = resolveMutate.mock.calls[0][0].body;
-    expect(body.resolved_owner_user_ids).toEqual([]);
-    expect(body.resolved_member_role_ids).toBeUndefined();
+    // The changed owners replace the requested ones; the members are sent as requested.
+    expect(body.resolved_grants).toEqual({
+      owner_user_ids: [],
+      owner_role_ids: [MEMBER_ROLE.id],
+      member_user_ids: [],
+      member_role_ids: [MEMBER_ROLE.id],
+    });
   });
 
   it('shows no departed warning when every named principal is active', async () => {
@@ -356,27 +376,32 @@ describe('a request naming owners and members', () => {
     renderPage();
 
     const approve = await screen.findByRole('button', {name: /Approve/});
-    const ownerUsers = screen.getByRole('combobox', {name: 'Owners: users'}).closest('.MuiAutocomplete-root');
-    await userEvent.click(within(ownerUsers as HTMLElement).getByTestId('CancelIcon'));
+    const ownerUsers = screen.getByRole('combobox', {name: 'Owners'}).closest('.MuiAutocomplete-root');
+    await userEvent.click(within(ownerUsers as HTMLElement).getAllByTestId('CancelIcon')[0]);
 
     await waitFor(() => expect(approve).toBeDisabled());
   });
 
   it('sends only the list whose picker the approver changed', async () => {
-    groupRequest = {...NAMING_REQUEST, requested_owner_role_ids: [MEMBER_ROLE.id]};
+    groupRequest = {
+      ...NAMING_REQUEST,
+      requested_grants: {...NAMING_REQUEST.requested_grants, owner_role_ids: [MEMBER_ROLE.id]},
+    };
     renderPage();
 
     const approve = await screen.findByRole('button', {name: /Approve/});
-    const ownerUsers = screen.getByRole('combobox', {name: 'Owners: users'}).closest('.MuiAutocomplete-root');
-    await userEvent.click(within(ownerUsers as HTMLElement).getByTestId('CancelIcon'));
+    const ownerUsers = screen.getByRole('combobox', {name: 'Owners'}).closest('.MuiAutocomplete-root');
+    await userEvent.click(within(ownerUsers as HTMLElement).getAllByTestId('CancelIcon')[0]);
     await userEvent.click(approve);
 
     await waitFor(() => expect(resolveMutate).toHaveBeenCalledTimes(1));
     const body = resolveMutate.mock.calls[0][0].body;
-    expect(body.resolved_owner_user_ids).toEqual([]);
-    expect(body.resolved_owner_role_ids).toBeUndefined();
-    expect(body.resolved_member_user_ids).toBeUndefined();
-    expect(body.resolved_member_role_ids).toBeUndefined();
+    expect(body.resolved_grants).toEqual({
+      owner_user_ids: [],
+      owner_role_ids: [MEMBER_ROLE.id],
+      member_user_ids: [],
+      member_role_ids: [MEMBER_ROLE.id],
+    });
   });
 
   it('refuses approval while a Role names a role', async () => {
@@ -396,7 +421,7 @@ describe('a request naming owners and members', () => {
 
     const approve = await screen.findByRole('button', {name: /Approve/});
     await waitFor(() =>
-      expect(screen.getByRole('combobox', {name: 'Members: roles'})).toHaveAttribute('aria-invalid', 'true'),
+      expect(screen.getByRole('combobox', {name: 'Members'})).toHaveAttribute('aria-invalid', 'true'),
     );
     expect(approve).toBeDisabled();
   });

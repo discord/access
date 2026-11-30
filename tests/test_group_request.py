@@ -58,7 +58,7 @@ async def test_create_group_request(
     await db.session.commit()
 
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name="Test Group",
         requested_group_description="Test Description",
         requested_group_type="okta_group",
@@ -85,7 +85,7 @@ async def test_create_app_group_request(
     app_obj = await AppFactory.create_async()
 
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name=f"App-{app_obj.name}-Admins",
         requested_group_description="Admin group for TestApp",
         requested_group_type="app_group",
@@ -111,7 +111,7 @@ async def test_create_app_group_request_for_unowned_app_notifies_access_admins(d
     created_spy = mocker.patch.object(get_notification_hook(), "access_group_request_created")
 
     group_request = await CreateGroupRequest(
-        requester_user=requester,
+        requester=requester,
         requested_group_name=f"App-{app_obj.name}-NewGroup",
         requested_group_description="New app group",
         requested_group_type="app_group",
@@ -134,7 +134,7 @@ async def test_create_role_group_request(
     await db.session.commit()
 
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name="Role-Engineering",
         requested_group_description="Engineering role",
         requested_group_type="role_group",
@@ -157,7 +157,7 @@ async def test_create_group_request_with_tags(
     await db.session.commit()
 
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name="Tagged Group",
         requested_group_description="Group with tags",
         requested_group_type="okta_group",
@@ -182,7 +182,7 @@ async def test_create_group_request_with_ownership_ending_at(
     requested_ending_at = datetime.now(UTC) + timedelta(days=60)
 
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name="Time Limited Group",
         requested_group_description="Group with time limit",
         requested_group_type="okta_group",
@@ -223,7 +223,7 @@ async def test_create_group_request_tag_limits_ownership_time(
 
     # Request ownership with no ending time (should be limited to 90 days by tag)
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name="Tag Limited Group",
         requested_group_description="Group with tag time limit",
         requested_group_type="okta_group",
@@ -269,7 +269,7 @@ async def test_create_group_request_tag_reduces_requested_ownership_time(
     requested_ending_at = datetime.now(UTC) + timedelta(days=90)
 
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name="Tag Reduced Group",
         requested_group_description="Group with reduced time",
         requested_group_type="okta_group",
@@ -317,7 +317,7 @@ async def test_approve_group_request_creates_group(
     mocker.patch.object(okta, "add_owner_to_group")
 
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name="New Group",
         requested_group_description="New group description",
         requested_group_type="okta_group",
@@ -382,7 +382,7 @@ async def test_approve_group_request_sets_owner_with_ending_time(
     requested_ending_at = datetime.now(UTC) + timedelta(days=60)
 
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name="Time Limited Ownership Group",
         requested_group_description="Group with time-limited ownership",
         requested_group_type="okta_group",
@@ -459,7 +459,7 @@ async def test_approve_group_request_tag_limits_owner_ending_time(
 
     # Request group with this tag, no ending time specified
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name="Tag Constrained Group",
         requested_group_description="Group with tag constraint",
         requested_group_type="okta_group",
@@ -544,7 +544,7 @@ async def test_approve_group_request_applies_tags(
     mocker.patch.object(okta, "add_owner_to_group")
 
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name="Tagged Group",
         requested_group_description="Group with tags",
         requested_group_type="okta_group",
@@ -609,7 +609,7 @@ async def test_approve_group_request_sets_name(
     mocker.patch.object(okta, "add_owner_to_group")
 
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name="Specific Name",
         requested_group_description="Specific description text",
         requested_group_type="okta_group",
@@ -657,7 +657,7 @@ async def test_approve_group_request_sets_type(
 
     # Test OktaGroup
     group_request_okta = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name="Regular Group",
         requested_group_description="Description",
         requested_group_type="okta_group",
@@ -682,7 +682,7 @@ async def test_approve_group_request_sets_type(
 
     # Test AppGroup
     group_request_app = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name=f"App-{app_obj.name}-Users",
         requested_group_description="App group",
         requested_group_type="app_group",
@@ -711,7 +711,7 @@ async def test_approve_group_request_sets_type(
 
     # Test RoleGroup
     group_request_role = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name="Role-Marketing",
         requested_group_description="Role group",
         requested_group_type="role_group",
@@ -772,7 +772,7 @@ async def test_app_owner_can_approve_request(
     )
 
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name=f"App-{app_obj.name}-NewGroup",
         requested_group_description="New app group",
         requested_group_type="app_group",
@@ -821,7 +821,7 @@ async def test_app_owner_can_reject_request(
     )
 
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name=f"App-{app_obj.name}-AnotherGroup",
         requested_group_description="Another app group",
         requested_group_type="app_group",
@@ -863,7 +863,7 @@ async def _create_app_group_request_with_owner(
         ended_at=owner_ended_at,
     )
     group_request = await CreateGroupRequest(
-        requester_user=requester,
+        requester=requester,
         requested_group_name=f"App-{app_obj.name}-NewGroup",
         requested_group_description="New app group",
         requested_group_type="app_group",
@@ -992,7 +992,7 @@ async def test_wrong_app_owner_cannot_approve_request(
 
     # Create request for other_app
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name=f"App-{other_app.name}-NewGroup",
         requested_group_description="Group for other app",
         requested_group_type="app_group",
@@ -1034,7 +1034,7 @@ async def test_admin_can_reject_request(
     await db.session.commit()
 
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name="Admin Rejected Group",
         requested_group_description="Group rejected by admin",
         requested_group_type="okta_group",
@@ -1067,7 +1067,7 @@ async def test_any_user_cannot_reject_request(
     await db.session.commit()
 
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name="Other User Can't Reject Group",
         requested_group_description="Group can't be rejected by non-admin user",
         requested_group_type="okta_group",
@@ -1098,7 +1098,7 @@ async def test_user_can_reject_own_request(
     await db.session.commit()
 
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name="Self Rejected Group",
         requested_group_description="Group I don't want anymore",
         requested_group_type="okta_group",
@@ -1129,7 +1129,7 @@ async def test_user_cannot_approve_own_request(
     await db.session.commit()
 
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name="Self Approval Attempt",
         requested_group_description="Trying to approve myself",
         requested_group_type="okta_group",
@@ -1178,7 +1178,7 @@ async def test_approver_can_modify_group_details(
     mocker.patch.object(okta, "add_owner_to_group")
 
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name="Original Name",
         requested_group_description="Original description",
         requested_group_type="okta_group",
@@ -1248,7 +1248,7 @@ async def test_cannot_approve_already_resolved_request(
     mocker.patch.object(okta, "add_owner_to_group")
 
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name="Already Resolved",
         requested_group_description="Description",
         requested_group_type="okta_group",
@@ -1303,7 +1303,7 @@ async def test_cannot_approve_deleted_requester(
     mocker.patch.object(okta, "add_owner_to_group")
 
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name="Deleted Requester Group",
         requested_group_description="Requester will be deleted",
         requested_group_type="okta_group",
@@ -1363,7 +1363,7 @@ async def test_app_owner_auto_approves_own_app_group_request(
 
     # App owner creates a group request for their own app
     group_request = await CreateGroupRequest(
-        requester_user=app_owner,
+        requester=app_owner,
         requested_group_name=f"App-{app_obj.name}-NewTeam",
         requested_group_description="New team group for the app",
         requested_group_type="app_group",
@@ -1435,7 +1435,7 @@ async def test_conditional_access_plugin_approves_group_request(
     )
 
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name=group_name,
         requested_group_description="Plugin approved",
         requested_group_type=group_type,
@@ -1502,7 +1502,7 @@ async def test_conditional_access_plugin_ending_at_caps_ownership(
     )
 
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name="Plugin Capped Group",
         requested_group_description="Plugin approved",
         requested_group_type="okta_group",
@@ -1549,7 +1549,7 @@ async def test_conditional_access_plugin_past_ending_at_routes_to_reviewers(
     )
 
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name="Plugin Expired Group",
         requested_group_description="Plugin approved into a closed window",
         requested_group_type="okta_group",
@@ -1588,7 +1588,7 @@ async def test_conditional_access_plugin_approval_of_taken_name_routes_to_review
     )
 
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name="Already Taken",
         requested_group_description="Collides with a live group",
         requested_group_type="okta_group",
@@ -1613,7 +1613,7 @@ async def test_create_group_request_with_taken_name_raises_conflict(
 
     with pytest.raises(ConflictError, match="already exists"):
         await CreateGroupRequest(
-            requester_user=user,
+            requester=user,
             requested_group_name=requested_name,
             requested_group_type="okta_group",
             request_reason="Need this group",
@@ -1628,7 +1628,7 @@ async def test_create_group_request_with_deleted_group_name_succeeds(app: FastAP
     await db.session.commit()
 
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name="Formerly Taken",
         requested_group_type="okta_group",
         request_reason="Need this group",
@@ -1660,7 +1660,7 @@ async def test_app_owner_auto_approval_of_taken_name_routes_to_reviewers(
     created_spy = mocker.patch.object(get_notification_hook(), "access_group_request_created")
 
     group_request = await CreateGroupRequest(
-        requester_user=app_owner,
+        requester=app_owner,
         requested_group_name=group_name,
         requested_group_type="app_group",
         requested_app_id=app_obj.id,
@@ -1699,7 +1699,7 @@ async def test_approve_group_request_with_taken_name_returns_409_via_http(
     db.session.add(user)
     await db.session.commit()
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name="Taken-Later",
         requested_group_type="okta_group",
         request_reason="Need this group",
@@ -1763,7 +1763,7 @@ async def test_app_owner_auto_approves_own_app_group_request_tagged(
     # App owner creates a group request for their own app
     # Include the tag in the request
     group_request = await CreateGroupRequest(
-        requester_user=app_owner,
+        requester=app_owner,
         requested_group_name=f"App-{app_obj.name}-NewTeam",
         requested_group_description="New team group for the app",
         requested_group_type="app_group",
@@ -1847,7 +1847,7 @@ async def test_random_user_cannot_approve_group_request(
     mocker.patch.object(okta, "add_owner_to_group")
 
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name="Random Approval Attempt",
         requested_group_description="Should not be approvable by random user",
         requested_group_type="okta_group",
@@ -1902,7 +1902,7 @@ async def test_app_owner_cannot_hijack_cross_app_group_via_resolved_name(
     sensitive_group = await AppGroupFactory.create_async(name="App-Finance-Sensitive", app_id=app_b.id)
 
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name=f"App-{app_a.name}-NewGroup",
         requested_group_description="New group for App A",
         requested_group_type="app_group",
@@ -1973,7 +1973,7 @@ async def test_app_owner_cannot_hijack_okta_group_via_resolved_name(
     existing_okta_group = await OktaGroupFactory.create_async(name="Okta-Platform-Admins")
 
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name=f"App-{app_obj.name}-NewGroup",
         requested_group_description="New group",
         requested_group_type="app_group",
@@ -2043,7 +2043,7 @@ async def test_app_owner_cannot_hijack_role_group_via_resolved_name(
     existing_role_group = await RoleGroupFactory.create_async(name="Role-Security-Engineers")
 
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name=f"App-{app_obj.name}-NewGroup",
         requested_group_description="New group",
         requested_group_type="app_group",
@@ -2113,7 +2113,7 @@ async def test_app_owner_cannot_hijack_group_via_resolved_name_case_insensitive(
     sensitive_group = await AppGroupFactory.create_async(name="App-Finance-Sensitive", app_id=app_b.id)
 
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name=f"App-{app_a.name}-NewGroup",
         requested_group_description="New group for App A",
         requested_group_type="app_group",
@@ -2180,7 +2180,7 @@ async def test_cannot_approve_okta_group_with_reserved_app_owners_name(
     await OktaUserGroupMemberFactory.create_async(user_id=app_owner.id, group_id=owner_group.id, is_owner=True)
 
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name=f"App-{app_obj.name}-NewGroup",
         requested_group_description="New group",
         requested_group_type="app_group",
@@ -2243,7 +2243,7 @@ async def test_cannot_approve_role_group_with_reserved_app_owners_name(
     await OktaUserGroupMemberFactory.create_async(user_id=app_owner.id, group_id=owner_group.id, is_owner=True)
 
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name=f"App-{app_obj.name}-NewGroup",
         requested_group_description="New group",
         requested_group_type="app_group",
@@ -2306,7 +2306,7 @@ async def test_cannot_approve_okta_group_with_any_reserved_app_prefix(
     await OktaUserGroupMemberFactory.create_async(user_id=app_owner.id, group_id=owner_group.id, is_owner=True)
 
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name=f"App-{app_obj.name}-NewGroup",
         requested_group_description="New group",
         requested_group_type="app_group",
@@ -2370,7 +2370,7 @@ async def test_cannot_approve_app_group_request_with_owners_group_name(
     await OktaUserGroupMemberFactory.create_async(user_id=app_owner.id, group_id=owner_group.id, is_owner=True)
 
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name=f"App-{app_obj.name}-NewGroup",
         requested_group_description="New group",
         requested_group_type="app_group",
@@ -2433,7 +2433,7 @@ async def test_cannot_approve_non_role_group_request_with_role_prefix(
     await OktaUserGroupMemberFactory.create_async(user_id=admin.id, group_id=access_admin_group.id, is_owner=False)
 
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name=f"{RoleGroup.ROLE_GROUP_NAME_PREFIX}Admins",
         requested_group_description="A role group",
         requested_group_type="role_group",
@@ -2474,7 +2474,7 @@ async def test_group_request_list_filters_via_http(client: AsyncClient, db: Db, 
     await db.session.commit()
 
     target_gr = await CreateGroupRequest(
-        requester_user=target_user,
+        requester=target_user,
         requested_group_name="ZelaTargetOktaGroup",
         requested_group_description="zela target desc",
         requested_group_type="okta_group",
@@ -2484,7 +2484,7 @@ async def test_group_request_list_filters_via_http(client: AsyncClient, db: Db, 
         request_reason="please",
     ).execute()
     other_gr = await CreateGroupRequest(
-        requester_user=other_user,
+        requester=other_user,
         requested_group_name=f"App-{target_app.name}-OtherDistinctApp",
         requested_group_description="distinct app group desc",
         requested_group_type="app_group",
@@ -2652,7 +2652,7 @@ async def test_put_group_request_ignores_legacy_resolution_reason_alias_via_http
     await db.session.commit()
 
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name="ResolveAliasOktaGroup",
         requested_group_description="alias drop test",
         requested_group_type="okta_group",
@@ -2681,7 +2681,7 @@ async def test_put_group_request_persists_reason_via_http(
     await db.session.commit()
 
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name="ResolveResolutionReasonOktaGroup",
         requested_group_description="reason test",
         requested_group_type="okta_group",
@@ -2745,7 +2745,7 @@ async def test_put_group_request_app_owner_cannot_escalate_to_role_group(
     # Regular user files an app_group request against Foo. Alice is a valid
     # approver for this request because she owns Foo.
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name=f"App-{foo_app.name}-Members",
         requested_group_description="legit app group",
         requested_group_type="app_group",
@@ -2823,7 +2823,7 @@ async def test_put_group_request_app_owner_cannot_escalate_to_other_app(
     await OktaUserGroupMemberFactory.create_async(user_id=alice.id, group_id=foo_owner_group.id, is_owner=True)
 
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name=f"App-{foo_app.name}-Members",
         requested_group_description="legit app group",
         requested_group_type="app_group",
@@ -2896,7 +2896,7 @@ async def test_approve_group_request_op_blocks_type_mismatch_for_non_admin(
     await OktaUserGroupMemberFactory.create_async(user_id=alice.id, group_id=foo_owner_group.id, is_owner=True)
 
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name=f"App-{foo_app.name}-Members",
         requested_group_description="legit app group",
         requested_group_type="app_group",
@@ -2950,7 +2950,7 @@ async def test_approve_app_group_request_with_non_conforming_resolved_name_is_re
     mocker.patch.object(okta, "add_owner_to_group")
 
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name=f"App-{app_name}-NewGroup",
         requested_group_description="New group",
         requested_group_type="app_group",
@@ -3000,7 +3000,7 @@ async def test_approve_group_request_notify_false_suppresses_completion(
     await db.session.commit()
 
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name="Notify Gate Group",
         requested_group_description="d",
         requested_group_type="okta_group",
@@ -3032,7 +3032,7 @@ async def test_reject_group_request_notify_false_suppresses_completion(
     await db.session.commit()
 
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name="Notify Gate Group",
         requested_group_description="d",
         requested_group_type="okta_group",

@@ -1011,12 +1011,7 @@ def _register_group_request_tools(mcp: MCPServer) -> None:
             query = query.where(GroupRequest.status == status)
         if requester_user_id:
             requester_id = current_user_id if requester_user_id == "@me" else requester_user_id
-            query = query.where(
-                or_(
-                    GroupRequest.requester_user_id == requester_id,
-                    GroupRequest.requester_service_principal_id == requester_id,
-                )
-            )
+            query = query.where(GroupRequest.is_requested_by(requester_id))
         if requested_group_type:
             query = query.where(GroupRequest.requested_group_type == requested_group_type)
         if requested_app_id:
@@ -1511,19 +1506,17 @@ def _register_write_tools(mcp: MCPServer) -> None:
 
             try:
                 gr = await CreateGroupRequest(
-                    requester_user=requester,
+                    requester=requester,
                     requested_group_name=body.requested_group_name,
                     requested_group_description=body.requested_group_description or "",
                     requested_group_type=body.requested_group_type,
                     requested_app_id=requested_app_id,
                     requested_group_tags=body.requested_group_tags,
                     requested_ownership_ending_at=body.requested_ownership_ending_at,
-                    requested_owner_user_ids=body.requested_owner_user_ids,
-                    requested_owner_role_ids=body.requested_owner_role_ids,
-                    requested_member_user_ids=body.requested_member_user_ids,
-                    requested_member_role_ids=body.requested_member_role_ids,
+                    requested_grants=body.requested_grants,
                     requested_membership_ending_at=body.requested_membership_ending_at,
                     request_reason=body.request_reason or "",
+                    access_reason=body.access_reason or "",
                 ).execute()
             except (ConflictError, InvalidRequestError) as exc:
                 return _error(exc.detail)
