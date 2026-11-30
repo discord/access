@@ -7,11 +7,11 @@ from sqlalchemy import func, select
 from api.context import get_request_context
 from api.exceptions import ConflictError, InvalidRequestError
 from api.extensions import db
-from api.models import AccessRequestStatus, App, AppGroup, AppRequest, OktaGroup, OktaUser, Tag
+from api.models import AccessRequestStatus, App, AppGroup, AppRequest, OktaGroup, OktaUser, RoleGroup, Tag
 from api.models.app_group import get_access_owners
 from api.models.okta_group import is_group_name_taken
 from api.models.tag import coalesce_ended_at
-from api.operations._active_ids import partition_active_role_ids, partition_active_user_ids
+from api.operations._active_ids import partition_active_ids
 from api.operations._fan_out import defer_notification
 from api.operations._grants import carry_out_grants, failed_grants_note
 from api.operations._requesters import load_active_requester, split_requester
@@ -181,12 +181,12 @@ class ApproveAppRequest:
         departed: list[str] = []
 
         async def active_users(ids: list[str]) -> list[str]:
-            active, gone = await partition_active_user_ids(ids)
+            active, gone = await partition_active_ids(OktaUser, ids)
             departed.extend(f"user {u}" for u in gone)
             return active
 
         async def active_roles(ids: list[str]) -> list[str]:
-            active, gone = await partition_active_role_ids(ids)
+            active, gone = await partition_active_ids(RoleGroup, ids)
             departed.extend(f"role {r}" for r in gone)
             return active
 

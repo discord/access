@@ -25,7 +25,7 @@ from api.models.app_group import get_access_owners
 from api.models.okta_group import is_group_name_taken
 from api.models.request_reviewers import get_assigned_reviewers
 from api.models.tag import effective_ended_at
-from api.operations._active_ids import require_active_role_ids, require_active_user_ids
+from api.operations._active_ids import require_active_ids
 from api.operations._fan_out import defer_notification
 from api.operations._grants import carry_out_grants, failed_grants_note
 from api.operations._requesters import load_active_requester, split_requester
@@ -279,19 +279,23 @@ class ApproveGroupRequest:
         ):
             return group_request
 
-        owner_user_ids = await require_active_user_ids(
+        owner_user_ids = await require_active_ids(
+            OktaUser,
             self.owner_user_ids if self.owner_user_ids is not None else group_request.requested_owner_user_ids,
             "owner",
         )
-        owner_role_ids = await require_active_role_ids(
+        owner_role_ids = await require_active_ids(
+            RoleGroup,
             self.owner_role_ids if self.owner_role_ids is not None else group_request.requested_owner_role_ids,
             "owner",
         )
-        member_user_ids = await require_active_user_ids(
+        member_user_ids = await require_active_ids(
+            OktaUser,
             self.member_user_ids if self.member_user_ids is not None else group_request.requested_member_user_ids,
             "member",
         )
-        member_role_ids = await require_active_role_ids(
+        member_role_ids = await require_active_ids(
+            RoleGroup,
             self.member_role_ids if self.member_role_ids is not None else group_request.requested_member_role_ids,
             "member",
         )

@@ -8,10 +8,10 @@ from sqlalchemy import func, select
 from api.context import get_request_context
 from api.exceptions import ConflictError, InvalidRequestError
 from api.extensions import db
-from api.models import AccessRequestStatus, App, AppGroup, AppRequest, OktaUser, ServicePrincipal, Tag
+from api.models import AccessRequestStatus, App, AppGroup, AppRequest, OktaUser, RoleGroup, ServicePrincipal, Tag
 from api.models.app_group import get_access_owners
 from api.models.tag import coalesce_ended_at
-from api.operations._active_ids import require_active_role_ids, require_active_user_ids
+from api.operations._active_ids import require_active_ids
 from api.operations._conditional_access import apply_conditional_access, current_status
 from api.operations._fan_out import defer_notification
 from api.operations._requesters import load_active_requester, split_requester
@@ -49,10 +49,10 @@ async def validate_app_groups(app_name: str, app_groups: list[AppRequestGroup]) 
         normalized.append(
             group.model_copy(
                 update={
-                    "owner_user_ids": await require_active_user_ids(group.owner_user_ids, "owner"),
-                    "owner_role_ids": await require_active_role_ids(group.owner_role_ids, "owner"),
-                    "member_user_ids": await require_active_user_ids(group.member_user_ids, "member"),
-                    "member_role_ids": await require_active_role_ids(group.member_role_ids, "member"),
+                    "owner_user_ids": await require_active_ids(OktaUser, group.owner_user_ids, "owner"),
+                    "owner_role_ids": await require_active_ids(RoleGroup, group.owner_role_ids, "owner"),
+                    "member_user_ids": await require_active_ids(OktaUser, group.member_user_ids, "member"),
+                    "member_role_ids": await require_active_ids(RoleGroup, group.member_role_ids, "member"),
                 }
             )
         )
@@ -139,8 +139,8 @@ class CreateAppRequest:
             raise InvalidRequestError("One or more tags not found")
         self._tag_ids = tag_ids
 
-        self._owner_user_ids = await require_active_user_ids(self.requested_owner_user_ids, "owner")
-        self._owner_role_ids = await require_active_role_ids(self.requested_owner_role_ids, "owner")
+        self._owner_user_ids = await require_active_ids(OktaUser, self.requested_owner_user_ids, "owner")
+        self._owner_role_ids = await require_active_ids(RoleGroup, self.requested_owner_role_ids, "owner")
         if not self._owner_user_ids and not self._owner_role_ids:
             if requester_user is None:
                 raise InvalidRequestError("A service principal's app request must name at least one owner")

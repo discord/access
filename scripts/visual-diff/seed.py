@@ -24,6 +24,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.orm import Session
 
+import api.models as _models
 from api.extensions import Base
 from api.models import (
     AccessRequest,
@@ -42,6 +43,11 @@ from api.models import (
     Tag,
 )
 
+# Models the merge base may not have yet; their rows are seeded only on a side that does.
+ServicePrincipal = getattr(_models, "ServicePrincipal", None)
+ServicePrincipalOwner = getattr(_models, "ServicePrincipalOwner", None)
+ServicePrincipalProvider = getattr(_models, "ServicePrincipalProvider", None)
+
 FIXTURES = json.loads((Path(__file__).parent / "fixtures.json").read_text())
 DAY = timedelta(days=1)
 
@@ -49,7 +55,7 @@ DAY = timedelta(days=1)
 def _rows(anchor: datetime) -> list[Any]:
     """Build every row to insert, in foreign-key order."""
     users, apps, groups = FIXTURES["users"], FIXTURES["apps"], FIXTURES["groups"]
-    tags, requests = FIXTURES["tags"], FIXTURES["requests"]
+    tags, requests, service_principals = FIXTURES["tags"], FIXTURES["requests"], FIXTURES["servicePrincipals"]
     created = anchor - 60 * DAY
 
     def stamps(at: datetime = created) -> dict[str, datetime]:
@@ -194,7 +200,29 @@ def _rows(anchor: datetime) -> list[Any]:
             request_reason="A home for data platform access",
             **stamps(anchor - 1 * DAY),
         ),
-    ]
+    ] + (
+        [
+            ServicePrincipal(
+                id=service_principals["deploy"],
+                display_name="Deploy bot",
+                description="Ships releases and cleans up the groups it creates",
+                provider=ServicePrincipalProvider.CLOUDFLARE,
+                subject="vd0000000000000000000000000000001.access",
+                **stamps(anchor - 10 * DAY),
+            ),
+            ServicePrincipalOwner(
+                id=1, service_principal_id=service_principals["deploy"], user_id=users["owner"], created_at=created
+            ),
+            ServicePrincipalOwner(
+                id=2,
+                service_principal_id=service_principals["deploy"],
+                role_group_id=groups["role"],
+                created_at=created,
+            ),
+        ]
+        if ServicePrincipal is not None
+        else []
+    )
 
 
 async def main(db_file: str, anchor: datetime) -> None:

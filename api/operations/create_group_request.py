@@ -22,7 +22,7 @@ from api.models.app_group import get_app_managers
 from api.models.okta_group import is_group_name_taken
 from api.models.request_reviewers import get_assigned_reviewers
 from api.models.tag import coalesce_ended_at
-from api.operations._active_ids import require_active_role_ids, require_active_user_ids
+from api.operations._active_ids import require_active_ids
 from api.operations._fan_out import defer_notification
 from api.operations._requesters import split_requester
 from api.operations._service_principals import audit_ref
@@ -151,10 +151,10 @@ class CreateGroupRequest:
         if await is_group_name_taken(self.requested_group_name):
             raise ConflictError(f"A group named '{self.requested_group_name}' already exists.")
 
-        owner_user_ids = await require_active_user_ids(self.requested_owner_user_ids, "owner")
-        owner_role_ids = await require_active_role_ids(self.requested_owner_role_ids, "owner")
-        member_user_ids = await require_active_user_ids(self.requested_member_user_ids, "member")
-        member_role_ids = await require_active_role_ids(self.requested_member_role_ids, "member")
+        owner_user_ids = await require_active_ids(OktaUser, self.requested_owner_user_ids, "owner")
+        owner_role_ids = await require_active_ids(RoleGroup, self.requested_owner_role_ids, "owner")
+        member_user_ids = await require_active_ids(OktaUser, self.requested_member_user_ids, "member")
+        member_role_ids = await require_active_ids(RoleGroup, self.requested_member_role_ids, "member")
         if self.requested_group_type == "role_group" and (owner_role_ids or member_role_ids):
             raise InvalidRequestError("Roles cannot be added to other Roles")
         # A request that names no owners makes its requester the owner. A service
