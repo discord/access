@@ -660,3 +660,10 @@ async def test_app_group_names_are_prefixed_for_the_requester(db: Db) -> None:
             requested_app_name="Prefixed-Again",
             requested_app_groups=[AppRequestGroup(name="Owners")],
         ).execute()
+
+
+async def test_a_long_resolution_reason_fits_its_column(db: Db, client: AsyncClient) -> None:
+    ar = await CreateAppRequest(requester=await OktaUserFactory.create_async(), requested_app_name="Verbose").execute()
+    rep = await client.put(f"{AR_URL}/{ar.id}", json={"approved": True, "reason": "x" * 2000})
+    assert rep.status_code == 200, rep.text
+    assert len(rep.json()["resolution_reason"]) <= 1024

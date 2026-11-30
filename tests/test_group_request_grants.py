@@ -741,3 +741,88 @@ async def test_plugin_approval_that_finds_something_gone_leaves_the_request_pend
     assert gr is not None
     await db.session.refresh(gr)
     assert gr.status == AccessRequestStatus.PENDING
+
+
+async def test_request_saved_without_owners_makes_its_requester_the_owner(db: Db) -> None:
+    requester = await OktaUserFactory.create_async()
+    requester_id = requester.id
+    gr = await CreateGroupRequest(
+        requester=requester, requested_group_name="Legacy-Row", requested_group_type="okta_group"
+    ).execute()
+    assert gr is not None
+    # As an older release, which knows no grants, would have saved it.
+    gr.requested_grants = NamedGrants()
+    await db.session.commit()
+
+    await ApproveGroupRequest(group_request=gr, approver_user=await _admin(db)).execute()
+    await db.session.refresh(gr)
+    assert gr.status == AccessRequestStatus.APPROVED
+    assert gr.approved_group_id is not None
+    assert set((await _grants(db, gr.approved_group_id))["owner_users"]) == {requester_id}
+
+
+async def test_approver_supplies_the_justification_added_grants_need(db: Db, client: AsyncClient) -> None:
+    tag = await TagFactory.create_async(constraints={Tag.REQUIRE_MEMBER_REASON_CONSTRAINT_KEY: True})
+    member = await OktaUserFactory.create_async()
+    requester = await OktaUserFactory.create_async()
+    tag_id, member_id, requester_id = tag.id, member.id, requester.id
+    gr = await CreateGroupRequest(
+        requester=requester,
+        requested_group_name="Approver-Justified",
+        requested_group_type="okta_group",
+        requested_group_tags=[tag_id],
+        request_reason="a home for the team",
+    ).execute()
+    assert gr is not None
+    gr_id = gr.id
+    body: dict[str, Any] = {
+        "approved": True,
+        "resolved_grants": {"owner_user_ids": [requester_id], "member_user_ids": [member_id]},
+    }
+
+    # The approver adds a member the tag requires a reason for; the request has none to give.
+    rep = await client.put(f"{GR_URL}/{gr_id}", json=body)
+    assert rep.status_code == 400
+    assert "access justification" in rep.json()["detail"]
+
+    rep = await client.put(f"{GR_URL}/{gr_id}", json={**body, "access_reason": "Joins the on-call rotation"})
+    assert rep.status_code == 200, rep.text
+    membership = (
+        await db.session.scalars(
+            select(OktaUserGroupMember)
+            .where(OktaUserGroupMember.group_id == rep.json()["approved_group_id"])
+            .where(OktaUserGroupMember.user_id == member_id)
+        )
+    ).one()
+    assert membership.created_reason == "Joins the on-call rotation"
+
+
+async def test_many_failed_grants_still_fit_the_resolution_reason(db: Db, mocker: MockerFixture) -> None:
+    members = [await OktaUserFactory.create_async() for _ in range(3)]
+    gr = await CreateGroupRequest(
+        requester=await OktaUserFactory.create_async(),
+        requested_group_name="Overflow",
+        requested_group_type="okta_group",
+        requested_grants=NamedGrants(member_user_ids=[m.id for m in members]),
+    ).execute()
+    assert gr is not None
+    gr_id = gr.id
+
+    from api.operations import modify_group_users
+
+    real_execute = modify_group_users.ModifyGroupUsers.execute
+
+    async def fail_members(self: Any) -> Any:
+        if self.member_ids_to_add:
+            raise RuntimeError("Okta unavailable")
+        return await real_execute(self)
+
+    mocker.patch.object(modify_group_users.ModifyGroupUsers, "execute", fail_members)
+    await ApproveGroupRequest(group_request=gr_id, approver_user=await _admin(db), approval_reason="x" * 1020).execute()
+
+    reloaded = await db.session.get(GroupRequest, gr_id)
+    assert reloaded is not None
+    await db.session.refresh(reloaded)
+    assert reloaded.status == AccessRequestStatus.APPROVED
+    assert len(reloaded.resolution_reason) <= 1024
+    assert reloaded.resolution_reason.endswith("(1 grants not made, see logs)")
