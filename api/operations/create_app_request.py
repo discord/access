@@ -1,95 +1,71 @@
 import logging
 import secrets
 import string
+from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from api.context import get_request_context
-from api.exceptions import ConflictError, InvalidRequestError
+from api.exceptions import InvalidRequestError
 from api.extensions import db
-from api.models import AccessRequestStatus, App, AppGroup, AppRequest, OktaUser, RoleGroup, ServicePrincipal, Tag
-from api.models.app_group import get_access_owners
+from api.models import AccessRequestStatus, AppRequest, NamedGrants, OktaUser, ServicePrincipal, Tag
+from api.models.request_reviewers import get_assigned_reviewers
 from api.models.tag import coalesce_ended_at
-from api.operations._active_ids import require_active_ids
+from api.operations._app_requests import (
+    active_grants,
+    ensure_app_name_available,
+    has_member_grants,
+    requester_only,
+    require_app_access_reason,
+    validate_app_groups,
+)
 from api.operations._conditional_access import apply_conditional_access, current_status
 from api.operations._fan_out import defer_notification
 from api.operations._requesters import load_active_requester, split_requester
 from api.operations._service_principals import audit_ref
-from api.operations.approve_app_request import ApproveAppRequest, ensure_app_group_names_free
-from api.operations.create_app import owner_group_conflict
+from api.operations.approve_app_request import ApproveAppRequest
 from api.operations.reject_app_request import RejectAppRequest
 from api.plugins import ConditionalAccessHook, NotificationHook, evaluate_conditional_access
+from api.plugins.app_group_lifecycle import validate_app_group_lifecycle_plugin_app_config
 from api.schemas import AuditLogSchema, EventType
 from api.schemas.app_requests import AppRequestGroup
 
 logger = logging.getLogger(__name__)
 
 
-async def validate_app_groups(app_name: str, app_groups: list[AppRequestGroup]) -> list[AppRequestGroup]:
-    """Check an app request's initial app groups and return them with their ids deduplicated.
+@dataclass
+class ValidAppRequest:
+    """What `CreateAppRequest.validate` loaded and checked.
 
-    Raises:
-        InvalidRequestError: A name lacks the app's prefix, names its owners group,
-            repeats, or a named owner or member is unknown.
-        ConflictError: A group with one of the names already exists.
+    Attributes:
+        requester: The active user or service principal filing the request.
+        tags: The app's tags.
+        owners_group: The app's owners and its owners group's members, owners defaulted.
+        app_groups: The initial app groups, with their grants checked.
     """
-    prefix = f"{AppGroup.APP_GROUP_NAME_PREFIX}{app_name}{AppGroup.APP_NAME_GROUP_NAME_SEPARATOR}"
-    owners_group_name = f"{prefix}{AppGroup.APP_OWNERS_GROUP_NAME_SUFFIX}"
-    seen: set[str] = set()
-    normalized = []
-    for group in app_groups:
-        if not group.name.startswith(prefix):
-            raise InvalidRequestError(f"App group name must be prefixed with {prefix}")
-        if group.name.lower() == owners_group_name.lower():
-            raise InvalidRequestError(f"{owners_group_name} is created with the app; name its owners on the app")
-        if group.name.lower() in seen:
-            raise InvalidRequestError(f"App group {group.name} is named more than once")
-        seen.add(group.name.lower())
-        normalized.append(
-            group.model_copy(
-                update={
-                    "owner_user_ids": await require_active_ids(OktaUser, group.owner_user_ids, "owner"),
-                    "owner_role_ids": await require_active_ids(RoleGroup, group.owner_role_ids, "owner"),
-                    "member_user_ids": await require_active_ids(OktaUser, group.member_user_ids, "member"),
-                    "member_role_ids": await require_active_ids(RoleGroup, group.member_role_ids, "member"),
-                }
-            )
-        )
-    await ensure_app_group_names_free([group.name for group in normalized])
-    return normalized
 
-
-def has_member_grants(app_groups: list[AppRequestGroup]) -> bool:
-    """Whether any initial app group names members."""
-    return any(group.member_user_ids or group.member_role_ids for group in app_groups)
-
-
-async def ensure_app_name_available(app_name: str) -> None:
-    """Raise `ConflictError` if an app named `app_name` can't be created."""
-    existing = (
-        await db.session.scalars(
-            select(App.id).where(func.lower(App.name) == func.lower(app_name)).where(App.deleted_at.is_(None))
-        )
-    ).first()
-    if existing is not None:
-        raise ConflictError(f"An app named '{app_name}' already exists.")
-    conflict = await owner_group_conflict(app_name)
-    if conflict is not None:
-        raise ConflictError(conflict)
+    requester: OktaUser | ServicePrincipal
+    tags: list[Tag]
+    owners_group: NamedGrants
+    app_groups: list[AppRequestGroup]
 
 
 class CreateAppRequest:
-    """Create an app request, then auto-approve, reject, or route it to Access admins.
+    """Create an app request, then auto-approve, reject, or route it to its reviewers.
 
     The requester is a user or a service principal. A user's request that names
     no owners makes the user the app's owner; a service principal's request must
     name at least one owner, since a service principal is never made an owner.
 
     Raises:
-        InvalidRequestError: A tag, owner, or member is unknown, an app group name is
-            invalid, or a service principal's request names no owners.
+        InvalidRequestError: The requester is not active; a tag, owner, or member is
+            unknown; an app group name or the plugin config is invalid; a service
+            principal's request names no owners; or the app's tags require an access
+            justification the request lacks.
         ConflictError: The app can't be created under the requested name.
+        AppGroupLifecyclePluginFilteringError: The requested plugin is not registered.
     """
 
     def __init__(
@@ -99,62 +75,76 @@ class CreateAppRequest:
         requested_app_name: str,
         requested_app_description: str = "",
         requested_app_tags: list[str] | None = None,
-        requested_owner_user_ids: list[str] | None = None,
-        requested_owner_role_ids: list[str] | None = None,
+        requested_owners_group: NamedGrants | None = None,
         requested_app_groups: list[AppRequestGroup] | None = None,
         requested_ownership_ending_at: datetime | None = None,
         requested_membership_ending_at: datetime | None = None,
+        requested_app_group_lifecycle_plugin: str | None = None,
+        requested_plugin_data: dict[str, Any] | None = None,
         request_reason: str = "",
+        access_reason: str = "",
     ):
         self.id = "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(20))
         self.requester_id = requester if isinstance(requester, str) else requester.id
         self.requested_app_name = requested_app_name
         self.requested_app_description = requested_app_description
         self.requested_app_tags = requested_app_tags or []
-        self.requested_owner_user_ids = requested_owner_user_ids or []
-        self.requested_owner_role_ids = requested_owner_role_ids or []
+        self.requested_owners_group = requested_owners_group or NamedGrants()
         self.requested_app_groups = requested_app_groups or []
         self.requested_ownership_ending_at = requested_ownership_ending_at
         self.requested_membership_ending_at = requested_membership_ending_at
+        self.requested_app_group_lifecycle_plugin = requested_app_group_lifecycle_plugin
+        self.requested_plugin_data = requested_plugin_data or {}
         self.request_reason = request_reason
+        self.access_reason = access_reason
 
-    async def validate(self) -> None:
+    async def validate(self) -> ValidAppRequest:
         """Check the request without creating it, so a caller can do so before acting on it.
+
+        Returns:
+            What the check loaded, for `execute` to create the request from.
 
         Raises:
             The same errors as `execute`.
         """
         requester = await load_active_requester(self.requester_id)
-        assert requester is not None
-        self._requester = requester
+        if requester is None:
+            raise InvalidRequestError("The requester is not an active user or service principal")
         requester_user, _ = split_requester(requester)
 
         await ensure_app_name_available(self.requested_app_name)
 
         tag_ids = list(dict.fromkeys(self.requested_app_tags))
-        self._tags = list(
+        tags = list(
             (await db.session.scalars(select(Tag).where(Tag.id.in_(tag_ids)).where(Tag.deleted_at.is_(None)))).all()
         )
-        if len(self._tags) != len(tag_ids):
+        if len(tags) != len(tag_ids):
             raise InvalidRequestError("One or more tags not found")
-        self._tag_ids = tag_ids
 
-        self._owner_user_ids = await require_active_ids(OktaUser, self.requested_owner_user_ids, "owner")
-        self._owner_role_ids = await require_active_ids(RoleGroup, self.requested_owner_role_ids, "owner")
-        if not self._owner_user_ids and not self._owner_role_ids:
+        if self.requested_app_group_lifecycle_plugin is not None:
+            plugin_errors = validate_app_group_lifecycle_plugin_app_config(
+                self.requested_plugin_data, self.requested_app_group_lifecycle_plugin
+            )
+            if plugin_errors:
+                raise InvalidRequestError(f"plugin_data: {plugin_errors}")
+
+        owners_group = await active_grants(self.requested_owners_group)
+        if not owners_group.has_owners:
             if requester_user is None:
                 raise InvalidRequestError("A service principal's app request must name at least one owner")
-            self._owner_user_ids = [requester_user.id]
-        self._app_groups = await validate_app_groups(self.requested_app_name, self.requested_app_groups)
+            owners_group.owner_user_ids = [requester_user.id]
+        app_groups = await validate_app_groups(self.requested_app_name, self.requested_app_groups)
+        if not requester_only(owners_group, app_groups, requester_user.id if requester_user else None):
+            await require_app_access_reason(
+                self.requested_app_name, tag_ids, owners_group, app_groups, self.access_reason
+            )
+        return ValidAppRequest(requester=requester, tags=tags, owners_group=owners_group, app_groups=app_groups)
 
     async def execute(self) -> AppRequest:
         """Validate and create the request and return it."""
-        await self.validate()
-        requester = self._requester
+        valid = await self.validate()
+        requester = valid.requester
         requester_user, requester_service_principal = split_requester(requester)
-        tags, tag_ids = self._tags, self._tag_ids
-        owner_user_ids, owner_role_ids = self._owner_user_ids, self._owner_role_ids
-        app_groups = self._app_groups
 
         app_request = AppRequest(
             id=self.id,
@@ -163,25 +153,30 @@ class CreateAppRequest:
             requester_service_principal_id=requester_service_principal.id if requester_service_principal else None,
             requested_app_name=self.requested_app_name,
             requested_app_description=self.requested_app_description,
-            requested_app_tags=tag_ids,
-            requested_owner_user_ids=owner_user_ids,
-            requested_owner_role_ids=owner_role_ids,
-            requested_app_groups=[group.model_dump() for group in app_groups],
+            requested_app_tags=[tag.id for tag in valid.tags],
+            requested_owners_group=valid.owners_group,
+            requested_app_groups=[group.model_dump() for group in valid.app_groups],
             requested_ownership_ending_at=coalesce_ended_at(
-                Tag.OWNER_TIME_LIMIT_CONSTRAINT_KEY, tags, self.requested_ownership_ending_at, group_is_managed=True
+                Tag.OWNER_TIME_LIMIT_CONSTRAINT_KEY,
+                valid.tags,
+                self.requested_ownership_ending_at,
+                group_is_managed=True,
             ),
             # A request without members grants no membership, so it has no membership window.
             requested_membership_ending_at=(
                 coalesce_ended_at(
                     Tag.MEMBER_TIME_LIMIT_CONSTRAINT_KEY,
-                    tags,
+                    valid.tags,
                     self.requested_membership_ending_at,
                     group_is_managed=True,
                 )
-                if has_member_grants(app_groups)
+                if has_member_grants(valid.owners_group, valid.app_groups)
                 else None
             ),
+            requested_app_group_lifecycle_plugin=self.requested_app_group_lifecycle_plugin,
+            requested_plugin_data=self.requested_plugin_data,
             request_reason=self.request_reason,
+            access_reason=self.access_reason,
         )
         db.session.add(app_request)
         await db.session.commit()
@@ -207,22 +202,22 @@ class CreateAppRequest:
             await evaluate_conditional_access(
                 ConditionalAccessHook.APP_REQUEST_CREATED, app_request=app_request, requester=requester
             ),
-            request_label=f"app request {app_request.id}",
+            request_label=f"app request {app_request_id}",
             approve=lambda r: ApproveAppRequest(
-                app_request=app_request,
+                app_request=app_request_id,
                 approval_reason=r.reason,
                 ending_at=r.ending_at,
                 membership_ending_at=r.membership_ending_at,
                 notify=False,
             ).execute(),
             reject=lambda r: RejectAppRequest(
-                app_request=app_request, rejection_reason=r.reason, notify=False
+                app_request=app_request_id, rejection_reason=r.reason, notify=False
             ).execute(),
             status=lambda: current_status(AppRequest, app_request_id),
         ):
             return app_request
 
-        approvers = await get_access_owners()
+        approvers = await get_assigned_reviewers(app_request)
         await defer_notification(
             db.session,
             NotificationHook.ACCESS_APP_REQUEST_CREATED,

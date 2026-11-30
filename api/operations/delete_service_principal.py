@@ -34,6 +34,7 @@ class DeleteServicePrincipal:
         if service_principal is None:
             raise ResourceGoneError("Service principal not found")
         snapshot = audit_snapshot(service_principal)
+        service_principal_id = service_principal.id
         service_principal.deleted_at = func.now()
         await db.session.commit()
         logging.getLogger("access.audit").info(
@@ -45,7 +46,7 @@ class DeleteServicePrincipal:
         for group_request in (
             await db.session.scalars(
                 select(GroupRequest)
-                .where(GroupRequest.requester_service_principal_id == self.service_principal_id)
+                .where(GroupRequest.requester_service_principal_id == service_principal_id)
                 .where(GroupRequest.status == AccessRequestStatus.PENDING)
                 .where(GroupRequest.resolved_at.is_(None))
             )

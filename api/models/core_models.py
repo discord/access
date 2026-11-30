@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, ClassVar, Optional
@@ -8,6 +9,7 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    ColumnElement,
     DateTime,
     Enum,
     ForeignKey,
@@ -16,9 +18,11 @@ from sqlalchemy import (
     TypeDecorator,
     Unicode,
     func,
+    or_,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.hybrid import hybrid_method
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 from sqlalchemy.sql import expression
 from sqlalchemy_json import mutable_json_type
@@ -47,6 +51,56 @@ class NaiveUTCDateTime(TypeDecorator[datetime]):
         if isinstance(value, datetime) and value.tzinfo is not None:
             return value.astimezone(UTC).replace(tzinfo=None)
         return value
+
+
+@dataclass
+class NamedGrants:
+    """The users and roles a request names to own a group and to be members of it.
+
+    Attributes:
+        owner_user_ids: Users to make owners.
+        owner_role_ids: Roles to make owners.
+        member_user_ids: Users to make members.
+        member_role_ids: Roles to make members.
+    """
+
+    owner_user_ids: list[str] = field(default_factory=list)
+    owner_role_ids: list[str] = field(default_factory=list)
+    member_user_ids: list[str] = field(default_factory=list)
+    member_role_ids: list[str] = field(default_factory=list)
+
+    @property
+    def user_ids(self) -> list[str]:
+        """Every named user, owners first, each once."""
+        return list(dict.fromkeys(self.owner_user_ids + self.member_user_ids))
+
+    @property
+    def role_ids(self) -> list[str]:
+        """Every named role, owners first, each once."""
+        return list(dict.fromkeys(self.owner_role_ids + self.member_role_ids))
+
+    @property
+    def has_owners(self) -> bool:
+        """Whether any owner is named."""
+        return bool(self.owner_user_ids or self.owner_role_ids)
+
+    @property
+    def has_members(self) -> bool:
+        """Whether any member is named."""
+        return bool(self.member_user_ids or self.member_role_ids)
+
+
+class NamedGrantsType(TypeDecorator[NamedGrants]):
+    """JSON column holding a `NamedGrants`, read back with every list present."""
+
+    impl = JSON().with_variant(JSONB, "postgresql")
+    cache_ok = True
+
+    def process_bind_param(self, value: NamedGrants | None, dialect: Any) -> dict[str, list[str]] | None:
+        return asdict(value) if value is not None else None
+
+    def process_result_value(self, value: dict[str, list[str]] | None, dialect: Any) -> NamedGrants | None:
+        return NamedGrants(**value) if value is not None else None
 
 
 class OktaUserGroupMember(Base):
@@ -659,6 +713,16 @@ class AppGroup(OktaGroup):
     APP_NAME_GROUP_NAME_SEPARATOR = "-"
     APP_OWNERS_GROUP_NAME_SUFFIX = "Owners"
 
+    @classmethod
+    def prefix_for(cls, app_name: str) -> str:
+        """The prefix every app group of the app named `app_name` carries, such as "App-Wiki-"."""
+        return f"{cls.APP_GROUP_NAME_PREFIX}{app_name}{cls.APP_NAME_GROUP_NAME_SEPARATOR}"
+
+    @classmethod
+    def owners_group_name_for(cls, app_name: str) -> str:
+        """The name of the owners group of the app named `app_name`, such as "App-Wiki-Owners"."""
+        return f"{cls.prefix_for(app_name)}{cls.APP_OWNERS_GROUP_NAME_SUFFIX}"
+
     __tablename__ = "app_group"
     id: Mapped[str] = mapped_column(Unicode(50), ForeignKey("okta_group.id"), primary_key=True)
 
@@ -950,16 +1014,19 @@ class RoleRequest(Base):
     )
 
 
+_EMPTY_GRANTS = '{"owner_user_ids": [], "owner_role_ids": [], "member_user_ids": [], "member_role_ids": []}'
+
+
 class RequestedByMixin:
     """Who filed a request: exactly one of a user and a service principal.
 
-    For the request models, which each declare `requester_user_id` and
+    For a request model that declares `requester_user_id` and
     `requester_service_principal_id`.
     """
 
     if TYPE_CHECKING:
-        requester_user_id: str | None
-        requester_service_principal_id: str | None
+        requester_user_id: Mapped[str | None]
+        requester_service_principal_id: Mapped[str | None]
 
     @property
     def requester_id(self) -> str:
@@ -968,9 +1035,19 @@ class RequestedByMixin:
         assert requester_id is not None
         return requester_id
 
+    @hybrid_method
     def is_requested_by(self, caller_id: str | None) -> bool:
-        """Whether `caller_id` (a user or service principal id) filed the request."""
+        """Whether `caller_id` (a user or service principal id) filed the request.
+
+        On the class, the same test as a SQL expression for a query's filter.
+        """
         return caller_id is not None and caller_id == self.requester_id
+
+    @is_requested_by.expression
+    @classmethod
+    def _is_requested_by_expression(cls, caller_id: str | None) -> ColumnElement[bool]:
+        """`is_requested_by` as a SQL expression."""
+        return or_(cls.requester_user_id == caller_id, cls.requester_service_principal_id == caller_id)
 
 
 class GroupRequest(Base, RequestedByMixin):
@@ -1026,35 +1103,16 @@ class GroupRequest(Base, RequestedByMixin):
         default=dict,
         server_default="{}",
     )
-    # Owners and members to grant on the new group, as user ids and role group ids.
-    requested_owner_user_ids: Mapped[list[str]] = mapped_column(
-        mutable_json_type(dbtype=JSON().with_variant(JSONB, "postgresql"), nested=True),
-        nullable=False,
-        default=list,
-        server_default="[]",
-    )
-    requested_owner_role_ids: Mapped[list[str]] = mapped_column(
-        mutable_json_type(dbtype=JSON().with_variant(JSONB, "postgresql"), nested=True),
-        nullable=False,
-        default=list,
-        server_default="[]",
-    )
-    requested_member_user_ids: Mapped[list[str]] = mapped_column(
-        mutable_json_type(dbtype=JSON().with_variant(JSONB, "postgresql"), nested=True),
-        nullable=False,
-        default=list,
-        server_default="[]",
-    )
-    requested_member_role_ids: Mapped[list[str]] = mapped_column(
-        mutable_json_type(dbtype=JSON().with_variant(JSONB, "postgresql"), nested=True),
-        nullable=False,
-        default=list,
-        server_default="[]",
+    # Owners and members to grant on the new group.
+    requested_grants: Mapped[NamedGrants] = mapped_column(
+        NamedGrantsType(), nullable=False, default=NamedGrants, server_default=_EMPTY_GRANTS
     )
     # End date for the member grants; `requested_ownership_ending_at` covers the owner grants.
     requested_membership_ending_at: Mapped[datetime | None] = mapped_column(NaiveUTCDateTime())
     # Will also be used to populate owner access reason field
     request_reason: Mapped[str] = mapped_column(Unicode(1024), nullable=False, default="")
+    # Why the named owners and members need their access; recorded as each grant's reason.
+    access_reason: Mapped[str] = mapped_column(Unicode(1024), nullable=False, default="", server_default="")
 
     # Since resolver can edit all fields before group is created, have 'resolved' version
     resolver_user_id: Mapped[str | None] = mapped_column(Unicode(50), ForeignKey("okta_user.id"))
@@ -1087,31 +1145,9 @@ class GroupRequest(Base, RequestedByMixin):
         default=dict,
         server_default="{}",
     )
-    # The owners and members granted on approval. Written when the request is
-    # approved; empty until then.
-    resolved_owner_user_ids: Mapped[list[str]] = mapped_column(
-        mutable_json_type(dbtype=JSON().with_variant(JSONB, "postgresql"), nested=True),
-        nullable=False,
-        default=list,
-        server_default="[]",
-    )
-    resolved_owner_role_ids: Mapped[list[str]] = mapped_column(
-        mutable_json_type(dbtype=JSON().with_variant(JSONB, "postgresql"), nested=True),
-        nullable=False,
-        default=list,
-        server_default="[]",
-    )
-    resolved_member_user_ids: Mapped[list[str]] = mapped_column(
-        mutable_json_type(dbtype=JSON().with_variant(JSONB, "postgresql"), nested=True),
-        nullable=False,
-        default=list,
-        server_default="[]",
-    )
-    resolved_member_role_ids: Mapped[list[str]] = mapped_column(
-        mutable_json_type(dbtype=JSON().with_variant(JSONB, "postgresql"), nested=True),
-        nullable=False,
-        default=list,
-        server_default="[]",
+    # The owners and members granted on approval; empty until then.
+    resolved_grants: Mapped[NamedGrants] = mapped_column(
+        NamedGrantsType(), nullable=False, default=NamedGrants, server_default=_EMPTY_GRANTS
     )
     resolved_membership_ending_at: Mapped[datetime | None] = mapped_column(NaiveUTCDateTime())
     resolution_reason: Mapped[str] = mapped_column(Unicode(1024), nullable=False, default="")
@@ -1215,21 +1251,11 @@ class AppRequest(Base, RequestedByMixin):
         default=list,
         server_default="[]",
     )
-    # Owners of the app: owners and members of its owners group.
-    requested_owner_user_ids: Mapped[list[str]] = mapped_column(
-        mutable_json_type(dbtype=JSON().with_variant(JSONB, "postgresql"), nested=True),
-        nullable=False,
-        default=list,
-        server_default="[]",
+    # The app's owners, who own its owners group, and that group's members.
+    requested_owners_group: Mapped[NamedGrants] = mapped_column(
+        NamedGrantsType(), nullable=False, default=NamedGrants, server_default=_EMPTY_GRANTS
     )
-    requested_owner_role_ids: Mapped[list[str]] = mapped_column(
-        mutable_json_type(dbtype=JSON().with_variant(JSONB, "postgresql"), nested=True),
-        nullable=False,
-        default=list,
-        server_default="[]",
-    )
-    # Initial app groups, each {"name", "description", "owner_user_ids",
-    # "owner_role_ids", "member_user_ids", "member_role_ids"}.
+    # Initial app groups, each {"name", "description", "grants"}, with "grants" a `NamedGrants`.
     requested_app_groups: Mapped[list[dict[str, Any]]] = mapped_column(
         mutable_json_type(dbtype=JSON().with_variant(JSONB, "postgresql"), nested=True),
         nullable=False,
@@ -1239,7 +1265,17 @@ class AppRequest(Base, RequestedByMixin):
     # End dates for the owner grants (including the app's owners) and the member grants.
     requested_ownership_ending_at: Mapped[datetime | None] = mapped_column(NaiveUTCDateTime())
     requested_membership_ending_at: Mapped[datetime | None] = mapped_column(NaiveUTCDateTime())
+    # The app's group lifecycle plugin and its app-level config.
+    requested_app_group_lifecycle_plugin: Mapped[str | None] = mapped_column(Unicode(255))
+    requested_plugin_data: Mapped[dict[str, Any]] = mapped_column(
+        mutable_json_type(dbtype=JSON().with_variant(JSONB, "postgresql"), nested=True),
+        nullable=False,
+        default=dict,
+        server_default="{}",
+    )
     request_reason: Mapped[str] = mapped_column(Unicode(1024), nullable=False, default="")
+    # Why the named owners and members need their access; recorded as each grant's reason.
+    access_reason: Mapped[str] = mapped_column(Unicode(1024), nullable=False, default="", server_default="")
 
     resolver_user_id: Mapped[str | None] = mapped_column(Unicode(50), ForeignKey("okta_user.id"))
     # Set instead of `resolver_user_id` when a service principal withdraws its own request.

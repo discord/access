@@ -19,7 +19,6 @@ import Typography from '@mui/material/Typography';
 
 import {FormContainer, AutocompleteElement, SelectElement, TextFieldElement} from 'react-hook-form-mui';
 import {DatePickerElement} from 'react-hook-form-mui/date-pickers';
-import {useFormContext, useWatch} from 'react-hook-form';
 
 import {
   useGroupRequestsCreate,
@@ -32,6 +31,7 @@ import {
 import AppGroupLifecyclePluginConfigurationForm from '../../components/AppGroupLifecyclePluginConfigurationForm';
 import {pluginIdForApp, extractRequestedPluginData} from './pluginConfig';
 import TagsField, {inheritedAppTags} from './TagsField';
+import {AccessLengthField, endingAt} from '../../components/AccessDuration';
 import {PrincipalsField, ROLES_IN_ROLE_ERROR, RoleOption} from '../../components/Principals';
 import {
   AppDetail,
@@ -56,99 +56,9 @@ const GROUP_TYPE_ID_TO_LABELS: Record<string, string> = {
 
 const GROUP_TYPE_OPTIONS = Object.entries(GROUP_TYPE_ID_TO_LABELS).map(([id, label]) => ({id, label}));
 
-// Offers only the durations the tags in force allow, and moves the field off
-// one they do not. A request the constraints forbid is not refused on submit --
-// `ApproveGroupRequest` shortens it on approval instead -- so a duration left
-// on offer here is one the requester is told they asked for and does not get.
-export function AccessLengthField({
-  name,
-  label,
-  timeLimit,
-  blocked,
-  onChange,
-}: {
-  name: 'ownershipUntil' | 'membershipUntil';
-  label: string;
-  timeLimit: number | null;
-  blocked: boolean;
-  onChange: (value: string) => void;
-}) {
-  const {control, setValue} = useFormContext<CreateGroupRequestForm>();
-  const selected = useWatch({control, name});
-
-  const [options, defaultId] = React.useMemo<[Array<{id: string; label: string}>, string]>(() => {
-    // While the answer is unknown the limit reads as null. Holding the narrower
-    // list rather than re-offering the full one keeps a duration the tags forbid
-    // from being briefly clickable.
-    if (timeLimit == null) {
-      return blocked ? [[], accessConfig.DEFAULT_ACCESS_TIME] : [UNTIL_OPTIONS, accessConfig.DEFAULT_ACCESS_TIME];
-    }
-    const [lastId, filtered] = filterUntilLabels(timeLimit);
-    return [filtered, lastId];
-  }, [timeLimit, blocked]);
-
-  React.useEffect(() => {
-    if (timeLimit == null) return;
-    if (!options.some((option) => option.id === selected)) {
-      setValue(name, defaultId);
-      onChange(defaultId);
-    }
-  }, [name, timeLimit, options, defaultId, selected, setValue, onChange]);
-
-  return (
-    <SelectElement
-      fullWidth
-      label={label}
-      name={name}
-      options={options}
-      onChange={(value: string) => onChange(value)}
-      required
-    />
-  );
-}
-
 const APP_GROUP_PREFIX = 'App-';
 const APP_NAME_APP_GROUP_SEPARATOR = '-';
 const ROLE_GROUP_PREFIX = 'Role-';
-
-const UNTIL_ID_TO_LABELS: Record<string, string> = {
-  '43200': '12 Hours',
-  '432000': '5 Days',
-  '1209600': 'Two Weeks',
-  '2592000': '30 Days',
-  '7776000': '90 Days',
-  indefinite: 'Indefinite',
-  custom: 'Custom',
-} as const;
-
-const UNTIL_OPTIONS = Object.entries(UNTIL_ID_TO_LABELS).map(([id, label]) => ({id, label}));
-
-const UNTIL_NUMERIC_ID_TO_LABELS: Record<string, string> = Object.fromEntries(
-  Object.entries(UNTIL_ID_TO_LABELS).filter(([key]) => !isNaN(Number(key))),
-);
-
-// The durations still on offer under `timeLimit`, and the longest of them.
-// Indefinite is not among them, and neither is any duration over the limit;
-// Custom stays, since its own picker is bounded separately.
-function filterUntilLabels(timeLimit: number): [string, Array<{id: string; label: string}>] {
-  const withinLimit = Object.entries(UNTIL_NUMERIC_ID_TO_LABELS).filter(([key]) => Number(key) <= timeLimit);
-  const labels = [...withinLimit, ['custom', 'Custom']].map(([id, label]) => ({id, label}));
-  return [withinLimit.at(-1)?.[0] ?? 'custom', labels];
-}
-
-// The end date a length field's selection asks for, or undefined for Indefinite.
-export function endingAt(until: string | undefined, custom: string | undefined): string | undefined {
-  switch (until) {
-    case 'indefinite':
-      return undefined;
-    case 'custom':
-      return (custom as unknown as Dayjs).toISOString();
-    default:
-      return dayjs()
-        .add(parseInt(until ?? '0', 10), 'seconds')
-        .toISOString();
-  }
-}
 
 /**
  * The full name a request would ask for: the typed name with the prefix its type
@@ -188,6 +98,7 @@ interface CreateGroupRequestForm {
   membershipUntil?: string;
   customMembershipUntil?: string;
   reason?: string;
+  accessReason?: string;
 }
 
 interface CreateRequestButtonProps {
@@ -294,6 +205,11 @@ function CreateRequestContainer(props: CreateRequestContainerProps) {
 
   const noOwners = ownerUsers.length === 0 && ownerRoles.length === 0;
   const namesMembers = memberUsers.length > 0 || memberRoles.length > 0;
+  const requesterNamedOwner = ownerUsers.some((u) => u.id === props.currentUser.id);
+  // Owners other than the requester need a justification, as members do, when the tags require one.
+  const namesOtherOwners = ownerRoles.length > 0 || ownerUsers.some((u) => u.id !== props.currentUser.id);
+  const accessReasonRequired =
+    (namesOtherOwners && constraints.isReasonRequired(true)) || (namesMembers && constraints.isReasonRequired(false));
   // A plain group named "Role-..." is filed as a role, so it cannot take roles either.
   const requestsRole =
     groupType === 'role_group' || (groupType === 'okta_group' && nameInput.startsWith(ROLE_GROUP_PREFIX));
@@ -364,10 +280,13 @@ function CreateRequestContainer(props: CreateRequestContainerProps) {
       requested_app_id: appId,
       request_reason: formData.reason ?? '',
       requested_group_tags: selectedTags.map((t) => t.id),
-      requested_owner_user_ids: ownerUsers.map((u) => u.id),
-      requested_owner_role_ids: ownerRoles.map((r) => r.id),
-      requested_member_user_ids: memberUsers.map((u) => u.id),
-      requested_member_role_ids: memberRoles.map((r) => r.id),
+      requested_grants: {
+        owner_user_ids: ownerUsers.map((u) => u.id),
+        owner_role_ids: ownerRoles.map((r) => r.id),
+        member_user_ids: memberUsers.map((u) => u.id),
+        member_role_ids: memberRoles.map((r) => r.id),
+      },
+      access_reason: namesOtherOwners || namesMembers ? (formData.accessReason ?? '') : '',
       ...(effectiveType === 'app_group' && requestPluginId ? {requested_plugin_data: requestedPluginData} : {}),
     } as Parameters<typeof createRequest.mutate>[0]['body'];
 
@@ -398,7 +317,9 @@ function CreateRequestContainer(props: CreateRequestContainerProps) {
           }}>
           {noOwners
             ? 'If this request is approved, you will be added as the group owner.'
-            : 'If this request is approved, the owners named below will be added as the group owners.'}
+            : requesterNamedOwner
+              ? 'If this request is approved, you and the other owners named below will be the group owners.'
+              : 'If this request is approved, the owners named below will be the group owners. You will not be one.'}
         </Typography>
         <FormControl size="small" margin="normal" fullWidth>
           <SelectElement
@@ -617,6 +538,28 @@ function CreateRequestContainer(props: CreateRequestContainerProps) {
             required
           />
         </FormControl>
+        {(namesOtherOwners || namesMembers) && (
+          <FormControl margin="normal" fullWidth>
+            <TextFieldElement
+              label="Why do the owners and members named above need this access?"
+              name="accessReason"
+              multiline
+              rows={3}
+              rules={{maxLength: 1024}}
+              parseError={(error) => {
+                if (error?.message) return error.message;
+                if (error?.type === 'maxLength') return 'Justification can be at most 1024 characters';
+                return '';
+              }}
+              helperText={
+                accessReasonRequired
+                  ? "This group's tags require a justification for the access you named."
+                  : 'Recorded as the reason for each owner and member you named.'
+              }
+              required={accessReasonRequired}
+            />
+          </FormControl>
+        )}
         {requestPluginId && (
           <AppGroupLifecyclePluginConfigurationForm entityType="group" selectedPluginId={requestPluginId} />
         )}

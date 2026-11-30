@@ -3,9 +3,7 @@ import {Link as RouterLink} from 'react-router-dom';
 import Autocomplete from '@mui/material/Autocomplete';
 import Chip from '@mui/material/Chip';
 import FormControl from '@mui/material/FormControl';
-import Grid from '@mui/material/Grid';
 import TextField from '@mui/material/TextField';
-import Typography from '@mui/material/Typography';
 import UserIcon from '@mui/icons-material/Person';
 import RoleIcon from '@mui/icons-material/Diversity3';
 
@@ -91,8 +89,20 @@ interface PrincipalsFieldProps {
   error?: boolean;
 }
 
+// A user or a role, picked from one list.
+type PrincipalOption = {kind: 'user'; user: OktaUserSummary} | {kind: 'role'; role: RoleOption};
+
+function principalKey(option: PrincipalOption): string {
+  return option.kind == 'user' ? 'user-' + option.user.id : 'role-' + option.role.id;
+}
+
+function principalLabel(option: PrincipalOption): string {
+  return option.kind == 'user' ? displayUserName(option.user) : option.role.name;
+}
+
 /**
- * A pair of pickers naming the users and the roles to grant one kind of access.
+ * One picker naming the users and roles to grant one kind of access, with users and roles listed
+ * under their own headings.
  *
  * Args:
  *   label: What the grant is, such as "Owners" or "Members".
@@ -100,71 +110,66 @@ interface PrincipalsFieldProps {
  *   roles: The selected roles.
  *   onUsersChange: Called with the new user selection.
  *   onRolesChange: Called with the new role selection.
- *   rolesDisallowed: Whether the group is a role, which cannot take roles. The role picker is
- *     disabled while empty, and flags any roles already selected so they can be removed.
- *   helperText: Shown beneath the pickers.
- *   error: Flag both pickers and the helper text as invalid.
+ *   rolesDisallowed: Whether the group is a role, which cannot take roles. Roles are left out of the
+ *     options, and any already selected are flagged so they can be removed.
+ *   helperText: Shown beneath the picker.
+ *   error: Flag the picker and the helper text as invalid.
  */
 export function PrincipalsField(props: PrincipalsFieldProps) {
-  const [userSearchInput, setUserSearchInput] = React.useState('');
-  const [roleSearchInput, setRoleSearchInput] = React.useState('');
+  const [searchInput, setSearchInput] = React.useState('');
 
-  const {data: userSearchData} = useUsers({queryParams: {page: 1, size: 10, q: userSearchInput}});
-  const {data: roleSearchData} = useRoles({queryParams: {page: 1, size: 10, q: roleSearchInput}});
+  const {data: userSearchData} = useUsers({queryParams: {page: 1, size: 10, q: searchInput}});
+  const {data: roleSearchData} = useRoles(
+    {queryParams: {page: 1, size: 10, q: searchInput}},
+    {enabled: !props.rolesDisallowed},
+  );
 
   const rolesError = props.rolesDisallowed && props.roles.length > 0;
+  const options: PrincipalOption[] = [
+    ...(userSearchData?.items ?? []).map((user): PrincipalOption => ({kind: 'user', user})),
+    ...(props.rolesDisallowed ? [] : (roleSearchData?.items ?? [])).map((role): PrincipalOption => ({
+      kind: 'role',
+      role,
+    })),
+  ];
+  const value: PrincipalOption[] = [
+    ...props.users.map((user): PrincipalOption => ({kind: 'user', user})),
+    ...props.roles.map((role): PrincipalOption => ({kind: 'role', role})),
+  ];
+  const helperText = rolesError ? ROLES_IN_ROLE_ERROR : props.helperText;
 
   return (
     <FormControl margin="normal" fullWidth>
-      <Grid container spacing={2} sx={{alignItems: 'flex-start'}}>
-        <Grid size={6}>
-          <Autocomplete
-            multiple
-            options={userSearchData?.items ?? []}
-            value={props.users}
-            filterOptions={(x) => x}
-            isOptionEqualToValue={(option, value) => option.id == value.id}
-            getOptionLabel={(option) => displayUserName(option)}
-            onInputChange={(event, value) => setUserSearchInput(value)}
-            onChange={(event, value) => props.onUsersChange(value)}
-            renderValue={(value, getItemProps) =>
-              value.map((option, index) => (
-                <Chip variant="outlined" label={displayUserName(option)} {...getItemProps({index})} />
-              ))
-            }
-            renderInput={(params) => <TextField {...params} label={`${props.label}: users`} error={props.error} />}
-          />
-        </Grid>
-        <Grid size={6}>
-          <Autocomplete
-            multiple
-            options={roleSearchData?.items ?? []}
-            value={props.roles}
-            disabled={props.rolesDisallowed && !rolesError}
-            filterOptions={(x) => x}
-            isOptionEqualToValue={(option, value) => option.id == value.id}
-            getOptionLabel={(option) => option.name}
-            onInputChange={(event, value) => setRoleSearchInput(value)}
-            onChange={(event, value) => props.onRolesChange(value)}
-            renderValue={(value, getItemProps) =>
-              value.map((option, index) => <Chip variant="outlined" label={option.name} {...getItemProps({index})} />)
-            }
-            renderInput={(params) => (
-              <TextField
-                {...params}
-                label={`${props.label}: roles`}
-                error={rolesError || props.error}
-                helperText={props.rolesDisallowed ? ROLES_IN_ROLE_ERROR : undefined}
-              />
-            )}
-          />
-        </Grid>
-      </Grid>
-      {props.helperText && (
-        <Typography variant="caption" sx={{color: props.error ? 'error.main' : 'text.secondary', mt: 0.5, ml: 1.75}}>
-          {props.helperText}
-        </Typography>
-      )}
+      <Autocomplete
+        multiple
+        options={options}
+        value={value}
+        filterOptions={(x) => x}
+        groupBy={(option) => (option.kind == 'user' ? 'Users' : 'Roles')}
+        isOptionEqualToValue={(option, selected) => principalKey(option) == principalKey(selected)}
+        getOptionKey={principalKey}
+        getOptionLabel={principalLabel}
+        onInputChange={(event, input) => setSearchInput(input)}
+        onChange={(event, selected) => {
+          props.onUsersChange(selected.flatMap((o) => (o.kind == 'user' ? [o.user] : [])));
+          props.onRolesChange(selected.flatMap((o) => (o.kind == 'role' ? [o.role] : [])));
+        }}
+        renderValue={(selected, getItemProps) =>
+          selected.map((option, index) => (
+            <Chip
+              variant="outlined"
+              icon={option.kind == 'user' ? <UserIcon /> : <RoleIcon />}
+              label={principalLabel(option)}
+              color={option.kind == 'role' && props.rolesDisallowed ? 'error' : 'default'}
+              {...getItemProps({index})}
+              key={principalKey(option)}
+            />
+          ))
+        }
+        renderInput={(params) => (
+          <TextField {...params} label={props.label} error={rolesError || props.error} helperText={helperText} />
+        )}
+      />
     </FormControl>
   );
 }

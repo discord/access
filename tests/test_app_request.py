@@ -11,12 +11,14 @@ from pytest_mock import MockerFixture
 from sqlalchemy import func, or_, select
 
 from api.config import settings
+from api.exceptions import InvalidRequestError
 from api.extensions import Db
 from api.models import (
     AccessRequestStatus,
     App,
     AppGroup,
     AppRequest,
+    NamedGrants,
     OktaGroup,
     OktaUser,
     OktaUserGroupMember,
@@ -133,18 +135,24 @@ async def test_user_requests_and_admin_approves_app(
         json={
             "requested_app_name": "Billing",
             "requested_app_description": "Billing service",
-            "requested_owner_user_ids": [ids["app_owner"]],
-            "requested_owner_role_ids": [ids["owner_role"]],
+            "requested_owners_group": {
+                "owner_user_ids": [ids["app_owner"]],
+                "owner_role_ids": [ids["owner_role"]],
+                "member_user_ids": [ids["deployer"]],
+            },
             "requested_app_groups": [
                 {
                     "name": "App-Billing-Deployers",
-                    "owner_role_ids": [ids["owner_role"]],
-                    "member_user_ids": [ids["deployer"]],
-                    "member_role_ids": [ids["deployer_role"]],
+                    "grants": {
+                        "owner_role_ids": [ids["owner_role"]],
+                        "member_user_ids": [ids["deployer"]],
+                        "member_role_ids": [ids["deployer_role"]],
+                    },
                 }
             ],
             "requested_membership_ending_at": member_end.isoformat(),
             "request_reason": "new service",
+            "access_reason": "The billing team runs it",
         },
     )
     assert rep.status_code == 201, rep.text
@@ -173,11 +181,12 @@ async def test_user_requests_and_admin_approves_app(
     assert app.name == "Billing"
     assert app.created_by_service_principal_id is None
 
+    # The app's owners own its owners group; its members are named separately.
     owners_group = await _grants(db, await _group_id(db, "App-Billing-Owners"))
     assert set(owners_group["owner_users"]) == {ids["app_owner"]}
-    assert set(owners_group["member_users"]) == {ids["app_owner"]}
+    assert set(owners_group["member_users"]) == {ids["deployer"]}
     assert set(owners_group["owner_roles"]) == {ids["owner_role"]}
-    assert set(owners_group["member_roles"]) == {ids["owner_role"]}
+    assert owners_group["member_roles"] == {}
 
     deployers = await _grants(db, await _group_id(db, "App-Billing-Deployers"))
     assert set(deployers["owner_roles"]) == {ids["owner_role"]}
@@ -191,7 +200,7 @@ async def test_user_requests_and_admin_approves_app(
 async def test_request_without_owners_defaults_to_requester(db: Db) -> None:
     requester = await OktaUserFactory.create_async()
     ar = await CreateAppRequest(requester=requester, requested_app_name="Solo").execute()
-    assert ar.requested_owner_user_ids == [requester.id]
+    assert ar.requested_owners_group.owner_user_ids == [requester.id]
 
 
 async def test_owner_tag_time_limit_caps_ownership(db: Db) -> None:
@@ -207,16 +216,23 @@ async def test_create_validation(db: Db, client: AsyncClient) -> None:
     await AppFactory.create_async(name="Taken")
     cases: list[tuple[dict[str, Any], int, str]] = [
         ({"requested_app_name": "taken"}, 409, "already exists"),
-        ({"requested_app_name": "New", "requested_app_groups": [{"name": "Wrong-Name"}]}, 400, "prefixed"),
+        ({"requested_app_name": "New", "requested_app_groups": [{"name": "Owners"}]}, 400, "created with"),
         ({"requested_app_name": "New", "requested_app_groups": [{"name": "App-New-Owners"}]}, 400, "created with"),
         (
             {"requested_app_name": "New", "requested_app_groups": [{"name": "App-New-A"}, {"name": "App-New-a"}]},
             400,
             "more than once",
         ),
-        ({"requested_app_name": "New", "requested_owner_user_ids": ["nobody"]}, 400, "Unknown owner user ids"),
         (
-            {"requested_app_name": "New", "requested_app_groups": [{"name": "App-New-A", "member_role_ids": ["x"]}]},
+            {"requested_app_name": "New", "requested_owners_group": {"owner_user_ids": ["nobody"]}},
+            400,
+            "Unknown owner user ids",
+        ),
+        (
+            {
+                "requested_app_name": "New",
+                "requested_app_groups": [{"name": "App-New-A", "grants": {"member_role_ids": ["x"]}}],
+            },
             400,
             "Unknown member role ids",
         ),
@@ -265,7 +281,9 @@ async def test_service_principal_must_name_an_owner(db: Db, client: AsyncClient,
     assert rep.status_code == 400
     assert "must name at least one owner" in rep.json()["detail"]
 
-    rep = await client.post(AR_URL, json={"requested_app_name": "Botted", "requested_owner_user_ids": [owner_id]})
+    rep = await client.post(
+        AR_URL, json={"requested_app_name": "Botted", "requested_owners_group": {"owner_user_ids": [owner_id]}}
+    )
     assert rep.status_code == 201
     assert rep.json()["requester_service_principal"]["id"] == sp_id
     mine = (await client.get(AR_URL, params={"requester_user_id": "@me"})).json()["items"]
@@ -289,7 +307,7 @@ async def test_conditional_access_decides_service_principal_request(
     )
 
     ar = await CreateAppRequest(
-        requester=sp_id, requested_app_name="Tenant", requested_owner_user_ids=[owner_id]
+        requester=sp_id, requested_app_name="Tenant", requested_owners_group=NamedGrants(owner_user_ids=[owner_id])
     ).execute()
     assert isinstance(evaluate.call_args.kwargs["requester"], ServicePrincipal)
     await db.session.refresh(ar)
@@ -339,7 +357,7 @@ async def test_approver_end_dates_replace_requested_and_tags_cap(db: Db, client:
         requester=requester,
         requested_app_name="Dated",
         requested_app_tags=[tag.id],
-        requested_app_groups=[AppRequestGroup(name="App-Dated-Users", member_user_ids=[member.id])],
+        requested_app_groups=[AppRequestGroup(name="App-Dated-Users", grants=NamedGrants(member_user_ids=[member.id]))],
         requested_ownership_ending_at=datetime.now(UTC) + 5 * DAY,
         requested_membership_ending_at=datetime.now(UTC) + 5 * DAY,
     ).execute()
@@ -391,7 +409,7 @@ async def test_groups_created_for_a_service_principal_record_it(
     ar = await CreateAppRequest(
         requester=sp_id,
         requested_app_name="Svc",
-        requested_owner_user_ids=[owner_id],
+        requested_owners_group=NamedGrants(owner_user_ids=[owner_id]),
         requested_app_groups=[AppRequestGroup(name="App-Svc-Deployers")],
     ).execute()
     ar_id = ar.id
@@ -418,10 +436,14 @@ async def test_service_principal_withdrawal_and_deletion(db: Db, client: AsyncCl
     admin_id = await _admin_id(db)
     mock_user(sp_id)
     withdrawn = (
-        await client.post(AR_URL, json={"requested_app_name": "Withdrawn", "requested_owner_user_ids": [owner_id]})
+        await client.post(
+            AR_URL, json={"requested_app_name": "Withdrawn", "requested_owners_group": {"owner_user_ids": [owner_id]}}
+        )
     ).json()["id"]
     stranded = (
-        await client.post(AR_URL, json={"requested_app_name": "Stranded", "requested_owner_user_ids": [owner_id]})
+        await client.post(
+            AR_URL, json={"requested_app_name": "Stranded", "requested_owners_group": {"owner_user_ids": [owner_id]}}
+        )
     ).json()["id"]
 
     rep = await client.put(f"{AR_URL}/{withdrawn}", json={"approved": False})
@@ -437,7 +459,9 @@ async def test_invalid_retry_keeps_the_pending_request(db: Db, client: AsyncClie
     requester = await OktaUserFactory.create_async()
     mock_user(requester.id)
     first = (await client.post(AR_URL, json={"requested_app_name": "Keep"})).json()["id"]
-    rep = await client.post(AR_URL, json={"requested_app_name": "Keep", "requested_owner_user_ids": ["nobody"]})
+    rep = await client.post(
+        AR_URL, json={"requested_app_name": "Keep", "requested_owners_group": {"owner_user_ids": ["nobody"]}}
+    )
     assert rep.status_code == 400
     assert (await client.get(f"{AR_URL}/{first}")).json()["status"] == AccessRequestStatus.PENDING
 
@@ -450,7 +474,9 @@ async def test_departed_principals_are_skipped_with_a_note(db: Db, client: Async
     ar = await CreateAppRequest(
         requester=requester,
         requested_app_name="Departed",
-        requested_app_groups=[AppRequestGroup(name="App-Departed-Users", member_user_ids=[gone.id, stays.id])],
+        requested_app_groups=[
+            AppRequestGroup(name="App-Departed-Users", grants=NamedGrants(member_user_ids=[gone.id, stays.id]))
+        ],
     ).execute()
     ar_id = ar.id
     gone.deleted_at = gone.created_at
@@ -479,15 +505,20 @@ async def test_failed_approval_doesnt_keep_the_approvers_dates(db: Db, client: A
     assert stored.resolved_ownership_ending_at is None
 
 
-async def test_failed_grant_still_approves_the_app(db: Db, client: AsyncClient, mocker: MockerFixture) -> None:
+async def test_failed_grant_still_approves_the_app(
+    db: Db, client: AsyncClient, mocker: MockerFixture, notifications: dict[str, Any]
+) -> None:
     requester = await OktaUserFactory.create_async()
+    requester_email = requester.email
     good_role = await RoleGroupFactory.create_async()
     bad_role = await RoleGroupFactory.create_async()
     ids = {"good": good_role.id, "bad": bad_role.id}
     ar = await CreateAppRequest(
         requester=requester,
         requested_app_name="Flaky",
-        requested_app_groups=[AppRequestGroup(name="App-Flaky-Users", member_role_ids=[good_role.id, bad_role.id])],
+        requested_app_groups=[
+            AppRequestGroup(name="App-Flaky-Users", grants=NamedGrants(member_role_ids=[good_role.id, bad_role.id]))
+        ],
     ).execute()
     ar_id = ar.id
 
@@ -507,6 +538,9 @@ async def test_failed_grant_still_approves_the_app(db: Db, client: AsyncClient, 
     assert f"App-Flaky-Users member role {ids['bad']}" in rep.json()["resolution_reason"]
     users = await _grants(db, await _group_id(db, "App-Flaky-Users"))
     assert set(users["member_roles"]) == {ids["good"]}
+    # The failed grant rolled the session back; the requester is still notified.
+    assert notifications["completed"].call_count == 1
+    assert notifications["completed"].call_args.kwargs["requester"].email == requester_email
 
 
 async def test_an_existing_group_cant_be_named(db: Db, client: AsyncClient) -> None:
@@ -545,7 +579,9 @@ async def test_an_existing_group_cant_be_named(db: Db, client: AsyncClient) -> N
 async def test_approving_for_a_departed_requester_fails(db: Db, client: AsyncClient) -> None:
     requester = await OktaUserFactory.create_async()
     ar = await CreateAppRequest(
-        requester=requester, requested_owner_user_ids=[(await _admin_id(db))], requested_app_name="Gone"
+        requester=requester,
+        requested_owners_group=NamedGrants(owner_user_ids=[(await _admin_id(db))]),
+        requested_app_name="Gone",
     ).execute()
     ar_id = ar.id
     requester.deleted_at = requester.created_at
@@ -554,3 +590,73 @@ async def test_approving_for_a_departed_requester_fails(db: Db, client: AsyncCli
     rep = await client.put(f"{AR_URL}/{ar_id}", json={"approved": True})
     assert rep.status_code == 409
     assert (await client.get(f"{AR_URL}/{ar_id}")).json()["status"] == AccessRequestStatus.PENDING
+
+
+async def test_named_grants_need_the_justification_the_app_tags_require(db: Db, client: AsyncClient) -> None:
+    tag = await TagFactory.create_async(constraints={Tag.REQUIRE_MEMBER_REASON_CONSTRAINT_KEY: True})
+    member = await OktaUserFactory.create_async()
+    body = {
+        "requested_app_name": "Justified",
+        "requested_app_tags": [tag.id],
+        "requested_app_groups": [{"name": "App-Justified-Users", "grants": {"member_user_ids": [member.id]}}],
+    }
+    rep = await client.post(AR_URL, json=body)
+    assert rep.status_code == 400
+    assert "access justification" in rep.json()["detail"]
+    rep = await client.post(AR_URL, json={**body, "access_reason": "They use the app"})
+    assert rep.status_code == 201, rep.text
+
+
+async def test_access_admins_are_assigned_app_requests(db: Db, client: AsyncClient, mock_user: Any) -> None:
+    requester = await OktaUserFactory.create_async()
+    ar = await CreateAppRequest(requester=requester, requested_app_name="Assigned").execute()
+    ar_id, admin_id = ar.id, await _admin_id(db)
+
+    assigned = (await client.get(AR_URL, params={"assignee_user_id": "@me"})).json()["items"]
+    assert ar_id in [i["id"] for i in assigned]
+    levels = (await client.get(f"{AR_URL}/{ar_id}/reviewers")).json()["reviewers_by_level"]
+    assert levels[0]["owner_level"] == "access_admins"
+    assert admin_id in [u["id"] for u in levels[0]["reviewers"]]
+
+    mock_user(requester)
+    assert (await client.get(AR_URL, params={"assignee_user_id": "@me"})).json()["items"] == []
+
+
+async def test_failed_creation_logs_no_approval(db: Db, client: AsyncClient, caplog: pytest.LogCaptureFixture) -> None:
+    import json
+    import logging
+
+    ar = await CreateAppRequest(requester=await OktaUserFactory.create_async(), requested_app_name="Late").execute()
+    ar_id = ar.id
+    await AppFactory.create_async(name="Late")
+    with caplog.at_level(logging.INFO, logger="access.audit"):
+        assert (await client.put(f"{AR_URL}/{ar_id}", json={"approved": True})).status_code == 409
+    events = [json.loads(r.getMessage())["event_type"] for r in caplog.records if r.name == "access.audit"]
+    assert "APP_REQUEST_APPROVE" not in events
+
+
+async def test_indefinite_is_sent_as_null(db: Db, client: AsyncClient) -> None:
+    requester = await OktaUserFactory.create_async()
+    requester_id = requester.id
+    ar = await CreateAppRequest(
+        requester=requester, requested_app_name="Forever", requested_ownership_ending_at=datetime.now(UTC) + 5 * DAY
+    ).execute()
+    rep = await client.put(f"{AR_URL}/{ar.id}", json={"approved": True, "resolved_ownership_ending_at": None})
+    assert rep.status_code == 200, rep.text
+    owners = await _grants(db, await _group_id(db, "App-Forever-Owners"))
+    assert owners["owner_users"][requester_id] is None
+
+
+async def test_app_group_names_are_prefixed_for_the_requester(db: Db) -> None:
+    ar = await CreateAppRequest(
+        requester=await OktaUserFactory.create_async(),
+        requested_app_name="Prefixed",
+        requested_app_groups=[AppRequestGroup(name="Editors"), AppRequestGroup(name="App-Prefixed-Viewers")],
+    ).execute()
+    assert [g["name"] for g in ar.requested_app_groups] == ["App-Prefixed-Editors", "App-Prefixed-Viewers"]
+    with pytest.raises(InvalidRequestError, match="created with the app"):
+        await CreateAppRequest(
+            requester=await OktaUserFactory.create_async(),
+            requested_app_name="Prefixed-Again",
+            requested_app_groups=[AppRequestGroup(name="Owners")],
+        ).execute()

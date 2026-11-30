@@ -82,19 +82,15 @@ async function addGroup(suffix: string): Promise<HTMLElement> {
 
 describe('appGroupNameErrors', () => {
   it('accepts distinct names', () => {
-    expect(appGroupNameErrors('Wiki', ['Editors', 'Readers'])).toEqual([null, null]);
+    expect(appGroupNameErrors(['Editors', 'Readers'])).toEqual([null, null]);
   });
 
   it('requires a name', () => {
-    expect(appGroupNameErrors('Wiki', ['', 'Readers'])[0]).toMatch(/required/);
-  });
-
-  it('reserves the owners group, ignoring case', () => {
-    expect(appGroupNameErrors('Wiki', ['owners'])[0]).toMatch(/App-Wiki-Owners group is created with the app/);
+    expect(appGroupNameErrors(['', 'Readers'])[0]).toMatch(/required/);
   });
 
   it('flags both copies of a repeated name, ignoring case', () => {
-    const errors = appGroupNameErrors('Wiki', ['Editors', 'editors', 'Readers']);
+    const errors = appGroupNameErrors(['Editors', 'editors', 'Readers']);
     expect(errors[0]).toMatch(/Another group/);
     expect(errors[1]).toMatch(/Another group/);
     expect(errors[2]).toBeNull();
@@ -102,30 +98,31 @@ describe('appGroupNameErrors', () => {
 });
 
 describe('requesting an app', () => {
-  it('sends the app, its owners, and each initial group with the prefix', async () => {
+  it('sends the app, its owners, and each initial group as named', async () => {
     renderDialog();
 
     await fillApp();
-    await pickIn(document.body, 'App owners: users', OWNER_USER.display_name);
+    await pickIn(document.body, 'App owners', OWNER_USER.display_name);
     const row = await addGroup('Agents');
-    await pickIn(row, 'Members: roles', MEMBER_ROLE.name);
+    await pickIn(row, 'Members', MEMBER_ROLE.name);
     await userEvent.click(screen.getByRole('button', {name: 'Submit'}));
 
     await waitFor(() => expect(createMutate).toHaveBeenCalledTimes(1));
     const body = createMutate.mock.calls[0][0].body;
     expect(body).toMatchObject({
       requested_app_name: 'Support-Desk',
-      requested_owner_user_ids: [OWNER_USER.id],
-      requested_owner_role_ids: [],
+      requested_owners_group: {
+        owner_user_ids: [OWNER_USER.id],
+        owner_role_ids: [],
+        member_user_ids: [],
+        member_role_ids: [],
+      },
       requested_app_tags: [],
       request_reason: 'Support needs it',
       requested_app_groups: [
         {
-          name: 'App-Support-Desk-Agents',
-          owner_user_ids: [],
-          owner_role_ids: [],
-          member_user_ids: [],
-          member_role_ids: [MEMBER_ROLE.id],
+          name: 'Agents',
+          grants: {owner_user_ids: [], owner_role_ids: [], member_user_ids: [], member_role_ids: [MEMBER_ROLE.id]},
         },
       ],
     });
@@ -139,7 +136,7 @@ describe('requesting an app', () => {
     await fillApp();
     const row = await addGroup('Agents');
     expect(screen.queryByRole('combobox', {name: 'Requested membership length'})).not.toBeInTheDocument();
-    await pickIn(row, 'Members: roles', MEMBER_ROLE.name);
+    await pickIn(row, 'Members', MEMBER_ROLE.name);
     expect(screen.getByRole('combobox', {name: 'Requested membership length'})).toBeInTheDocument();
   });
 
@@ -151,17 +148,33 @@ describe('requesting an app', () => {
 
     await waitFor(() => expect(createMutate).toHaveBeenCalledTimes(1));
     const body = createMutate.mock.calls[0][0].body;
-    expect(body?.requested_owner_user_ids).toEqual([]);
+    expect(body?.requested_owners_group?.owner_user_ids).toEqual([]);
     expect(body?.requested_app_groups).toEqual([]);
     expect(body?.requested_membership_ending_at).toBeUndefined();
   });
 
-  it('shows the app prefix on each group', async () => {
+  it('names the app each group is created in', async () => {
     renderDialog();
 
     await fillApp();
     const row = await addGroup('');
-    expect(within(row).getByText('App-Support-Desk-')).toBeInTheDocument();
+    expect(within(row).getByText('Created as an app group of Support-Desk.')).toBeInTheDocument();
+  });
+
+  it('names owners group members separately from the app owners', async () => {
+    renderDialog();
+
+    await fillApp();
+    await pickIn(document.body, 'Owners group members', OWNER_USER.display_name);
+    expect(screen.getByRole('combobox', {name: 'Requested membership length'})).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText(/Why do the owners and members/), 'They run support');
+    await userEvent.click(screen.getByRole('button', {name: 'Submit'}));
+
+    await waitFor(() => expect(createMutate).toHaveBeenCalledTimes(1));
+    const body = createMutate.mock.calls[0][0].body;
+    expect(body?.requested_owners_group?.member_user_ids).toEqual([OWNER_USER.id]);
+    expect(body?.requested_owners_group?.owner_user_ids).toEqual([]);
+    expect(body?.access_reason).toEqual('They run support');
   });
 
   it('drops a removed group', async () => {
@@ -178,17 +191,6 @@ describe('requesting an app', () => {
 });
 
 describe('validating initial group names', () => {
-  it('flags the reserved owners group as soon as it is typed', async () => {
-    renderDialog();
-
-    await fillApp();
-    await addGroup('Owners');
-
-    expect(screen.getByText(/App-Support-Desk-Owners group is created with the app/)).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', {name: 'Submit'}));
-    expect(createMutate).not.toHaveBeenCalled();
-  });
-
   it('flags a repeated name', async () => {
     renderDialog();
 

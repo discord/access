@@ -306,7 +306,7 @@ async def test_approve_already_resolved_group_request_conflicts(db: Db, user: Ok
     owner = await _access_owner(db)
 
     request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name="Test Group",
         requested_group_description="Test Description",
         requested_group_type="okta_group",

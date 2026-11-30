@@ -38,31 +38,24 @@ import {timeLimitLabel, useConstraintsForTags} from '../../constraints';
 import accessConfig, {requireDescriptions} from '../../config/accessConfig';
 import TagsField from '../group_requests/TagsField';
 import {PrincipalsField, RoleOption} from '../../components/Principals';
-import {AccessLengthField, endingAt} from '../group_requests/Create';
+import {AccessLengthField, endingAt} from '../../components/AccessDuration';
 import {requestErrorMessage} from '../../helpers';
 
 dayjs.extend(IsSameOrBefore);
 
-const APP_GROUP_PREFIX = 'App-';
-const APP_NAME_APP_GROUP_SEPARATOR = '-';
-const APP_OWNERS_GROUP_NAME_SUFFIX = 'Owners';
-
-/** The prefix every app group of the named app carries. */
-export function appGroupPrefix(appName: string): string {
-  return APP_GROUP_PREFIX + appName + APP_NAME_APP_GROUP_SEPARATOR;
-}
-
 /**
  * The problem with each initial app group's name, or null for a name that is fine.
  *
+ * The API prefixes each name with the app's and checks the full name, so this checks only what
+ * the requester typed.
+ *
  * Args:
- *   appName: The requested app's name, which prefixes every group name.
- *   suffixes: The names typed for the groups, without the prefix.
+ *   suffixes: The names typed for the groups, without the app's prefix.
  *
  * Returns:
  *   One entry per suffix. Names are compared ignoring case, as the API compares them.
  */
-export function appGroupNameErrors(appName: string, suffixes: string[]): Array<string | null> {
+export function appGroupNameErrors(suffixes: string[]): Array<string | null> {
   const counts = new Map<string, number>();
   for (const suffix of suffixes) {
     const key = suffix.trim().toLowerCase();
@@ -74,16 +67,13 @@ export function appGroupNameErrors(appName: string, suffixes: string[]): Array<s
     if (trimmed === '') {
       return 'Name is required';
     }
-    if (trimmed.toLowerCase() === APP_OWNERS_GROUP_NAME_SUFFIX.toLowerCase()) {
-      return `The ${appGroupPrefix(appName)}${APP_OWNERS_GROUP_NAME_SUFFIX} group is created with the app. Name the app owners above instead.`;
-    }
     if ((counts.get(trimmed.toLowerCase()) ?? 0) > 1) {
       return 'Another group has this name';
     }
     if (trimmed.length > 255) {
       return 'Name can be at most 255 characters';
     }
-    if (appName !== '' && !pattern.test(appGroupPrefix(appName) + trimmed)) {
+    if (!pattern.test(trimmed)) {
       return accessConfig.NAME_VALIDATION_ERROR + ' Regex: ' + accessConfig.NAME_VALIDATION_PATTERN;
     }
     return null;
@@ -106,28 +96,23 @@ function emptyRow(key: number): AppGroupRow {
 
 interface AppGroupFieldsProps {
   row: AppGroupRow;
-  prefix: string;
+  appName: string;
   nameError: string | null;
   onChange: (row: AppGroupRow) => void;
   onRemove: () => void;
 }
 
-function AppGroupFields({row, prefix, nameError, onChange, onRemove}: AppGroupFieldsProps) {
+function AppGroupFields({row, appName, nameError, onChange, onRemove}: AppGroupFieldsProps) {
   return (
     <Paper variant="outlined" sx={{p: 2, mt: 1}} data-testid="app-group-row">
       <Box sx={{display: 'flex', flexDirection: 'row', alignItems: 'flex-start'}}>
-        <Box sx={{mx: 1, pt: 1.5}}>
-          <Typography noWrap variant="h6">
-            {prefix}
-          </Typography>
-        </Box>
         <TextField
           fullWidth
           label="Group name"
           value={row.suffix}
           onChange={(e) => onChange({...row, suffix: e.target.value})}
           error={nameError != null}
-          helperText={nameError ?? undefined}
+          helperText={nameError ?? `Created as an app group of ${appName === '' ? 'the new app' : appName}.`}
           required
         />
         <Tooltip title="Remove this group">
@@ -174,6 +159,7 @@ interface CreateAppRequestForm {
   membershipUntil?: string;
   customMembershipUntil?: string;
   reason?: string;
+  accessReason?: string;
 }
 
 interface CreateRequestContainerProps {
@@ -191,6 +177,8 @@ function CreateRequestContainer(props: CreateRequestContainerProps) {
   const [membershipUntil, setMembershipUntil] = React.useState(accessConfig.DEFAULT_ACCESS_TIME);
   const [ownerUsers, setOwnerUsers] = React.useState<OktaUserSummary[]>([]);
   const [ownerRoles, setOwnerRoles] = React.useState<RoleOption[]>([]);
+  const [ownersGroupMemberUsers, setOwnersGroupMemberUsers] = React.useState<OktaUserSummary[]>([]);
+  const [ownersGroupMemberRoles, setOwnersGroupMemberRoles] = React.useState<RoleOption[]>([]);
   const [groups, setGroups] = React.useState<AppGroupRow[]>([]);
   const nextKey = React.useRef(0);
   const [submitAttempted, setSubmitAttempted] = React.useState(false);
@@ -234,13 +222,18 @@ function CreateRequestContainer(props: CreateRequestContainerProps) {
   const membershipTimeLimit = constraints.timeLimit(false);
 
   const noOwners = ownerUsers.length === 0 && ownerRoles.length === 0;
-  const namesMembers = groups.some((group) => group.memberUsers.length > 0 || group.memberRoles.length > 0);
+  const namesOwnersGroupMembers = ownersGroupMemberUsers.length > 0 || ownersGroupMemberRoles.length > 0;
+  const namesMembers =
+    namesOwnersGroupMembers || groups.some((group) => group.memberUsers.length > 0 || group.memberRoles.length > 0);
+  // Owners other than the requester, and members, need a justification when the tags require one.
+  const namesOtherOwners =
+    ownerRoles.length > 0 ||
+    ownerUsers.some((u) => u.id !== props.currentUser.id) ||
+    groups.some((group) => group.ownerUsers.length > 0 || group.ownerRoles.length > 0);
+  const accessReasonRequired =
+    (namesOtherOwners && constraints.isReasonRequired(true)) || (namesMembers && constraints.isReasonRequired(false));
 
-  const prefix = appGroupPrefix(candidateName === '' ? '<App>' : candidateName);
-  const groupNameErrors = appGroupNameErrors(
-    candidateName,
-    groups.map((group) => group.suffix),
-  );
+  const groupNameErrors = appGroupNameErrors(groups.map((group) => group.suffix));
   const groupsInvalid = groupNameErrors.some((error) => error != null);
 
   const updateGroup = (index: number, row: AppGroupRow) =>
@@ -259,18 +252,25 @@ function CreateRequestContainer(props: CreateRequestContainerProps) {
       requested_app_name: appName,
       requested_app_description: formData.description ?? '',
       requested_app_tags: selectedTags.map((tag) => tag.id),
-      requested_owner_user_ids: ownerUsers.map((user) => user.id),
-      requested_owner_role_ids: ownerRoles.map((role) => role.id),
+      requested_owners_group: {
+        owner_user_ids: ownerUsers.map((user) => user.id),
+        owner_role_ids: ownerRoles.map((role) => role.id),
+        member_user_ids: ownersGroupMemberUsers.map((user) => user.id),
+        member_role_ids: ownersGroupMemberRoles.map((role) => role.id),
+      },
       requested_app_groups: groups.map((group) => ({
-        name: appGroupPrefix(appName) + group.suffix.trim(),
+        name: group.suffix.trim(),
         description: group.description,
-        owner_user_ids: group.ownerUsers.map((user) => user.id),
-        owner_role_ids: group.ownerRoles.map((role) => role.id),
-        member_user_ids: group.memberUsers.map((user) => user.id),
-        member_role_ids: group.memberRoles.map((role) => role.id),
+        grants: {
+          owner_user_ids: group.ownerUsers.map((user) => user.id),
+          owner_role_ids: group.ownerRoles.map((role) => role.id),
+          member_user_ids: group.memberUsers.map((user) => user.id),
+          member_role_ids: group.memberRoles.map((role) => role.id),
+        },
       })),
       requested_ownership_ending_at: endingAt(formData.ownershipUntil, formData.customOwnershipUntil),
       request_reason: formData.reason ?? '',
+      access_reason: namesOtherOwners || namesMembers ? (formData.accessReason ?? '') : '',
     };
     if (namesMembers) {
       body.requested_membership_ending_at = endingAt(formData.membershipUntil, formData.customMembershipUntil);
@@ -293,7 +293,9 @@ function CreateRequestContainer(props: CreateRequestContainerProps) {
           }}>
           {noOwners
             ? 'If this request is approved, you will be added as the app owner.'
-            : 'If this request is approved, the owners named below will be added as the app owners.'}
+            : ownerUsers.some((u) => u.id === props.currentUser.id)
+              ? 'If this request is approved, you and the other owners named below will be the app owners.'
+              : 'If this request is approved, the owners named below will be the app owners. You will not be one.'}
         </Typography>
         <FormControl margin="normal" fullWidth>
           <Box onChange={(e: React.ChangeEvent<HTMLInputElement>) => setNameInput(e.target.value)}>
@@ -361,7 +363,16 @@ function CreateRequestContainer(props: CreateRequestContainerProps) {
           onUsersChange={setOwnerUsers}
           onRolesChange={setOwnerRoles}
           rolesDisallowed={false}
-          helperText="Leave empty to make yourself the owner. App owners own and are members of the app's owners group."
+          helperText="Leave empty to make yourself the owner. App owners own the app's owners group."
+        />
+        <PrincipalsField
+          label="Owners group members"
+          users={ownersGroupMemberUsers}
+          roles={ownersGroupMemberRoles}
+          onUsersChange={setOwnersGroupMemberUsers}
+          onRolesChange={setOwnersGroupMemberRoles}
+          rolesDisallowed={false}
+          helperText="Optional. Members of the app's owners group, granted separately from its owners."
         />
         <FormControl margin="normal" fullWidth>
           <Typography variant="h6">Initial app groups</Typography>
@@ -372,7 +383,7 @@ function CreateRequestContainer(props: CreateRequestContainerProps) {
             <AppGroupFields
               key={group.key}
               row={group}
-              prefix={prefix}
+              appName={candidateName}
               nameError={
                 groupNameErrors[index] != null && (group.suffix.trim() !== '' || submitAttempted)
                   ? groupNameErrors[index]
@@ -483,6 +494,28 @@ function CreateRequestContainer(props: CreateRequestContainerProps) {
             required
           />
         </FormControl>
+        {(namesOtherOwners || namesMembers) && (
+          <FormControl margin="normal" fullWidth>
+            <TextFieldElement
+              label="Why do the owners and members named above need this access?"
+              name="accessReason"
+              multiline
+              rows={3}
+              rules={{maxLength: 1024}}
+              parseError={(error) => {
+                if (error?.message) return error.message;
+                if (error?.type === 'maxLength') return 'Justification can be at most 1024 characters';
+                return '';
+              }}
+              helperText={
+                accessReasonRequired
+                  ? "This app's tags require a justification for the access you named."
+                  : 'Recorded as the reason for each owner and member you named.'
+              }
+              required={accessReasonRequired}
+            />
+          </FormControl>
+        )}
       </DialogContent>
       <DialogActions>
         <Button onClick={() => props.setOpen(false)}>Cancel</Button>

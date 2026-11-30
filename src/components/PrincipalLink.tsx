@@ -3,36 +3,36 @@ import Link from '@mui/material/Link';
 import Tooltip from '@mui/material/Tooltip';
 import ServicePrincipalIcon from '@mui/icons-material/SmartToy';
 
-import {OktaUserSummary, ServicePrincipalDetail} from '../api/apiSchemas';
+import {OktaUserSummary, ServicePrincipalSummary} from '../api/apiSchemas';
 import {displayUserName} from '../helpers';
 
-interface RequesterLinkProps {
+interface PrincipalLinkProps {
   user?: OktaUserSummary | null;
-  servicePrincipal?: ServicePrincipalDetail | null;
+  servicePrincipal?: ServicePrincipalSummary | null;
   // Show a user by email rather than by name.
   showEmail?: boolean;
   fontWeight?: number;
 }
 
-/** Display name for a request's requester, which is a user or a service principal. */
-export function requesterName(
+/** Display name for a request's requester or resolver, which is a user or a service principal. */
+export function principalName(
   user: OktaUserSummary | null | undefined,
-  servicePrincipal: ServicePrincipalDetail | null | undefined,
+  servicePrincipal: ServicePrincipalSummary | null | undefined,
 ): string {
   return servicePrincipal != null ? servicePrincipal.display_name : displayUserName(user);
 }
 
-/** Links a request's requester to its page: a user, or a service principal marked as a service. */
-export default function RequesterLink(props: RequesterLinkProps) {
+/** Links a request's requester or resolver to its page: a user, or a service principal marked as a service. */
+export default function PrincipalLink(props: PrincipalLinkProps) {
   const sx = {color: 'inherit', fontWeight: props.fontWeight};
   if (props.servicePrincipal != null) {
     return (
       <Tooltip title="Service principal">
         <Link
           to={`/service-principals/${props.servicePrincipal.id}`}
-          sx={{...sx, textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 0.5}}
+          sx={{...sx, textDecoration: 'none', display: 'inline-flex', alignItems: 'baseline', gap: 0.5}}
           component={RouterLink}>
-          <ServicePrincipalIcon fontSize="inherit" aria-label="service principal" />
+          <ServicePrincipalIcon fontSize="inherit" aria-label="service principal" sx={{alignSelf: 'center'}} />
           {props.servicePrincipal.display_name}
         </Link>
       </Tooltip>

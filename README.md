@@ -670,6 +670,25 @@ As of Access 2.0 the plugin hooks are **async** — Access is an async applicati
 - **These hooks stay synchronous:** the app-group-lifecycle metadata/config-schema/status-schema/validation hooks (`get_plugin_metadata`, `get_plugin_*_config_properties`, `validate_plugin_*_config`, `get_plugin_*_status_properties`). They are pure schema accessors with no I/O.
 - **Plugin-contributed CLI commands** (the `access.commands` entry point) run as ordinary Click commands, so they must drive their own async boundary — write an `async def` body and run it with `asyncio.run(...)`, as [health_check_plugin](https://github.com/discord/access/tree/main/examples/plugins/health_check_plugin) does.
 
+### Conditional access for group requests
+
+A group request names the users and roles to make owners and members of the new group; a user's request that names
+no owners names its requester, and a service principal is never made an owner. When a `group_request_created` hook approves a request, Access creates the group with
+those owners and members, as an approver would. The response's `ending_at` caps the owner grants and
+`membership_ending_at` caps the member grants: each can shorten the end date the request asked for but never extend
+it, and the new group's tag limits still apply. A rule written when an approval only made the requester the owner
+now approves every owner and member the request names, so check `group_request.requested_grants` if a rule should
+only approve some of them. The tags' self-add and reason constraints still apply to each grant.
+
+#### Service principal requesters
+
+Once an Access admin registers a service principal, conditional-access and notification plugins receive it as the
+`requester` of the group requests it files: a `ServicePrincipal`, not an `OktaUser`. It has a `display_name` and
+`owners` but no `email` or other user attributes. A conditional-access rule that reads one of those raises; Access logs
+the error and leaves the request pending for its reviewers. A rule that decides only on the group or app approves a
+service principal's request as it would a user's. Check `isinstance(requester, ServicePrincipal)` in rules and
+notifiers that need to tell them apart.
+
 ### Installing a Plugin in the Docker Container
 
 See [Installing into a built image](https://github.com/discord/access/blob/main/examples/plugins/README.md#installing-a-plugin-in-the-docker-container) in the example plugins guide. It covers enabling a bundled example via its default-`false` `--build-arg`, and baking a plugin of your own into an image that builds `FROM` the Access [Dockerfile](https://github.com/discord/access/blob/main/Dockerfile). Installs go into the application virtualenv at `/app/.venv` (the environment gunicorn and the `access` CLI run from) with `uv pip install`.

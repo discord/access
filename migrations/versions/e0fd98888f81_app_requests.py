@@ -17,6 +17,9 @@ branch_labels = None
 depends_on = None
 
 
+_EMPTY_GRANTS = '{"owner_user_ids": [], "owner_role_ids": [], "member_user_ids": [], "member_role_ids": []}'
+
+
 def _json() -> sa.types.TypeEngine:
     return sa.JSON().with_variant(postgresql.JSONB(astext_type=sa.Text()), "postgresql")
 
@@ -41,12 +44,14 @@ def upgrade():
         sa.Column("requested_app_name", sa.Unicode(length=255), nullable=False),
         sa.Column("requested_app_description", sa.Unicode(length=1024), nullable=False),
         sa.Column("requested_app_tags", _json(), server_default="[]", nullable=False),
-        sa.Column("requested_owner_user_ids", _json(), server_default="[]", nullable=False),
-        sa.Column("requested_owner_role_ids", _json(), server_default="[]", nullable=False),
+        sa.Column("requested_owners_group", _json(), server_default=_EMPTY_GRANTS, nullable=False),
         sa.Column("requested_app_groups", _json(), server_default="[]", nullable=False),
         sa.Column("requested_ownership_ending_at", sa.DateTime(), nullable=True),
         sa.Column("requested_membership_ending_at", sa.DateTime(), nullable=True),
+        sa.Column("requested_app_group_lifecycle_plugin", sa.Unicode(length=255), nullable=True),
+        sa.Column("requested_plugin_data", _json(), server_default="{}", nullable=False),
         sa.Column("request_reason", sa.Unicode(length=1024), nullable=False),
+        sa.Column("access_reason", sa.Unicode(length=1024), server_default="", nullable=False),
         sa.Column("resolver_user_id", sa.Unicode(length=50), nullable=True),
         sa.Column("resolver_service_principal_id", sa.Unicode(length=50), nullable=True),
         sa.Column("resolved_ownership_ending_at", sa.DateTime(), nullable=True),

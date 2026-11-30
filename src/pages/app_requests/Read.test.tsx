@@ -22,16 +22,17 @@ const PENDING_REQUEST = {
   requested_app_name: 'Support-Desk',
   requested_app_description: 'Ticketing for support',
   requested_app_tags: [],
-  requested_owner_user_ids: [OWNER_USER.id],
-  requested_owner_role_ids: [],
+  requested_owners_group: {
+    owner_user_ids: [OWNER_USER.id],
+    owner_role_ids: [],
+    member_user_ids: [],
+    member_role_ids: [],
+  },
   requested_app_groups: [
     {
       name: 'App-Support-Desk-Agents',
       description: 'Agents answer tickets',
-      owner_user_ids: [],
-      owner_role_ids: [],
-      member_user_ids: [],
-      member_role_ids: [MEMBER_ROLE.id],
+      grants: {owner_user_ids: [], owner_role_ids: [], member_user_ids: [], member_role_ids: [MEMBER_ROLE.id]},
     },
   ],
   requested_ownership_ending_at: '2026-09-15T00:00:00Z',
@@ -120,7 +121,10 @@ describe('the requested details', () => {
   it('counts named owners who are no longer active as departed', () => {
     appRequest = {
       ...PENDING_REQUEST,
-      requested_owner_user_ids: [OWNER_USER.id, 'gone-user-000000000'],
+      requested_owners_group: {
+        ...PENDING_REQUEST.requested_owners_group,
+        owner_user_ids: [OWNER_USER.id, 'gone-user-000000000'],
+      },
     };
     renderPage();
 
@@ -132,9 +136,18 @@ describe('the requested details', () => {
 describe('a pending request naming principals no longer active', () => {
   const DEPARTED_REQUEST = {
     ...PENDING_REQUEST,
-    requested_owner_user_ids: [OWNER_USER.id, 'gone-user-000000000'],
+    requested_owners_group: {
+      ...PENDING_REQUEST.requested_owners_group,
+      owner_user_ids: [OWNER_USER.id, 'gone-user-000000000'],
+    },
     requested_app_groups: [
-      {...PENDING_REQUEST.requested_app_groups![0], member_role_ids: [MEMBER_ROLE.id, 'gone-role-000000000']},
+      {
+        ...PENDING_REQUEST.requested_app_groups![0],
+        grants: {
+          ...PENDING_REQUEST.requested_app_groups![0].grants,
+          member_role_ids: [MEMBER_ROLE.id, 'gone-role-000000000'],
+        },
+      },
     ],
   } as unknown as AppRequestDetail;
 
@@ -153,7 +166,7 @@ describe('a pending request naming principals no longer active', () => {
   it('cannot be approved when no app owner is still active', () => {
     appRequest = {
       ...DEPARTED_REQUEST,
-      requested_owner_user_ids: ['gone-user-000000000'],
+      requested_owners_group: {...PENDING_REQUEST.requested_owners_group, owner_user_ids: ['gone-user-000000000']},
     };
     renderPage();
 
