@@ -188,6 +188,7 @@ interface CreateGroupRequestForm {
   membershipUntil?: string;
   customMembershipUntil?: string;
   reason?: string;
+  accessReason?: string;
 }
 
 interface CreateRequestButtonProps {
@@ -294,6 +295,11 @@ function CreateRequestContainer(props: CreateRequestContainerProps) {
 
   const noOwners = ownerUsers.length === 0 && ownerRoles.length === 0;
   const namesMembers = memberUsers.length > 0 || memberRoles.length > 0;
+  const requesterNamedOwner = ownerUsers.some((u) => u.id === props.currentUser.id);
+  // Owners other than the requester need a justification, as members do, when the tags require one.
+  const namesOtherOwners = ownerRoles.length > 0 || ownerUsers.some((u) => u.id !== props.currentUser.id);
+  const accessReasonRequired =
+    (namesOtherOwners && constraints.isReasonRequired(true)) || (namesMembers && constraints.isReasonRequired(false));
   // A plain group named "Role-..." is filed as a role, so it cannot take roles either.
   const requestsRole =
     groupType === 'role_group' || (groupType === 'okta_group' && nameInput.startsWith(ROLE_GROUP_PREFIX));
@@ -364,10 +370,13 @@ function CreateRequestContainer(props: CreateRequestContainerProps) {
       requested_app_id: appId,
       request_reason: formData.reason ?? '',
       requested_group_tags: selectedTags.map((t) => t.id),
-      requested_owner_user_ids: ownerUsers.map((u) => u.id),
-      requested_owner_role_ids: ownerRoles.map((r) => r.id),
-      requested_member_user_ids: memberUsers.map((u) => u.id),
-      requested_member_role_ids: memberRoles.map((r) => r.id),
+      requested_grants: {
+        owner_user_ids: ownerUsers.map((u) => u.id),
+        owner_role_ids: ownerRoles.map((r) => r.id),
+        member_user_ids: memberUsers.map((u) => u.id),
+        member_role_ids: memberRoles.map((r) => r.id),
+      },
+      access_reason: namesOtherOwners || namesMembers ? (formData.accessReason ?? '') : '',
       ...(effectiveType === 'app_group' && requestPluginId ? {requested_plugin_data: requestedPluginData} : {}),
     } as Parameters<typeof createRequest.mutate>[0]['body'];
 
@@ -398,7 +407,9 @@ function CreateRequestContainer(props: CreateRequestContainerProps) {
           }}>
           {noOwners
             ? 'If this request is approved, you will be added as the group owner.'
-            : 'If this request is approved, the owners named below will be added as the group owners.'}
+            : requesterNamedOwner
+              ? 'If this request is approved, you and the other owners named below will be the group owners.'
+              : 'If this request is approved, the owners named below will be the group owners. You will not be one.'}
         </Typography>
         <FormControl size="small" margin="normal" fullWidth>
           <SelectElement
@@ -617,6 +628,28 @@ function CreateRequestContainer(props: CreateRequestContainerProps) {
             required
           />
         </FormControl>
+        {(namesOtherOwners || namesMembers) && (
+          <FormControl margin="normal" fullWidth>
+            <TextFieldElement
+              label="Why do the owners and members named above need this access?"
+              name="accessReason"
+              multiline
+              rows={3}
+              rules={{maxLength: 1024}}
+              parseError={(error) => {
+                if (error?.message) return error.message;
+                if (error?.type === 'maxLength') return 'Justification can be at most 1024 characters';
+                return '';
+              }}
+              helperText={
+                accessReasonRequired
+                  ? "This group's tags require a justification for the access you named."
+                  : 'Recorded as the reason for each owner and member you named.'
+              }
+              required={accessReasonRequired}
+            />
+          </FormControl>
+        )}
         {requestPluginId && (
           <AppGroupLifecyclePluginConfigurationForm entityType="group" selectedPluginId={requestPluginId} />
         )}

@@ -1512,12 +1512,10 @@ def _register_write_tools(mcp: MCPServer) -> None:
                     requested_app_id=requested_app_id,
                     requested_group_tags=body.requested_group_tags,
                     requested_ownership_ending_at=body.requested_ownership_ending_at,
-                    requested_owner_user_ids=body.requested_owner_user_ids,
-                    requested_owner_role_ids=body.requested_owner_role_ids,
-                    requested_member_user_ids=body.requested_member_user_ids,
-                    requested_member_role_ids=body.requested_member_role_ids,
+                    requested_grants=body.requested_grants,
                     requested_membership_ending_at=body.requested_membership_ending_at,
                     request_reason=body.request_reason or "",
+                    access_reason=body.access_reason or "",
                 ).execute()
             except (ConflictError, InvalidRequestError) as exc:
                 return _error(exc.detail)

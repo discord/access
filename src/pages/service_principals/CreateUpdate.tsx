@@ -3,12 +3,8 @@ import {useNavigate} from 'react-router-dom';
 import {useQueryClient} from '@tanstack/react-query';
 import AddIcon from '@mui/icons-material/AddBox';
 import EditIcon from '@mui/icons-material/Edit';
-import RoleIcon from '@mui/icons-material/Diversity3';
-import UserIcon from '@mui/icons-material/Person';
 import Alert from '@mui/material/Alert';
-import Autocomplete from '@mui/material/Autocomplete';
 import Button from '@mui/material/Button';
-import Chip from '@mui/material/Chip';
 import CircularProgress from '@mui/material/CircularProgress';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
@@ -21,28 +17,14 @@ import TextField from '@mui/material/TextField';
 import {
   ServicePrincipalByIdPutError,
   ServicePrincipalsCreateError,
-  useRoles,
   useServicePrincipalByIdPut,
   useServicePrincipalsCreate,
-  useUsers,
 } from '../../api/apiComponents';
-import {OktaUserDetail, OktaUserSummary, RoleGroupListItem, ServicePrincipalDetail} from '../../api/apiSchemas';
+import {OktaUserDetail, OktaUserSummary, ServicePrincipalDetail} from '../../api/apiSchemas';
+import {PrincipalsField, RoleOption} from '../../components/Principals';
 import {isAccessAdmin} from '../../authorization';
 import {requireDescriptions} from '../../config/accessConfig';
-import {displayUserName, requestErrorMessage} from '../../helpers';
-
-type RoleOption = Pick<RoleGroupListItem, 'id' | 'name'>;
-
-// An owner is a user or a role, picked from one list.
-type OwnerOption = {kind: 'user'; user: OktaUserSummary} | {kind: 'role'; role: RoleOption};
-
-function ownerKey(option: OwnerOption): string {
-  return option.kind == 'user' ? 'user-' + option.user.id : 'role-' + option.role.id;
-}
-
-function ownerLabel(option: OwnerOption): string {
-  return option.kind == 'user' ? displayUserName(option.user) : option.role.name;
-}
+import {requestErrorMessage} from '../../helpers';
 
 interface ServicePrincipalDialogProps {
   setOpen(open: boolean): void;
@@ -57,22 +39,13 @@ function ServicePrincipalDialog(props: ServicePrincipalDialogProps) {
   const [displayName, setDisplayName] = React.useState(existing?.display_name ?? '');
   const [description, setDescription] = React.useState(existing?.description ?? '');
   const [subject, setSubject] = React.useState(existing?.subject ?? '');
-  const [owners, setOwners] = React.useState<OwnerOption[]>(
-    (existing?.owners ?? []).flatMap((o): OwnerOption[] => {
-      if (o.active_user) return [{kind: 'user', user: o.active_user}];
-      if (o.active_role_group) return [{kind: 'role', role: o.active_role_group}];
-      return [];
-    }),
+  const [ownerUsers, setOwnerUsers] = React.useState<OktaUserSummary[]>(
+    (existing?.owners ?? []).flatMap((o) => (o.active_user ? [o.active_user] : [])),
   );
-  const [ownerSearchInput, setOwnerSearchInput] = React.useState('');
+  const [ownerRoles, setOwnerRoles] = React.useState<RoleOption[]>(
+    (existing?.owners ?? []).flatMap((o) => (o.active_role_group ? [o.active_role_group] : [])),
+  );
   const [requestError, setRequestError] = React.useState('');
-
-  const {data: userSearchData} = useUsers({queryParams: {page: 1, size: 10, q: ownerSearchInput}});
-  const {data: roleSearchData} = useRoles({queryParams: {page: 1, size: 10, q: ownerSearchInput}});
-  const ownerOptions: OwnerOption[] = [
-    ...(userSearchData?.items ?? []).map((user): OwnerOption => ({kind: 'user', user})),
-    ...(roleSearchData?.items ?? []).map((role): OwnerOption => ({kind: 'role', role})),
-  ];
 
   const onSettled = (
     result: ServicePrincipalDetail | undefined,
@@ -94,7 +67,7 @@ function ServicePrincipalDialog(props: ServicePrincipalDialogProps) {
   const update = useServicePrincipalByIdPut({onSettled});
   const submitting = create.isPending || update.isPending;
 
-  const noOwners = owners.length == 0;
+  const noOwners = ownerUsers.length == 0 && ownerRoles.length == 0;
   const canSubmit =
     displayName.trim() != '' &&
     subject.trim() != '' &&
@@ -108,8 +81,8 @@ function ServicePrincipalDialog(props: ServicePrincipalDialogProps) {
       display_name: displayName.trim(),
       description: description.trim(),
       subject: subject.trim(),
-      owner_user_ids: owners.flatMap((o) => (o.kind == 'user' ? [o.user.id] : [])),
-      owner_role_ids: owners.flatMap((o) => (o.kind == 'role' ? [o.role.id] : [])),
+      owner_user_ids: ownerUsers.map((u) => u.id),
+      owner_role_ids: ownerRoles.map((r) => r.id),
     };
     if (existing == null) {
       create.mutate({body});
@@ -156,43 +129,20 @@ function ServicePrincipalDialog(props: ServicePrincipalDialogProps) {
               required
             />
           </FormControl>
-          <FormControl margin="normal" fullWidth>
-            <Autocomplete
-              multiple
-              options={ownerOptions}
-              value={owners}
-              filterOptions={(x) => x}
-              groupBy={(option) => (option.kind == 'user' ? 'Users' : 'Roles')}
-              isOptionEqualToValue={(option, value) => ownerKey(option) == ownerKey(value)}
-              getOptionKey={ownerKey}
-              getOptionLabel={ownerLabel}
-              onInputChange={(event, value) => setOwnerSearchInput(value)}
-              onChange={(event, value) => setOwners(value)}
-              renderValue={(value, getItemProps) =>
-                value.map((option, index) => (
-                  <Chip
-                    variant="outlined"
-                    icon={option.kind == 'user' ? <UserIcon /> : <RoleIcon />}
-                    label={ownerLabel(option)}
-                    {...getItemProps({index})}
-                    key={ownerKey(option)}
-                  />
-                ))
-              }
-              renderInput={(params) => (
-                <TextField
-                  {...params}
-                  label="Owners"
-                  error={noOwners}
-                  helperText={
-                    noOwners
-                      ? 'Name at least one owning user or role.'
-                      : 'Users and roles accountable for this service. They gain no permissions from it.'
-                  }
-                />
-              )}
-            />
-          </FormControl>
+          <PrincipalsField
+            label="Owners"
+            users={ownerUsers}
+            roles={ownerRoles}
+            onUsersChange={setOwnerUsers}
+            onRolesChange={setOwnerRoles}
+            rolesDisallowed={false}
+            error={noOwners}
+            helperText={
+              noOwners
+                ? 'Name at least one owning user or role.'
+                : 'Users and roles accountable for this service. They gain no permissions from it.'
+            }
+          />
         </DialogContent>
         <DialogActions>
           <Button onClick={() => props.setOpen(false)}>Cancel</Button>

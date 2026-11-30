@@ -1,5 +1,11 @@
 """Named owners and members on group requests."""
 
+import json
+import logging
+import os
+import sqlite3
+import subprocess
+import sys
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -18,6 +24,7 @@ from api.models import (
     App,
     AppGroup,
     GroupRequest,
+    NamedGrants,
     OktaUser,
     OktaUserGroupMember,
     RoleGroup,
@@ -88,8 +95,8 @@ async def test_request_without_owners_defaults_to_requester(db: Db) -> None:
         requester_user=requester, requested_group_name="Plain", requested_group_type="okta_group"
     ).execute()
     assert gr is not None
-    assert gr.requested_owner_user_ids == [requester.id]
-    assert gr.requested_owner_role_ids == []
+    assert gr.requested_grants.owner_user_ids == [requester.id]
+    assert gr.requested_grants.owner_role_ids == []
 
 
 async def test_approval_grants_named_owners_and_members(db: Db, client: AsyncClient) -> None:
@@ -113,10 +120,12 @@ async def test_approval_grants_named_owners_and_members(db: Db, client: AsyncCli
         requested_group_name="Named",
         requested_group_type="okta_group",
         request_reason="bootstrap",
-        requested_owner_user_ids=[owner.id],
-        requested_owner_role_ids=[owner_role.id],
-        requested_member_user_ids=[member.id],
-        requested_member_role_ids=[member_role.id],
+        requested_grants=NamedGrants(
+            owner_user_ids=[owner.id],
+            owner_role_ids=[owner_role.id],
+            member_user_ids=[member.id],
+            member_role_ids=[member_role.id],
+        ),
         requested_ownership_ending_at=owner_end,
         requested_membership_ending_at=member_end,
     ).execute()
@@ -127,10 +136,10 @@ async def test_approval_grants_named_owners_and_members(db: Db, client: AsyncCli
     assert rep.status_code == 200, rep.text
     data = rep.json()
     assert data["status"] == AccessRequestStatus.APPROVED
-    assert data["resolved_owner_user_ids"] == [ids["owner"]]
-    assert data["resolved_owner_role_ids"] == [ids["owner_role"]]
-    assert data["resolved_member_user_ids"] == [ids["member"]]
-    assert data["resolved_member_role_ids"] == [ids["member_role"]]
+    assert data["resolved_grants"]["owner_user_ids"] == [ids["owner"]]
+    assert data["resolved_grants"]["owner_role_ids"] == [ids["owner_role"]]
+    assert data["resolved_grants"]["member_user_ids"] == [ids["member"]]
+    assert data["resolved_grants"]["member_role_ids"] == [ids["member_role"]]
     assert {u["id"] for u in data["named_users"]} == {ids["owner"], ids["member"]}
     assert {r["id"] for r in data["named_roles"]} == {ids["owner_role"], ids["member_role"]}
 
@@ -153,13 +162,13 @@ async def test_approver_can_replace_named_grants(db: Db, client: AsyncClient) ->
         requester_user=requester,
         requested_group_name="Replace",
         requested_group_type="okta_group",
-        requested_member_user_ids=[member.id],
+        requested_grants=NamedGrants(member_user_ids=[member.id]),
     ).execute()
     assert gr is not None
 
     rep = await client.put(
         f"{GR_URL}/{gr.id}",
-        json={"approved": True, "resolved_owner_user_ids": [replacement_id], "resolved_member_user_ids": []},
+        json={"approved": True, "resolved_grants": {"owner_user_ids": [replacement_id]}},
     )
     assert rep.status_code == 200, rep.text
     grants = await _grants(db, rep.json()["approved_group_id"])
@@ -178,7 +187,7 @@ async def test_approver_cannot_remove_every_owner(db: Db, client: AsyncClient) -
 
     rep = await client.put(
         f"{GR_URL}/{gr_id}",
-        json={"approved": True, "resolved_owner_user_ids": [], "resolved_owner_role_ids": []},
+        json={"approved": True, "resolved_grants": {}},
     )
     assert rep.status_code == 400
     assert (await client.get(f"{GR_URL}/{gr_id}")).json()["status"] == AccessRequestStatus.PENDING
@@ -190,14 +199,22 @@ async def test_create_validates_named_grants(db: Db, client: AsyncClient) -> Non
 
     rep = await client.post(
         GR_URL,
-        json={"requested_group_name": "Bad", "requested_group_type": "okta_group", "requested_owner_user_ids": ["x"]},
+        json={
+            "requested_group_name": "Bad",
+            "requested_group_type": "okta_group",
+            "requested_grants": {"owner_user_ids": ["x"]},
+        },
     )
     assert rep.status_code == 400
     assert "Unknown owner user ids: x" in rep.json()["detail"]
 
     rep = await client.post(
         GR_URL,
-        json={"requested_group_name": "Bad", "requested_group_type": "okta_group", "requested_member_role_ids": ["y"]},
+        json={
+            "requested_group_name": "Bad",
+            "requested_group_type": "okta_group",
+            "requested_grants": {"member_role_ids": ["y"]},
+        },
     )
     assert rep.status_code == 400
     assert "Unknown member role ids: y" in rep.json()["detail"]
@@ -207,7 +224,7 @@ async def test_create_validates_named_grants(db: Db, client: AsyncClient) -> Non
         json={
             "requested_group_name": "Role-Nested",
             "requested_group_type": "role_group",
-            "requested_member_role_ids": [role_id],
+            "requested_grants": {"member_role_ids": [role_id]},
         },
     )
     assert rep.status_code == 400
@@ -228,7 +245,7 @@ async def test_member_tag_time_limit_caps_member_grants(db: Db) -> None:
         requested_group_name=f"App-{app.name}-Capped",
         requested_group_type="app_group",
         requested_app_id=app.id,
-        requested_member_user_ids=[member.id],
+        requested_grants=NamedGrants(member_user_ids=[member.id]),
         requested_membership_ending_at=datetime.now(UTC) + 30 * DAY,
     ).execute()
     assert gr is not None
@@ -261,7 +278,6 @@ async def test_plugin_membership_ending_at_caps_members(
             ConditionalAccessResponse(
                 approved=True,
                 membership_ending_at=datetime.now(UTC) + plugin_days * DAY,
-                allow_named_grants=True,
             )
         ],
     )
@@ -270,7 +286,7 @@ async def test_plugin_membership_ending_at_caps_members(
         requester_user=requester,
         requested_group_name="Plugin",
         requested_group_type="okta_group",
-        requested_member_user_ids=[member.id],
+        requested_grants=NamedGrants(member_user_ids=[member.id]),
         requested_membership_ending_at=(
             datetime.now(UTC) + requested_days * DAY if requested_days is not None else None
         ),
@@ -292,7 +308,7 @@ async def test_past_membership_window_blocks_approval(db: Db) -> None:
         requester_user=requester,
         requested_group_name="Lapsed",
         requested_group_type="okta_group",
-        requested_member_user_ids=[member.id],
+        requested_grants=NamedGrants(member_user_ids=[member.id]),
     ).execute()
     assert gr is not None
     gr.requested_membership_ending_at = datetime.now(UTC) - DAY
@@ -331,11 +347,11 @@ async def test_approver_cannot_approve_own_ownership_against_self_add_constraint
         requested_group_name=f"App-{app.name}-SelfOwner",
         requested_group_type="app_group",
         requested_app_id=app.id,
-        requested_owner_user_ids=[approver.id],
+        requested_grants=NamedGrants(owner_user_ids=[approver.id]),
     ).execute()
     assert gr is not None
 
-    with pytest.raises(InvalidRequestError, match="restricted from adding themself as an owner"):
+    with pytest.raises(InvalidRequestError, match="restricted from re-adding themself as owner"):
         await ApproveGroupRequest(group_request=gr, approver_user=approver).execute()
     await db.session.refresh(gr)
     assert gr.status == AccessRequestStatus.PENDING
@@ -354,11 +370,11 @@ async def test_approver_cannot_add_own_role_as_member_against_self_add_constrain
         requested_group_name=f"App-{app.name}-SelfRole",
         requested_group_type="app_group",
         requested_app_id=app.id,
-        requested_member_role_ids=[role.id],
+        requested_grants=NamedGrants(member_role_ids=[role.id]),
     ).execute()
     assert gr is not None
 
-    with pytest.raises(InvalidRequestError, match="restricted from adding themself as a member"):
+    with pytest.raises(InvalidRequestError, match="restricted from adding .* as a member"):
         await ApproveGroupRequest(group_request=gr, approver_user=approver).execute()
 
 
@@ -373,12 +389,12 @@ async def test_app_owner_auto_approval_skips_blocked_self_grant(db: Db) -> None:
         requested_group_name=f"App-{app.name}-Auto",
         requested_group_type="app_group",
         requested_app_id=app.id,
-        requested_owner_user_ids=[app_owner.id, other_owner.id],
+        requested_grants=NamedGrants(owner_user_ids=[app_owner.id, other_owner.id]),
     ).execute()
     assert gr is not None
     await db.session.refresh(gr)
     assert gr.status == AccessRequestStatus.APPROVED
-    assert gr.resolved_owner_user_ids == [other_owner_id]
+    assert gr.resolved_grants.owner_user_ids == [other_owner_id]
     assert gr.approved_group_id is not None
     grants = await _grants(db, gr.approved_group_id)
     assert app_owner_id not in grants["owner_users"]
@@ -395,7 +411,7 @@ async def test_admin_is_exempt_from_self_add_constraint(db: Db) -> None:
         requested_group_name=f"App-{app.name}-Admin",
         requested_group_type="app_group",
         requested_app_id=app.id,
-        requested_owner_user_ids=[admin.id],
+        requested_grants=NamedGrants(owner_user_ids=[admin.id]),
     ).execute()
     assert gr is not None
     await ApproveGroupRequest(group_request=gr, approver_user=admin).execute()
@@ -405,32 +421,26 @@ async def test_admin_is_exempt_from_self_add_constraint(db: Db) -> None:
     assert refreshed.status == AccessRequestStatus.APPROVED
 
 
-async def test_plugin_approval_of_named_grants_must_opt_in(db: Db, mocker: MockerFixture) -> None:
+async def test_plugin_approval_grants_what_the_request_names(db: Db, mocker: MockerFixture) -> None:
     requester = await OktaUserFactory.create_async()
     member = await OktaUserFactory.create_async()
+    member_id = member.id
     mocker.patch(
         "api.operations.create_group_request.evaluate_conditional_access",
-        return_value=[ConditionalAccessResponse(approved=True, reason="legacy rule")],
+        return_value=[ConditionalAccessResponse(approved=True, reason="rule")],
     )
 
-    # A rule written for "the requester owns it" still approves that request...
-    plain = await CreateGroupRequest(
-        requester_user=requester, requested_group_name="Plain-Approved", requested_group_type="okta_group"
-    ).execute()
-    assert plain is not None
-    await db.session.refresh(plain)
-    assert plain.status == AccessRequestStatus.APPROVED
-
-    # ...but not one naming more, which waits for a reviewer.
     named = await CreateGroupRequest(
         requester_user=requester,
-        requested_group_name="Named-Pending",
+        requested_group_name="Named-Approved",
         requested_group_type="okta_group",
-        requested_member_user_ids=[member.id],
+        requested_grants=NamedGrants(member_user_ids=[member.id]),
     ).execute()
     assert named is not None
     await db.session.refresh(named)
-    assert named.status == AccessRequestStatus.PENDING
+    assert named.status == AccessRequestStatus.APPROVED
+    assert named.approved_group_id is not None
+    assert set((await _grants(db, named.approved_group_id))["member_users"]) == {member_id}
 
 
 async def test_no_membership_window_without_members(db: Db) -> None:
@@ -462,7 +472,7 @@ async def test_approver_sets_membership_end_date(db: Db, client: AsyncClient) ->
         requester_user=requester,
         requested_group_name="Approver-Dates",
         requested_group_type="okta_group",
-        requested_member_user_ids=[member.id],
+        requested_grants=NamedGrants(member_user_ids=[member.id]),
         requested_membership_ending_at=datetime.now(UTC) + 10 * DAY,
     ).execute()
     assert gr is not None
@@ -489,29 +499,8 @@ async def test_app_owner_auto_approval_failure_leaves_request_pending(db: Db) ->
         requested_group_name=f"App-{app.name}-Lapsed",
         requested_group_type="app_group",
         requested_app_id=app.id,
-        requested_member_user_ids=[member.id],
+        requested_grants=NamedGrants(member_user_ids=[member.id]),
         requested_membership_ending_at=datetime.now(UTC) - DAY,
-    ).execute()
-    assert gr is not None
-    await db.session.refresh(gr)
-    assert gr.status == AccessRequestStatus.PENDING
-
-
-async def test_ignored_plugin_approval_stops_evaluation(db: Db, mocker: MockerFixture) -> None:
-    requester = await OktaUserFactory.create_async()
-    member = await OktaUserFactory.create_async()
-    mocker.patch(
-        "api.operations.create_group_request.evaluate_conditional_access",
-        return_value=[
-            ConditionalAccessResponse(approved=True, reason="legacy rule"),
-            ConditionalAccessResponse(approved=False, reason="a later plugin"),
-        ],
-    )
-    gr = await CreateGroupRequest(
-        requester_user=requester,
-        requested_group_name="First-Decision",
-        requested_group_type="okta_group",
-        requested_member_user_ids=[member.id],
     ).execute()
     assert gr is not None
     await db.session.refresh(gr)
@@ -528,8 +517,7 @@ async def test_failed_grant_still_approves_with_the_rest(db: Db, mocker: MockerF
         requester_user=requester,
         requested_group_name="Partial",
         requested_group_type="okta_group",
-        requested_member_user_ids=[member.id],
-        requested_member_role_ids=[good_role.id, bad_role.id],
+        requested_grants=NamedGrants(member_user_ids=[member.id], member_role_ids=[good_role.id, bad_role.id]),
     ).execute()
     assert gr is not None
     gr_id = gr.id
@@ -550,9 +538,186 @@ async def test_failed_grant_still_approves_with_the_rest(db: Db, mocker: MockerF
     assert reloaded is not None
     await db.session.refresh(reloaded)
     assert reloaded.status == AccessRequestStatus.APPROVED
-    assert reloaded.resolved_member_role_ids == [ids["good"]]
+    assert reloaded.resolved_grants.member_role_ids == [ids["good"]]
     assert f"member role {ids['bad']}" in reloaded.resolution_reason
     assert reloaded.approved_group_id is not None
     grants = await _grants(db, reloaded.approved_group_id)
     assert set(grants["member_roles"]) == {ids["good"]}
     assert set(grants["member_users"]) == {ids["member"]}
+
+
+async def test_approval_audit_records_what_was_granted(
+    db: Db, client: AsyncClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    requester = await OktaUserFactory.create_async()
+    member = await OktaUserFactory.create_async()
+    requester_id, member_id = requester.id, member.id
+    gr = await CreateGroupRequest(
+        requester_user=requester,
+        requested_group_name="Audited",
+        requested_group_type="okta_group",
+        requested_grants=NamedGrants(member_user_ids=[member.id]),
+        requested_membership_ending_at=datetime.now(UTC) + 5 * DAY,
+    ).execute()
+    assert gr is not None
+
+    with caplog.at_level(logging.INFO, logger="access.audit"):
+        rep = await client.put(f"{GR_URL}/{gr.id}", json={"approved": True})
+    assert rep.status_code == 200, rep.text
+    entry = next(
+        json.loads(r.getMessage())
+        for r in caplog.records
+        if r.name == "access.audit" and json.loads(r.getMessage())["event_type"] == "GROUP_REQUEST_APPROVE"
+    )
+    granted = entry["group_request"]["resolved_grants"]
+    assert granted["owner_user_ids"] == [requester_id]
+    assert granted["member_user_ids"] == [member_id]
+    assert entry["group_request"]["resolved_membership_ending_at"] is not None
+
+
+async def test_named_grants_need_the_justification_the_tags_require(db: Db, client: AsyncClient) -> None:
+    tag = await TagFactory.create_async(constraints={Tag.REQUIRE_MEMBER_REASON_CONSTRAINT_KEY: True})
+    member = await OktaUserFactory.create_async()
+    tag_id, member_id = tag.id, member.id
+    body = {
+        "requested_group_name": "Justified",
+        "requested_group_type": "okta_group",
+        "requested_group_tags": [tag_id],
+        "request_reason": "a home for the team",
+        "requested_grants": {"member_user_ids": [member_id]},
+    }
+
+    # The request reason says why the group should exist, not why its members need it.
+    rep = await client.post(GR_URL, json=body)
+    assert rep.status_code == 400
+    assert "access justification" in rep.json()["detail"]
+
+    gr = await CreateGroupRequest(
+        requester_user=await OktaUserFactory.create_async(),
+        requested_group_name="Justified",
+        requested_group_type="okta_group",
+        requested_group_tags=[tag_id],
+        requested_grants=NamedGrants(member_user_ids=[member_id]),
+        access_reason="On call for the service",
+    ).execute()
+    assert gr is not None
+    rep = await client.put(f"{GR_URL}/{gr.id}", json={"approved": True})
+    assert rep.status_code == 200, rep.text
+    membership = (
+        await db.session.scalars(
+            select(OktaUserGroupMember)
+            .where(OktaUserGroupMember.group_id == rep.json()["approved_group_id"])
+            .where(OktaUserGroupMember.user_id == member_id)
+        )
+    ).one()
+    assert membership.created_reason == "On call for the service"
+
+
+async def test_requesters_own_ownership_needs_no_justification(db: Db) -> None:
+    tag = await TagFactory.create_async(constraints={Tag.REQUIRE_OWNER_REASON_CONSTRAINT_KEY: True})
+    gr = await CreateGroupRequest(
+        requester_user=await OktaUserFactory.create_async(),
+        requested_group_name="Self-Owned",
+        requested_group_type="okta_group",
+        requested_group_tags=[tag.id],
+        request_reason="a home for the team",
+    ).execute()
+    assert gr is not None
+    await ApproveGroupRequest(group_request=gr, approver_user=await _admin(db)).execute()
+    await db.session.refresh(gr)
+    assert gr.status == AccessRequestStatus.APPROVED
+
+
+async def test_a_grant_its_constraints_block_counts_as_failed(db: Db, mocker: MockerFixture) -> None:
+    member = await OktaUserFactory.create_async()
+    member_id = member.id
+    gr = await CreateGroupRequest(
+        requester_user=await OktaUserFactory.create_async(),
+        requested_group_name="Blocked",
+        requested_group_type="okta_group",
+        requested_grants=NamedGrants(member_user_ids=[member.id]),
+    ).execute()
+    assert gr is not None
+    gr_id = gr.id
+
+    # The grant's own self-add check refuses it, as a change since the pre-check could.
+    class Refuse:
+        def __init__(self, **kwargs: Any) -> None:
+            pass
+
+        async def execute_for_group(self) -> tuple[bool, str]:
+            return False, "blocked"
+
+    mocker.patch("api.operations.modify_group_users.CheckForSelfAdd", Refuse)
+    await ApproveGroupRequest(group_request=gr_id, approver_user=await _admin(db)).execute()
+
+    reloaded = await db.session.get(GroupRequest, gr_id)
+    assert reloaded is not None
+    await db.session.refresh(reloaded)
+    assert reloaded.status == AccessRequestStatus.APPROVED
+    assert reloaded.resolved_grants.member_user_ids == []
+    assert f"member users {member_id}" in reloaded.resolution_reason
+
+
+@pytest.mark.parametrize("send_null", [True, False])
+async def test_indefinite_is_sent_as_null(db: Db, client: AsyncClient, send_null: bool) -> None:
+    requester = await OktaUserFactory.create_async()
+    requester_id = requester.id
+    requested = datetime.now(UTC) + 5 * DAY
+    gr = await CreateGroupRequest(
+        requester_user=requester,
+        requested_group_name=f"Indefinite-{send_null}",
+        requested_group_type="okta_group",
+        requested_ownership_ending_at=requested,
+    ).execute()
+    assert gr is not None
+
+    body: dict[str, Any] = {"approved": True}
+    if send_null:
+        body["resolved_ownership_ending_at"] = None
+    rep = await client.put(f"{GR_URL}/{gr.id}", json=body)
+    assert rep.status_code == 200, rep.text
+    owners = (await _grants(db, rep.json()["approved_group_id"]))["owner_users"]
+    if send_null:
+        assert owners[requester_id] is None
+    else:
+        # Leaving the end date out keeps the requested one.
+        assert _close(owners[requester_id], requested)
+
+
+def test_migration_keeps_existing_requesters_as_owners(tmp_path: Any) -> None:
+    db_file = tmp_path / "migration.db"
+    env = {**os.environ, "DATABASE_URI": f"sqlite:///{db_file}"}
+
+    def alembic(revision: str) -> None:
+        subprocess.run(  # noqa: S603 -- fixed arguments
+            [sys.executable, "-m", "alembic", "upgrade", revision], env=env, check=True, capture_output=True
+        )
+
+    alembic("c76de18489a8")
+    with sqlite3.connect(db_file) as conn:
+        columns = conn.execute("PRAGMA table_info(group_request)").fetchall()
+        for request_id, status in (("pending", "PENDING"), ("approved", "APPROVED")):
+            values = {"id": request_id, "status": status, "requester_user_id": f"user-{request_id}"}
+            for _, name, kind, notnull, default, _ in columns:
+                if notnull and default is None and name not in values:
+                    values[name] = (
+                        "2026-01-01 00:00:00" if "DATETIME" in kind.upper() else "[]" if "JSON" in kind.upper() else ""
+                    )
+            conn.execute(
+                f"INSERT INTO group_request ({', '.join(values)}) VALUES ({', '.join('?' for _ in values)})",  # noqa: S608
+                list(values.values()),
+            )
+    alembic("67b4bef3d40f")
+
+    with sqlite3.connect(db_file) as conn:
+        rows = {
+            row[0]: (json.loads(row[1]), json.loads(row[2]))
+            for row in conn.execute("SELECT id, requested_grants, resolved_grants FROM group_request")
+        }
+    empty = {"owner_user_ids": [], "owner_role_ids": [], "member_user_ids": [], "member_role_ids": []}
+    assert rows["pending"] == ({**empty, "owner_user_ids": ["user-pending"]}, empty)
+    assert rows["approved"] == (
+        {**empty, "owner_user_ids": ["user-approved"]},
+        {**empty, "owner_user_ids": ["user-approved"]},
+    )
