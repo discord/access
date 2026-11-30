@@ -1345,8 +1345,9 @@ class DeletionRequest(Base, RequestedByMixin):
 
     requester_user_id: Mapped[str | None] = mapped_column(Unicode(50), ForeignKey("okta_user.id"))
     requester_service_principal_id: Mapped[str | None] = mapped_column(Unicode(50), ForeignKey("service_principal.id"))
-    group_id: Mapped[str | None] = mapped_column(Unicode(50), ForeignKey("okta_group.id"))
-    app_id: Mapped[str | None] = mapped_column(Unicode(20), ForeignKey("app.id"))
+    # Indexed for closing a target's pending requests whenever it is deleted.
+    group_id: Mapped[str | None] = mapped_column(Unicode(50), ForeignKey("okta_group.id"), index=True)
+    app_id: Mapped[str | None] = mapped_column(Unicode(20), ForeignKey("app.id"), index=True)
     request_reason: Mapped[str] = mapped_column(Unicode(1024), nullable=False, default="")
 
     resolver_user_id: Mapped[str | None] = mapped_column(Unicode(50), ForeignKey("okta_user.id"))

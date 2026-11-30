@@ -67,7 +67,13 @@ def upgrade():
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_deletion_request")),
     )
+    with op.batch_alter_table("deletion_request", schema=None) as batch_op:
+        batch_op.create_index(batch_op.f("ix_deletion_request_group_id"), ["group_id"], unique=False)
+        batch_op.create_index(batch_op.f("ix_deletion_request_app_id"), ["app_id"], unique=False)
 
 
 def downgrade():
+    with op.batch_alter_table("deletion_request", schema=None) as batch_op:
+        batch_op.drop_index(batch_op.f("ix_deletion_request_app_id"))
+        batch_op.drop_index(batch_op.f("ix_deletion_request_group_id"))
     op.drop_table("deletion_request")

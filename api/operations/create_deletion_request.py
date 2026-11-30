@@ -6,8 +6,9 @@ from api.context import get_request_context
 from api.exceptions import InvalidRequestError
 from api.extensions import db
 from api.models import AccessRequestStatus, DeletionRequest, OktaUser, ServicePrincipal
+from api.models.request_reviewers import get_assigned_reviewers
 from api.operations._conditional_access import apply_conditional_access, current_status
-from api.operations._deletion_requests import approvers_for, load_deletable_target
+from api.operations._deletion_requests import load_deletable_target
 from api.operations._fan_out import defer_notification
 from api.operations._requesters import load_active_requester, split_requester
 from api.operations._service_principals import audit_ref
@@ -18,12 +19,17 @@ from api.schemas import AuditLogSchema, EventType
 
 logger = logging.getLogger(__name__)
 
+_CREATED_HOOK = {
+    "group": ConditionalAccessHook.GROUP_DELETION_REQUEST_CREATED,
+    "app": ConditionalAccessHook.APP_DELETION_REQUEST_CREATED,
+}
+
 
 class CreateDeletionRequest:
     """Create a request to delete a group or an app, then auto-approve, reject, or route it.
 
-    It routes to whoever could delete the target directly: the group's owners,
-    then its app's owners, then Access admins.
+    It routes to its reviewers in `request_reviewers`: the group's owners, then
+    its app's owners, then Access admins; or for an app, its owners, then Access admins.
 
     Args:
         requester: The user or service principal filing the request, or its id.
@@ -33,7 +39,7 @@ class CreateDeletionRequest:
 
     Raises:
         ResourceGoneError: The target doesn't exist or was deleted.
-        InvalidRequestError: The target can't be deleted.
+        InvalidRequestError: The target can't be deleted, or the requester is not active.
     """
 
     def __init__(
@@ -55,9 +61,11 @@ class CreateDeletionRequest:
     async def execute(self) -> DeletionRequest:
         """Create the request and return it."""
         requester = await load_active_requester(self.requester_id)
-        assert requester is not None
+        if requester is None:
+            raise InvalidRequestError("The requester is not an active user or service principal")
         requester_user, requester_service_principal = split_requester(requester)
-        group, app = await load_deletable_target(group_id=self.group_id, app_id=self.app_id)
+        target = await load_deletable_target(group_id=self.group_id, app_id=self.app_id)
+        group, app = target.group, target.app
 
         deletion_request = DeletionRequest(
             id=self.id,
@@ -90,20 +98,12 @@ class CreateDeletionRequest:
             )
         )
 
-        if group is not None:
-            responses = await evaluate_conditional_access(
-                ConditionalAccessHook.GROUP_DELETION_REQUEST_CREATED,
-                deletion_request=deletion_request,
-                group=group,
-                requester=requester,
-            )
-        else:
-            responses = await evaluate_conditional_access(
-                ConditionalAccessHook.APP_DELETION_REQUEST_CREATED,
-                deletion_request=deletion_request,
-                app=app,
-                requester=requester,
-            )
+        responses = await evaluate_conditional_access(
+            _CREATED_HOOK[target.kind],
+            deletion_request=deletion_request,
+            requester=requester,
+            **({"group": group} if target.kind == "group" else {"app": app}),
+        )
         if await apply_conditional_access(
             responses,
             request_label=f"deletion request {deletion_request_id}",
@@ -117,7 +117,7 @@ class CreateDeletionRequest:
         ):
             return deletion_request
 
-        approvers = await approvers_for(group, app)
+        approvers = await get_assigned_reviewers(deletion_request)
         await defer_notification(
             db.session,
             NotificationHook.ACCESS_DELETION_REQUEST_CREATED,

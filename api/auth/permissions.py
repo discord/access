@@ -125,6 +125,15 @@ async def can_approve_deletion(
 
     Anyone who could delete the target directly may, except through the
     `APP_GROUP_DELETER_ID` allowlist, which `can_delete_group` also honors.
+
+    Args:
+        db: The session.
+        current_user_id: The would-be approver.
+        group: The group to delete. Exactly one of `group` and `app` is given.
+        app: The app to delete.
+
+    Returns:
+        True when the user owns the group (or its app), owns the app, or is an Access admin.
     """
     if group is not None:
         return await can_manage_group(db, current_user_id, group)

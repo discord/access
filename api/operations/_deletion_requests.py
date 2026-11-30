@@ -2,36 +2,83 @@
 
 from __future__ import annotations
 
-from sqlalchemy import select
+from dataclasses import dataclass
+from typing import Literal
+
+from sqlalchemy import ColumnElement, ColumnExpressionArgument, select
 from sqlalchemy.orm import joinedload, with_polymorphic
 
 from api.exceptions import InvalidRequestError, ResourceGoneError
 from api.extensions import db
-from api.models import App, AppGroup, DeletionRequest, OktaGroup, OktaUser, RoleGroup
-from api.models.app_group import get_access_owners, get_app_managers
-from api.models.okta_group import get_group_managers
+from api.models import AccessRequestStatus, App, AppGroup, DeletionRequest, OktaGroup, RoleGroup
 
 
-async def load_deletable_target(
-    *, group_id: str | None = None, app_id: str | None = None
-) -> tuple[OktaGroup | None, App | None]:
+@dataclass
+class DeletionTarget:
+    """The group or app a deletion request is for; exactly one is set.
+
+    Attributes:
+        group: The group, with its app loaded for an app group.
+        app: The app.
+    """
+
+    group: OktaGroup | None = None
+    app: App | None = None
+
+    @property
+    def kind(self) -> Literal["group", "app"]:
+        """Whether the target is a group or an app."""
+        return "group" if self.group is not None else "app"
+
+
+def targets(*, group_id: str | None = None, app_id: str | None = None) -> ColumnElement[bool]:
+    """SQL condition: the deletion request is for the given group, or else the given app."""
+    return DeletionRequest.group_id == group_id if group_id is not None else DeletionRequest.app_id == app_id
+
+
+async def load_deletion_target(
+    *, group_id: str | None = None, app_id: str | None = None, active_only: bool = True
+) -> DeletionTarget:
+    """Load the group or app a deletion request names.
+
+    Args:
+        group_id: The group's id. Exactly one of `group_id` and `app_id` is given.
+        app_id: The app's id.
+        active_only: Leave out a target that was deleted.
+
+    Returns:
+        The target; its group or app is None when not found.
+    """
+    if group_id is not None:
+        poly_group = with_polymorphic(OktaGroup, [AppGroup, RoleGroup])
+        stmt = select(poly_group).options(joinedload(poly_group.AppGroup.app)).where(poly_group.id == group_id)
+        if active_only:
+            stmt = stmt.where(poly_group.deleted_at.is_(None))
+        return DeletionTarget(group=(await db.session.scalars(stmt)).first())
+    stmt_app = select(App).where(App.id == app_id)
+    if active_only:
+        stmt_app = stmt_app.where(App.deleted_at.is_(None))
+    return DeletionTarget(app=(await db.session.scalars(stmt_app)).first())
+
+
+async def load_deletable_target(*, group_id: str | None = None, app_id: str | None = None) -> DeletionTarget:
     """Load the active group or app a deletion request targets and check it may be deleted.
+
+    Args:
+        group_id: The group's id. Exactly one of `group_id` and `app_id` is given.
+        app_id: The app's id.
+
+    Returns:
+        The target.
 
     Raises:
         ResourceGoneError: The target doesn't exist or was deleted.
         InvalidRequestError: The target can't be deleted: an unmanaged group, an app's
             owners group, or the Access app.
     """
+    target = await load_deletion_target(group_id=group_id, app_id=app_id)
     if group_id is not None:
-        poly_group = with_polymorphic(OktaGroup, [AppGroup, RoleGroup])
-        group = (
-            await db.session.scalars(
-                select(poly_group)
-                .options(joinedload(poly_group.AppGroup.app))
-                .where(poly_group.id == group_id)
-                .where(poly_group.deleted_at.is_(None))
-            )
-        ).first()
+        group = target.group
         if group is None:
             raise ResourceGoneError("Group not found")
         if not group.is_managed:
@@ -40,31 +87,39 @@ async def load_deletable_target(
             raise InvalidRequestError(
                 "Application owner groups cannot be deleted without first deleting the application"
             )
-        return group, None
-    app = (await db.session.scalars(select(App).where(App.id == app_id).where(App.deleted_at.is_(None)))).first()
-    if app is None:
+        return target
+    if target.app is None:
         raise ResourceGoneError("App not found")
-    if app.name == App.ACCESS_APP_RESERVED_NAME:
+    if target.app.name == App.ACCESS_APP_RESERVED_NAME:
         raise InvalidRequestError("The Access Application cannot be deleted")
-    return None, app
+    return target
 
 
-async def approvers_for(group: OktaGroup | None, app: App | None) -> list[OktaUser]:
-    """Who to notify of a deletion request: the group's owners, then its app's owners, then Access admins."""
-    approvers: list[OktaUser] = []
-    if group is not None:
-        approvers = await get_group_managers(group.id)
-        if not approvers and type(group) is AppGroup:
-            approvers = await get_app_managers(group.app_id)
-    elif app is not None:
-        approvers = await get_app_managers(app.id)
-    return approvers or await get_access_owners()
-
-
-async def lock_pending(deletion_request_id: str) -> DeletionRequest | None:
-    """Lock and return the deletion request, or None if it doesn't exist."""
+async def lock_deletion_request(deletion_request_id: str) -> DeletionRequest | None:
+    """Lock and return the deletion request, whatever its status, or None if it doesn't exist."""
     return (
         await db.session.scalars(
             select(DeletionRequest).where(DeletionRequest.id == deletion_request_id).with_for_update()
         )
     ).first()
+
+
+async def pending_deletion_requests(*conditions: ColumnExpressionArgument[bool]) -> list[DeletionRequest]:
+    """Return the pending deletion requests matching `conditions`.
+
+    Args:
+        conditions: Filters on `DeletionRequest`, such as `targets(...)` or `DeletionRequest.is_requested_by(...)`.
+
+    Returns:
+        The matching pending requests.
+    """
+    return list(
+        (
+            await db.session.scalars(
+                select(DeletionRequest)
+                .where(*conditions)
+                .where(DeletionRequest.status == AccessRequestStatus.PENDING)
+                .where(DeletionRequest.resolved_at.is_(None))
+            )
+        ).all()
+    )

@@ -6,7 +6,10 @@ from api.context import get_request_context
 from api.extensions import db
 from api.models import App, AppGroup, AppTagMap, OktaUser
 from api.operations.delete_group import DeleteGroup
-from api.operations.reject_deletion_request import reject_pending_deletion_requests
+from api.operations.reject_deletion_request import (
+    reject_pending_deletion_requests,
+    snapshot_pending_deletion_requests,
+)
 from api.schemas import AuditLogSchema, EventType
 
 
@@ -36,6 +39,10 @@ class DeleteApp:
         # Prevent access app deletion
         if app.name == App.ACCESS_APP_RESERVED_NAME:
             raise ValueError("The Access Application cannot be deleted")
+
+        # Capture assigned reviewers before deleting changes ownership; see `snapshot_assigned_reviewers`.
+        deleted_app_id = app.id
+        deletion_reviewers = await snapshot_pending_deletion_requests(app_id=deleted_app_id)
 
         # Audit logging
         email = None
@@ -92,4 +99,10 @@ class DeleteApp:
         await db.session.commit()
 
         # Any other request to delete this app can no longer be carried out.
-        await reject_pending_deletion_requests(app_id=self.app_id, except_id=self.deletion_request_id)
+        await reject_pending_deletion_requests(
+            app_id=deleted_app_id,
+            reason="Closed because the app was deleted",
+            closed_by_user_id=current_user_id,
+            except_id=self.deletion_request_id,
+            assigned_reviewers=deletion_reviewers,
+        )

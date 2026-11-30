@@ -37,6 +37,8 @@ class ResolveDeletionRequestBody(BaseModel):
 
 
 class DeletionRequestDetail(BaseModel):
+    """A deletion request as the deletion request routes return it."""
+
     model_config = ConfigDict(from_attributes=True)
     id: str
     status: str
@@ -59,7 +61,10 @@ class DeletionRequestDetail(BaseModel):
 
 
 class SearchDeletionRequestQuery(SearchQuery):
+    """Filters for GET /api/deletion-requests."""
+
     status: str | None = None
     requester_user_id: str | None = None
+    assignee_user_id: str | None = None
     group_id: str | None = None
     app_id: str | None = None

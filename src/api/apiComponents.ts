@@ -1552,6 +1552,7 @@ export type DeletionRequestsQueryParams = {
   q?: string | null;
   status?: string | null;
   requester_user_id?: string | null;
+  assignee_user_id?: string | null;
   group_id?: string | null;
   app_id?: string | null;
   /**
@@ -1807,6 +1808,102 @@ export const useDeletionRequestByIdPut = (
     mutationFn: (variables: DeletionRequestByIdPutVariables) =>
       fetchDeletionRequestByIdPut(deepMerge(fetcherOptions, variables)),
     ...options,
+  });
+};
+
+export type DeletionRequestReviewersPathParams = {
+  deletionRequestId: string;
+};
+
+export type DeletionRequestReviewersError = Fetcher.ErrorWrapper<{
+  status: Exclude<ClientErrorStatus | ServerErrorStatus, 200>;
+  payload: Schemas.ProblemDetail;
+}>;
+
+export type DeletionRequestReviewersVariables = {
+  pathParams: DeletionRequestReviewersPathParams;
+} & ApiContext['fetcherOptions'];
+
+/**
+ * Eligible reviewers of a deletion request by owner level, nearest first; the first level is assigned.
+ */
+export const fetchDeletionRequestReviewers = (variables: DeletionRequestReviewersVariables, signal?: AbortSignal) =>
+  apiFetch<
+    Schemas.RequestReviewers,
+    DeletionRequestReviewersError,
+    undefined,
+    {},
+    {},
+    DeletionRequestReviewersPathParams
+  >({
+    url: '/api/deletion-requests/{deletionRequestId}/reviewers',
+    method: 'get',
+    ...variables,
+    signal,
+  });
+
+/**
+ * Eligible reviewers of a deletion request by owner level, nearest first; the first level is assigned.
+ */
+export function deletionRequestReviewersQuery(variables: DeletionRequestReviewersVariables): {
+  queryKey: reactQuery.QueryKey;
+  queryFn: (options: QueryFnOptions) => Promise<Schemas.RequestReviewers>;
+};
+
+export function deletionRequestReviewersQuery(variables: DeletionRequestReviewersVariables | reactQuery.SkipToken): {
+  queryKey: reactQuery.QueryKey;
+  queryFn: ((options: QueryFnOptions) => Promise<Schemas.RequestReviewers>) | reactQuery.SkipToken;
+};
+
+export function deletionRequestReviewersQuery(variables: DeletionRequestReviewersVariables | reactQuery.SkipToken) {
+  return {
+    queryKey: queryKeyFn({
+      path: '/api/deletion-requests/{deletionRequestId}/reviewers',
+      operationId: 'deletionRequestReviewers',
+      variables,
+    }),
+    queryFn:
+      variables === reactQuery.skipToken
+        ? reactQuery.skipToken
+        : ({signal}: QueryFnOptions) => fetchDeletionRequestReviewers(variables, signal),
+  };
+}
+
+/**
+ * Eligible reviewers of a deletion request by owner level, nearest first; the first level is assigned.
+ */
+export const useSuspenseDeletionRequestReviewers = <TData = Schemas.RequestReviewers>(
+  variables: DeletionRequestReviewersVariables,
+  options?: Omit<
+    reactQuery.UseQueryOptions<Schemas.RequestReviewers, DeletionRequestReviewersError, TData>,
+    'queryKey' | 'queryFn' | 'initialData'
+  >,
+) => {
+  const {queryOptions, fetcherOptions} = useApiContext(options);
+  return reactQuery.useSuspenseQuery<Schemas.RequestReviewers, DeletionRequestReviewersError, TData>({
+    ...deletionRequestReviewersQuery(deepMerge(fetcherOptions, variables)),
+    ...options,
+    ...queryOptions,
+  });
+};
+
+/**
+ * Eligible reviewers of a deletion request by owner level, nearest first; the first level is assigned.
+ */
+export const useDeletionRequestReviewers = <TData = Schemas.RequestReviewers>(
+  variables: DeletionRequestReviewersVariables | reactQuery.SkipToken,
+  options?: Omit<
+    reactQuery.UseQueryOptions<Schemas.RequestReviewers, DeletionRequestReviewersError, TData>,
+    'queryKey' | 'queryFn' | 'initialData'
+  >,
+) => {
+  const {queryOptions, fetcherOptions} = useApiContext(options);
+  return reactQuery.useQuery<Schemas.RequestReviewers, DeletionRequestReviewersError, TData>({
+    ...deletionRequestReviewersQuery(
+      variables === reactQuery.skipToken ? variables : deepMerge(fetcherOptions, variables),
+    ),
+    ...options,
+    ...queryOptions,
   });
 };
 
@@ -4923,6 +5020,11 @@ export type QueryOperation =
       path: '/api/deletion-requests/{deletionRequestId}';
       operationId: 'deletionRequestById';
       variables: DeletionRequestByIdVariables | reactQuery.SkipToken;
+    }
+  | {
+      path: '/api/deletion-requests/{deletionRequestId}/reviewers';
+      operationId: 'deletionRequestReviewers';
+      variables: DeletionRequestReviewersVariables | reactQuery.SkipToken;
     }
   | {
       path: '/api/group-requests';

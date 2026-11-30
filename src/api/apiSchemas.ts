@@ -576,6 +576,9 @@ export type DeleteMessage = {
   deleted: boolean;
 };
 
+/**
+ * A deletion request as the deletion request routes return it.
+ */
 export type DeletionRequestDetail = {
   id: string;
   status: string;

@@ -380,3 +380,117 @@ async def test_audit_names_requester_service_principal(
     )
     assert entry["requester_service_principal"]["id"] == sp_id
     assert "service_principal" not in entry
+
+
+async def _principal(db: Db) -> tuple[str, str]:
+    """A registered service principal and one of its owners, as (principal id, owner id)."""
+    owner = await OktaUserFactory.create_async()
+    sp = ServicePrincipalFactory.build()
+    sp.owners = [ServicePrincipalOwner(user_id=owner.id)]
+    db.session.add(sp)
+    await db.session.commit()
+    return sp.id, owner.id
+
+
+async def test_plugin_can_deny_a_deletion(db: Db, mocker: MockerFixture, notifications: dict[str, Any]) -> None:
+    group_id, _ = await _owned_group(db)
+    mocker.patch(
+        "api.operations.create_deletion_request.evaluate_conditional_access",
+        return_value=[ConditionalAccessResponse(approved=False, reason="not yours")],
+    )
+    dr = await CreateDeletionRequest(requester=await OktaUserFactory.create_async(), group_id=group_id).execute()
+    await db.session.refresh(dr)
+    assert dr.status == AccessRequestStatus.REJECTED
+    assert dr.resolution_reason == "not yours"
+    assert not await _deleted(db, OktaGroup, group_id)
+    assert notifications["created"].call_count == 0
+
+
+async def test_approval_fires_group_deleted(db: Db, client: AsyncClient, mock_user: Any, mocker: MockerFixture) -> None:
+    from api.plugins.app_group_lifecycle import AppGroupLifecycleHook
+
+    hook = mocker.patch("api.operations.delete_group.invoke_app_group_lifecycle_hook")
+    app_id, _, app_owner_id = await _app_with_owner(db)
+    group = await AppGroupFactory.create_async(app_id=app_id, is_owner=False)
+    group_id = group.id
+    dr = await CreateDeletionRequest(requester=await OktaUserFactory.create_async(), group_id=group_id).execute()
+
+    mock_user(app_owner_id)
+    assert (await client.put(f"{DR_URL}/{dr.id}", json={"approved": True})).status_code == 200
+    assert await _deleted(db, OktaGroup, group_id)
+    assert hook.call_args.args[0] == AppGroupLifecycleHook.GROUP_DELETED
+
+
+async def test_principal_files_and_retries_through_the_api(
+    db: Db, client: AsyncClient, mock_user: Any, notifications: dict[str, Any]
+) -> None:
+    sp_id, _ = await _principal(db)
+    group_id, owner_id = await _owned_group(db)
+    mock_user(sp_id)
+
+    first = await client.post(DR_URL, json={"group_id": group_id, "request_reason": "cleanup"})
+    assert first.status_code == 201, first.text
+    assert first.json()["requester_service_principal"]["id"] == sp_id
+    second = await client.post(DR_URL, json={"group_id": group_id, "request_reason": "cleanup"})
+    assert second.status_code == 201
+    assert (await client.get(f"{DR_URL}/{first.json()['id']}")).json()["status"] == AccessRequestStatus.REJECTED
+
+    # A person approves the principal's request; the principal gets no notification.
+    mock_user(owner_id)
+    rep = await client.put(f"{DR_URL}/{second.json()['id']}", json={"approved": True})
+    assert rep.status_code == 200, rep.text
+    assert rep.json()["status"] == AccessRequestStatus.APPROVED
+    assert notifications["completed"].call_count == 0
+
+
+async def test_reviewers_exclude_the_requester(db: Db, client: AsyncClient, mock_user: Any) -> None:
+    group = await OktaGroupFactory.create_async()
+    owner = await OktaUserFactory.create_async()
+    other_owner = await OktaUserFactory.create_async()
+    for user in (owner, other_owner):
+        await OktaUserGroupMemberFactory.create_async(user_id=user.id, group_id=group.id, is_owner=True)
+    owner_id, other_owner_id = owner.id, other_owner.id
+    dr = await CreateDeletionRequest(requester=owner_id, group_id=group.id).execute()
+    dr_id = dr.id
+
+    levels = (await client.get(f"{DR_URL}/{dr_id}/reviewers")).json()["reviewers_by_level"]
+    assert levels[0]["owner_level"] == "group_owners"
+    assert [u["id"] for u in levels[0]["reviewers"]] == [other_owner_id]
+    mock_user(other_owner_id)
+    assert [i["id"] for i in (await client.get(DR_URL, params={"assignee_user_id": "@me"})).json()["items"]] == [dr_id]
+
+
+async def test_deleting_the_target_tells_its_former_owners(
+    db: Db, client: AsyncClient, mock_user: Any, notifications: dict[str, Any]
+) -> None:
+    group_id, owner_id = await _owned_group(db)
+    requester = await OktaUserFactory.create_async()
+    dr = await CreateDeletionRequest(requester=requester, group_id=group_id).execute()
+    dr_id = dr.id
+
+    mock_user(owner_id)
+    assert (await client.delete(f"/api/groups/{group_id}")).status_code == 200
+    stored = (await client.get(f"{DR_URL}/{dr_id}")).json()
+    assert stored["status"] == AccessRequestStatus.REJECTED
+    assert stored["resolver"]["id"] == owner_id
+    # Reviewers come from before the delete ended the group's ownerships.
+    assert [u.id for u in notifications["completed"].call_args.kwargs["approvers"]] == [owner_id]
+
+
+async def test_unmanaging_the_group_closes_its_deletion_requests(db: Db) -> None:
+    from api.operations import UnmanageGroup
+
+    group_id, _ = await _owned_group(db)
+    dr = await CreateDeletionRequest(requester=await OktaUserFactory.create_async(), group_id=group_id).execute()
+    dr_id = dr.id
+    group = await db.session.get(OktaGroup, group_id)
+    assert group is not None
+    group.is_managed = False
+    await db.session.commit()
+
+    await UnmanageGroup(group=group_id).execute()
+    stored = await db.session.get(DeletionRequest, dr_id)
+    assert stored is not None
+    await db.session.refresh(stored)
+    assert stored.status == AccessRequestStatus.REJECTED
+    assert "no longer managed" in stored.resolution_reason

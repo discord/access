@@ -27,7 +27,7 @@ async def apply_conditional_access(
     """Act on the first plugin decision; return whether the request was resolved.
 
     An approval that can't be carried out (the request stays pending, for
-    example because a name was taken or the target deleted since it was filed)
+    example because a name was taken or the target was deleted since it was filed)
     is logged and leaves the request for its reviewers, as does having no
     decision at all.
 

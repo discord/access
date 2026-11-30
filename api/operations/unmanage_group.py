@@ -18,6 +18,10 @@ from api.operations._obsolete_requests import (
     snapshot_obsolete_request_reviewers,
 )
 from api.operations.reject_access_request import RejectAccessRequest
+from api.operations.reject_deletion_request import (
+    reject_pending_deletion_requests,
+    snapshot_pending_deletion_requests,
+)
 from api.operations.reject_role_request import RejectRoleRequest
 
 logger = logging.getLogger(__name__)
@@ -55,8 +59,10 @@ class UnmanageGroup:
         # Capture assigned reviewers before unmanaging changes ownership; see `snapshot_assigned_reviewers`.
         access_reviewers: dict[str, list[OktaUser]] = {}
         role_reviewers: dict[str, list[OktaUser]] = {}
+        deletion_reviewers: dict[str, list[OktaUser]] = {}
         if not dry_run:
             access_reviewers, role_reviewers = await snapshot_obsolete_request_reviewers(group.id)
+            deletion_reviewers = await snapshot_pending_deletion_requests(group_id=group.id)
 
         # TODO: End all direct ownerships of the group?
 
@@ -149,3 +155,12 @@ class UnmanageGroup:
                     current_user_id=current_user_id,
                     assigned_reviewers=role_reviewers.get(obsolete_role_request.id),
                 ).execute()
+
+        # A request to delete this group can't be carried out once Access no longer manages it.
+        if not dry_run:
+            await reject_pending_deletion_requests(
+                group_id=group.id,
+                reason="Closed because the group is no longer managed by Access",
+                closed_by_user_id=current_user_id,
+                assigned_reviewers=deletion_reviewers,
+            )
