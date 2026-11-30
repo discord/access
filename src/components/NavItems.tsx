@@ -274,11 +274,6 @@ export default function NavItems(props: NavItemsProps) {
       {isAccessAdmin(currentUser) && (
         <>
           <Divider />
-          {props.open && (
-            <ListSubheader disableSticky sx={subheaderSx}>
-              Admin
-            </ListSubheader>
-          )}
           <ListItemLink
             to="/service-principals"
             displayText="Service Principals"

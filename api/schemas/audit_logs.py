@@ -225,6 +225,7 @@ class _AuditServicePrincipalRef(BaseModel):
     model_config = ConfigDict(extra="ignore")
     id: str | None = None
     display_name: str | None = None
+    description: str | None = None
     provider: str | None = None
     subject: str | None = None
     owner_user_ids: list[str] | None = None

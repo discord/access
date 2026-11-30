@@ -154,6 +154,11 @@ class Settings(BaseSettings):
     # Cloudflare Access
     CLOUDFLARE_APPLICATION_AUDIENCE: str | None = None
     CLOUDFLARE_TEAM_DOMAIN: str | None = None
+    # Pass a Cloudflare service token that matches no registered service
+    # principal through by its client ID, as the `APP_CREATOR_ID` and
+    # `APP_GROUP_DELETER_ID` allowlists expect. Turn it off once every service
+    # that calls Access is registered, so an unregistered token is refused.
+    ALLOW_UNREGISTERED_SERVICE_TOKENS: bool = True
 
     # OIDC
     OIDC_CLIENT_SECRETS: None | str | dict[str, Any] = None

@@ -426,6 +426,11 @@ export type CreateServicePrincipalBody = {
    * @minLength 1
    */
   display_name: string;
+  /**
+   * @maxLength 1024
+   * @default
+   */
+  description?: string;
   provider?: ServicePrincipalProvider;
   /**
    * @maxLength 255
@@ -1442,6 +1447,10 @@ export type RoleRequestSummary = {
 export type ServicePrincipalDetail = {
   id: string;
   display_name: string;
+  /**
+   * @default
+   */
+  description?: string;
   provider: ServicePrincipalProvider;
   created_at: string | null;
   updated_at: string | null;
@@ -1547,6 +1556,7 @@ export type UpdateAppBody = {
  */
 export type UpdateServicePrincipalBody = {
   display_name?: string | null;
+  description?: string | null;
   subject?: string | null;
   owner_user_ids?: string[] | null;
   owner_role_ids?: string[] | null;
