@@ -20,6 +20,9 @@
   "tags": {
     "sox": "tagvdsox000000000001"
   },
+  "servicePrincipals": {
+    "deploy": "sp_vddeploy0000000001"
+  },
   "requests": {
     "access": "arvdaccess0000000001",
     "role": "rrvdrole000000000001",
