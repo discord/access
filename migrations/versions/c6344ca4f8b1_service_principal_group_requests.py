@@ -15,6 +15,10 @@ down_revision = "67b4bef3d40f"
 branch_labels = None
 depends_on = None
 
+# A service principal's request has no user requester, so `requester_user_id`
+# becomes nullable; the check constraint below still requires exactly one requester.
+# squawk-ignore-file ban-drop-not-null
+
 
 def upgrade():
     with op.batch_alter_table("group_request", schema=None) as batch_op:
