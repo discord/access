@@ -310,6 +310,29 @@ describe('a request naming owners and members', () => {
     expect(screen.getAllByText(MEMBER_ROLE.name)).toHaveLength(2);
   });
 
+  it('sends an access justification only when the approver changes it', async () => {
+    groupRequest = {...NAMING_REQUEST, access_reason: 'They answer tickets'};
+    renderPage();
+
+    const approve = await screen.findByRole('button', {name: /Approve/});
+    const field = screen.getByLabelText(/Why do the owners and members need this access/);
+    expect(field).toHaveValue('They answer tickets');
+    await userEvent.click(approve);
+    await waitFor(() => expect(resolveMutate).toHaveBeenCalledTimes(1));
+    expect(resolveMutate.mock.calls[0][0].body.access_reason).toBeUndefined();
+  });
+
+  it('sends the justification the approver gives', async () => {
+    groupRequest = NAMING_REQUEST;
+    renderPage();
+
+    const approve = await screen.findByRole('button', {name: /Approve/});
+    await userEvent.type(screen.getByLabelText(/Why do the owners and members need this access/), 'On call');
+    await userEvent.click(approve);
+    await waitFor(() => expect(resolveMutate).toHaveBeenCalledTimes(1));
+    expect(resolveMutate.mock.calls[0][0].body.access_reason).toEqual('On call');
+  });
+
   it('submits them with the approval, along with a membership end date', async () => {
     groupRequest = NAMING_REQUEST;
     renderPage();

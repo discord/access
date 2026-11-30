@@ -220,6 +220,7 @@ interface ResolveRequestForm {
   resolved_membership_ending_at?: string;
   resolved_membership_ending_at_custom?: string;
   reason?: string;
+  access_reason?: string;
 }
 
 export default function ReadGroupRequest() {
@@ -619,6 +620,7 @@ export default function ReadGroupRequest() {
     resolved_membership_ending_at: untilIdFor(groupRequest.requested_membership_ending_at, groupRequest.created_at),
     resolved_membership_ending_at_custom: groupRequest.requested_membership_ending_at ?? undefined,
     reason: '',
+    access_reason: groupRequest.access_reason ?? '',
   };
 
   const submit = (responseForm: ResolveRequestForm) => {
@@ -648,6 +650,11 @@ export default function ReadGroupRequest() {
 
     if (responseForm.resolved_group_type === 'app_group' && requestPluginId) {
       resolveRequest.resolved_plugin_data = extractRequestedPluginData(responseForm);
+    }
+
+    // A changed justification replaces the request's, for grants the approver added or tags that require one.
+    if (canApprove && (responseForm.access_reason ?? '') !== (groupRequest.access_reason ?? '')) {
+      resolveRequest.access_reason = responseForm.access_reason ?? '';
     }
 
     // Send grants only when the approver changed them. An untouched picker sends the requested
@@ -1351,6 +1358,22 @@ export default function ReadGroupRequest() {
                                     }
                                   />
                                 )}
+                                <FormControl margin="normal" fullWidth>
+                                  <TextFieldElement
+                                    label="Why do the owners and members need this access?"
+                                    name="access_reason"
+                                    multiline
+                                    rows={2}
+                                    rules={{maxLength: 1024}}
+                                    helperText="Recorded as each grant's reason. Edit it if you change who is granted access."
+                                    parseError={(error) => {
+                                      if (error?.message != '') return error?.message ?? '';
+                                      if (error.type == 'maxLength')
+                                        return 'Justification can be at most 1024 characters in length';
+                                      return '';
+                                    }}
+                                  />
+                                </FormControl>
                                 <Divider sx={{my: 2}} />
                               </>
                             )}

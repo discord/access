@@ -451,6 +451,8 @@ class ResolveGroupRequestBody(BaseModel):
     resolved_plugin_data: dict[str, Any] | None = None
     # Replaces the requested owners and members on approval when sent.
     resolved_grants: NamedGrants | None = None
+    # Replaces the request's access justification on approval when sent.
+    access_reason: ReasonStr = Field(default=None, max_length=1024)
     resolved_membership_ending_at: FlexibleDatetime | None = None
 
 
