@@ -25,7 +25,7 @@ from api.models.request_reviewers import get_assigned_reviewers
 from api.models.tag import coalesce_ended_at
 from api.operations._active_ids import require_active_ids
 from api.operations._fan_out import defer_notification
-from api.operations._requesters import split_requester
+from api.operations._requesters import load_active_requester, split_requester
 from api.operations._service_principals import audit_ref
 from api.operations.approve_group_request import ApproveGroupRequest, new_group, require_access_reason
 from api.operations.constraints import prospective_group
@@ -52,7 +52,7 @@ class CreateGroupRequest:
     def __init__(
         self,
         *,
-        requester_user: OktaUser | ServicePrincipal | str,
+        requester: OktaUser | ServicePrincipal | str,
         requested_group_name: str,
         requested_group_description: str = "",
         requested_group_type: str,
@@ -67,7 +67,7 @@ class CreateGroupRequest:
     ):
         self.id = self.__generate_id()
 
-        self.requester_id = requester_user if isinstance(requester_user, str) else requester_user.id
+        self.requester_id = requester if isinstance(requester, str) else requester.id
 
         self.requested_group_name = requested_group_name
         self.requested_group_description = requested_group_description
@@ -82,12 +82,9 @@ class CreateGroupRequest:
         self.access_reason = access_reason
 
     async def execute(self) -> GroupRequest | None:
-        requester: OktaUser | ServicePrincipal | None = (
-            await db.session.get(ServicePrincipal, self.requester_id)
-            if ServicePrincipal.is_service_principal_id(self.requester_id)
-            else await db.session.get(OktaUser, self.requester_id)
-        )
-        assert requester is not None
+        requester = await load_active_requester(self.requester_id)
+        if requester is None:
+            raise InvalidRequestError("The requester is not an active user or service principal")
         requester_user, requester_service_principal = split_requester(requester)
 
         # Don't allow creating groups with -Owners suffix (reserved for app owner groups)

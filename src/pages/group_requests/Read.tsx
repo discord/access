@@ -71,7 +71,7 @@ import {pluginIdForApp, extractRequestedPluginData} from './pluginConfig';
 import PluginConfigDisplay from './PluginConfigDisplay';
 import TagsField, {inheritedAppTags} from './TagsField';
 import {PrincipalChips, PrincipalsField, RoleOption, pickByIds, sameIds} from '../../components/Principals';
-import RequesterLink, {requesterName} from '../../components/RequesterLink';
+import PrincipalLink, {principalName} from '../../components/PrincipalLink';
 import ServicePrincipalOwners from '../../components/ServicePrincipalOwners';
 import ChangeTitle from '../../tab-title';
 import NotFound from '../NotFound';
@@ -718,7 +718,7 @@ export default function ReadGroupRequest() {
     });
   };
 
-  const requesterDisplayName = requesterName(groupRequest.requester, groupRequest.requester_service_principal);
+  const requesterDisplayName = principalName(groupRequest.requester, groupRequest.requester_service_principal);
   const requestedOwners = {
     users: pickByIds(groupRequest.requested_grants?.owner_user_ids, groupRequest.named_users),
     roles: pickByIds(groupRequest.requested_grants?.owner_role_ids, groupRequest.named_roles),
@@ -793,7 +793,7 @@ export default function ReadGroupRequest() {
               <Grid container>
                 <Grid sx={{textAlign: 'center', wordBreak: 'break-word'}} size={8}>
                   <Typography variant="h4">
-                    <RequesterLink
+                    <PrincipalLink
                       user={groupRequest.requester}
                       servicePrincipal={groupRequest.requester_service_principal}
                       fontWeight={500}
@@ -854,7 +854,7 @@ export default function ReadGroupRequest() {
                   <Paper sx={{p: 2, my: 1}}>
                     <Typography variant="body1">
                       <b>
-                        <RequesterLink
+                        <PrincipalLink
                           user={groupRequest.requester}
                           servicePrincipal={groupRequest.requester_service_principal}
                           showEmail
@@ -1421,7 +1421,7 @@ export default function ReadGroupRequest() {
                       <Typography variant="body1">
                         {groupRequest.resolver_service_principal != null ? (
                           <b>
-                            <RequesterLink servicePrincipal={groupRequest.resolver_service_principal} />
+                            <PrincipalLink servicePrincipal={groupRequest.resolver_service_principal} />
                           </b>
                         ) : groupRequest.resolver == null ? (
                           <b>Access</b>

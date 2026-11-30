@@ -1319,7 +1319,7 @@ async def test_list_group_requests_filters_by_service_principal_requester(with_m
     await db.session.commit()
     sp_id = sp.id
     gr = await CreateGroupRequest(
-        requester_user=sp_id,
+        requester=sp_id,
         requested_group_name="Bot-Listed",
         requested_group_type="okta_group",
         requested_grants=NamedGrants(owner_user_ids=[owner_id]),

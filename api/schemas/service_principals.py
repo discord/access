@@ -27,7 +27,10 @@ class ServicePrincipalOwnerDetail(BaseModel):
 
 
 class ServicePrincipalSummary(BaseModel):
-    """A service principal and the users and roles accountable for it, without its credential's subject."""
+    """A service principal and the users and roles accountable for it, without its credential's subject.
+
+    The shape embedded wherever a service principal appears, such as a request's requester.
+    """
 
     model_config = ConfigDict(from_attributes=True)
     id: str

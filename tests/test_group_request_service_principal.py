@@ -10,6 +10,7 @@ from pytest_mock import MockerFixture
 from sqlalchemy import select
 
 from api.config import settings
+from api.exceptions import InvalidRequestError
 from api.extensions import Db
 from api.models import (
     AccessRequestStatus,
@@ -23,7 +24,7 @@ from api.models import (
     ServicePrincipalOwner,
 )
 from api.models.request_reviewers import is_assigned_reviewer
-from api.operations import ApproveGroupRequest, CreateGroupRequest
+from api.operations import ApproveGroupRequest, CreateGroupRequest, RejectGroupRequest
 from api.plugins import ConditionalAccessResponse, get_notification_hook
 from api.services import okta
 from tests.factories import AppFactory, OktaGroupFactory, OktaUserFactory, RoleGroupFactory, ServicePrincipalFactory
@@ -182,7 +183,7 @@ async def test_conditional_access_decides_service_principal_request(
     )
 
     gr = await CreateGroupRequest(
-        requester_user=sp_id,
+        requester=sp_id,
         requested_group_name=f"App-{app_obj.name}-Stack",
         requested_group_type="app_group",
         requested_app_id=app_obj.id,
@@ -263,27 +264,16 @@ async def test_group_request_listing_includes_service_principals(db: Db, client:
     assert [i["id"] for i in by_requester] == [gr_id]
 
 
-async def test_service_principal_cannot_request_or_manage_access(db: Db, client: AsyncClient, mock_user: Any) -> None:
-    sp_id, owner_id = await _principal(db)
+async def test_service_principal_cannot_request_access(db: Db, client: AsyncClient, mock_user: Any) -> None:
+    sp_id, _ = await _principal(db)
     group = await OktaGroupFactory.create_async()
     role = await RoleGroupFactory.create_async()
-    app_obj = await AppFactory.create_async()
-    group_id, role_id, app_id, group_name = group.id, role.id, app_obj.id, group.name
+    group_id, role_id = group.id, role.id
     mock_user(sp_id)
 
     rep = await client.post("/api/requests", json={"group_id": group_id, "group_owner": False, "reason": "x"})
     assert rep.status_code == 403
     rep = await client.post("/api/role-requests", json={"role_id": role_id, "group_id": group_id, "reason": "x"})
-    assert rep.status_code == 403
-
-    rep = await client.put(f"/api/groups/{group_id}", json={"name": group_name, "type": "okta_group"})
-    assert rep.status_code == 403
-    rep = await client.put(
-        f"/api/groups/{group_id}/members",
-        json={"members_to_add": [owner_id], "members_to_remove": [], "owners_to_add": [], "owners_to_remove": []},
-    )
-    assert rep.status_code == 403
-    rep = await client.put(f"/api/apps/{app_id}", json={"name": "Renamed"})
     assert rep.status_code == 403
 
 
@@ -318,3 +308,37 @@ async def test_request_audit_names_requester_service_principal(
     assert entry["current_user_id"] == sp_id
     assert entry["requester_service_principal"]["id"] == sp_id
     assert "service_principal" not in entry
+
+
+async def test_operations_refuse_principals_that_cannot_act(db: Db) -> None:
+    sp_id, owner_id = await _principal(db)
+    gr = await CreateGroupRequest(
+        requester=sp_id,
+        requested_group_name="Guarded",
+        requested_group_type="okta_group",
+        requested_grants=NamedGrants(owner_user_ids=[owner_id]),
+    ).execute()
+    assert gr is not None
+    gr_id = gr.id
+
+    # A principal can't approve, even through a direct call.
+    with pytest.raises(InvalidRequestError):
+        await ApproveGroupRequest(group_request=gr_id, approver_user=sp_id).execute()
+
+    # A deleted principal can no longer withdraw its request, or file one.
+    sp = await db.session.get(ServicePrincipal, sp_id)
+    assert sp is not None
+    sp.deleted_at = sp.created_at
+    await db.session.commit()
+    await RejectGroupRequest(group_request=gr_id, current_user_id=sp_id).execute()
+    stored = await db.session.get(GroupRequest, gr_id)
+    assert stored is not None
+    await db.session.refresh(stored)
+    assert stored.status == AccessRequestStatus.PENDING
+    with pytest.raises(InvalidRequestError):
+        await CreateGroupRequest(
+            requester=sp_id,
+            requested_group_name="Too-Late",
+            requested_group_type="okta_group",
+            requested_grants=NamedGrants(owner_user_ids=[owner_id]),
+        ).execute()

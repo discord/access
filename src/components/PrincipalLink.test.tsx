@@ -3,7 +3,7 @@ import {render, screen} from '@testing-library/react';
 import {MemoryRouter} from 'react-router-dom';
 import {describe, expect, it} from 'vitest';
 
-import RequesterLink, {requesterName} from './RequesterLink';
+import PrincipalLink, {principalName} from './PrincipalLink';
 import {ServicePrincipalDetail} from '../api/apiSchemas';
 
 const USER = {id: 'u1', email: 'Ada@Example.com', first_name: 'Ada', last_name: 'Lovelace', display_name: 'Ada L'};
@@ -15,14 +15,14 @@ const SERVICE = {
   updated_at: null,
 } as ServicePrincipalDetail;
 
-const renderLink = (props: ComponentProps<typeof RequesterLink>) =>
+const renderLink = (props: ComponentProps<typeof PrincipalLink>) =>
   render(
     <MemoryRouter>
-      <RequesterLink {...props} />
+      <PrincipalLink {...props} />
     </MemoryRouter>,
   );
 
-describe('RequesterLink', () => {
+describe('PrincipalLink', () => {
   it('links a user by email, labeled with their name', () => {
     renderLink({user: USER});
     expect(screen.getByRole('link', {name: 'Ada L'})).toHaveAttribute('href', '/users/ada@example.com');
@@ -48,7 +48,7 @@ describe('RequesterLink', () => {
   });
 
   it('names whichever requester is set', () => {
-    expect(requesterName(USER, null)).toBe('Ada L');
-    expect(requesterName(null, SERVICE)).toBe('Deploy Bot');
+    expect(principalName(USER, null)).toBe('Ada L');
+    expect(principalName(null, SERVICE)).toBe('Deploy Bot');
   });
 });

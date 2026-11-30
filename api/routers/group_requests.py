@@ -115,12 +115,7 @@ async def list_group_requests(
 
     if q_args.requester_user_id:
         if q_args.requester_user_id == "@me":
-            stmt = stmt.where(
-                or_(
-                    GroupRequest.requester_user_id == current_user_id,
-                    GroupRequest.requester_service_principal_id == current_user_id,
-                )
-            )
+            stmt = stmt.where(GroupRequest.is_requested_by(current_user_id))
         else:
             requester_alias = aliased(OktaUser)
             requester_sp_alias = aliased(ServicePrincipal)
@@ -129,9 +124,8 @@ async def list_group_requests(
                 .outerjoin(GroupRequest.requester_service_principal.of_type(requester_sp_alias))
                 .where(
                     or_(
-                        GroupRequest.requester_user_id == q_args.requester_user_id,
+                        GroupRequest.is_requested_by(q_args.requester_user_id),
                         requester_alias.email.ilike(q_args.requester_user_id),
-                        GroupRequest.requester_service_principal_id == q_args.requester_user_id,
                         requester_sp_alias.display_name.ilike(q_args.requester_user_id),
                     )
                 )
@@ -272,14 +266,7 @@ async def post_group_request(
     existing_stmt = (
         select(GroupRequest)
         .where(GroupRequest.requested_group_name == body.requested_group_name)
-        .where(
-            (
-                GroupRequest.requester_service_principal_id
-                if isinstance(requester, ServicePrincipal)
-                else GroupRequest.requester_user_id
-            )
-            == current_user_id
-        )
+        .where(GroupRequest.is_requested_by(current_user_id))
         .where(GroupRequest.status == AccessRequestStatus.PENDING)
         .where(GroupRequest.resolved_at.is_(None))
     )
@@ -299,7 +286,7 @@ async def post_group_request(
     # PUT/approve path below.
     try:
         gr = await CreateGroupRequest(
-            requester_user=requester,
+            requester=requester,
             requested_group_name=body.requested_group_name,
             requested_group_description=body.requested_group_description or "",
             requested_group_type=body.requested_group_type,

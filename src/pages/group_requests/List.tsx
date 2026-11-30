@@ -27,7 +27,7 @@ import CreateGroupRequest from './Create';
 import {useGroupRequests} from '../../api/apiComponents';
 import {emptyTableRows, displayUserName, perPage} from '../../helpers';
 import TablePaginationActions from '../../components/actions/TablePaginationActions';
-import RequesterLink, {requesterName} from '../../components/RequesterLink';
+import PrincipalLink, {principalName} from '../../components/PrincipalLink';
 import TableTopBar, {TableTopBarAutocomplete} from '../../components/TableTopBar';
 import StatusFilter, {StatusFilterValue} from '../../components/StatusFilter';
 import {GroupRequestDetail} from '../../api/apiSchemas';
@@ -160,7 +160,7 @@ export default function ListGroupRequests() {
               (row: GroupRequestDetail) =>
                 row.id +
                 ';' +
-                requesterName(row.requester, row.requester_service_principal) +
+                principalName(row.requester, row.requester_service_principal) +
                 ';' +
                 (row.requested_group_name ?? '') +
                 ';' +
@@ -235,11 +235,11 @@ export default function ListGroupRequests() {
                   )}
                 </TableCell>
                 <TableCell>
-                  <RequesterLink user={row.requester} servicePrincipal={row.requester_service_principal} />
+                  <PrincipalLink user={row.requester} servicePrincipal={row.requester_service_principal} />
                 </TableCell>
                 <TableCell>
                   {row.resolver_service_principal != null ? (
-                    <RequesterLink servicePrincipal={row.resolver_service_principal} />
+                    <PrincipalLink servicePrincipal={row.resolver_service_principal} />
                   ) : row.resolver == null && row.status != 'PENDING' ? (
                     'Access'
                   ) : (row.resolver?.deleted_at ?? null) != null ? (

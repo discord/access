@@ -1505,6 +1505,8 @@ export type ServicePrincipalProvider = 'cloudflare';
 
 /**
  * A service principal and the users and roles accountable for it, without its credential's subject.
+ *
+ * The shape embedded wherever a service principal appears, such as a request's requester.
  */
 export type ServicePrincipalSummary = {
   id: string;

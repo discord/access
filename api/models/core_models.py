@@ -9,6 +9,7 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    ColumnElement,
     DateTime,
     Enum,
     ForeignKey,
@@ -17,9 +18,11 @@ from sqlalchemy import (
     TypeDecorator,
     Unicode,
     func,
+    or_,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.hybrid import hybrid_method
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 from sqlalchemy.sql import expression
 from sqlalchemy_json import mutable_json_type
@@ -1004,13 +1007,13 @@ _EMPTY_GRANTS = '{"owner_user_ids": [], "owner_role_ids": [], "member_user_ids":
 class RequestedByMixin:
     """Who filed a request: exactly one of a user and a service principal.
 
-    For the request models, which each declare `requester_user_id` and
+    For a request model that declares `requester_user_id` and
     `requester_service_principal_id`.
     """
 
     if TYPE_CHECKING:
-        requester_user_id: str | None
-        requester_service_principal_id: str | None
+        requester_user_id: Mapped[str | None]
+        requester_service_principal_id: Mapped[str | None]
 
     @property
     def requester_id(self) -> str:
@@ -1019,9 +1022,19 @@ class RequestedByMixin:
         assert requester_id is not None
         return requester_id
 
+    @hybrid_method
     def is_requested_by(self, caller_id: str | None) -> bool:
-        """Whether `caller_id` (a user or service principal id) filed the request."""
+        """Whether `caller_id` (a user or service principal id) filed the request.
+
+        On the class, the same test as a SQL expression for a query's filter.
+        """
         return caller_id is not None and caller_id == self.requester_id
+
+    @is_requested_by.expression
+    @classmethod
+    def _is_requested_by_expression(cls, caller_id: str | None) -> ColumnElement[bool]:
+        """`is_requested_by` as a SQL expression."""
+        return or_(cls.requester_user_id == caller_id, cls.requester_service_principal_id == caller_id)
 
 
 class GroupRequest(Base, RequestedByMixin):

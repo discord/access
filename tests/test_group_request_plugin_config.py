@@ -211,7 +211,7 @@ async def test_create_group_request_persists_requested_plugin_data(app: FastAPI,
 
     payload = {"test_plugin": {"configuration": {"group_id": "g-9"}}}
     gr = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name=f"App-{app_obj.name}-Admins",
         requested_group_type="app_group",
         requested_app_id=app_obj.id,
@@ -390,7 +390,7 @@ async def test_put_approve_returns_400_when_app_plugin_is_unregistered(
     app_obj = await _make_app_with_unregistered_plugin(db)
 
     gr = await CreateGroupRequest(
-        requester_user=requester,
+        requester=requester,
         requested_group_name=f"App-{app_obj.name}-Admins",
         requested_group_type="app_group",
         requested_app_id=app_obj.id,
@@ -441,7 +441,7 @@ async def test_approve_applies_resolved_plugin_data_over_requested(
     app_obj = await _make_app_with_plugin(db)
 
     gr = await CreateGroupRequest(
-        requester_user=requester,
+        requester=requester,
         requested_group_name=f"App-{app_obj.name}-Admins",
         requested_group_type="app_group",
         requested_app_id=app_obj.id,
@@ -482,7 +482,7 @@ async def test_approve_falls_back_to_requested_plugin_data(
     app_obj = await _make_app_with_plugin(db)
 
     gr = await CreateGroupRequest(
-        requester_user=requester,
+        requester=requester,
         requested_group_name=f"App-{app_obj.name}-Admins",
         requested_group_type="app_group",
         requested_app_id=app_obj.id,
@@ -527,7 +527,7 @@ async def test_put_group_request_persists_resolved_plugin_data(
     app_obj = await _make_app_with_plugin(db)
 
     gr = await CreateGroupRequest(
-        requester_user=requester,
+        requester=requester,
         requested_group_name=f"App-{app_obj.name}-Admins",
         requested_group_type="app_group",
         requested_app_id=app_obj.id,
@@ -625,7 +625,7 @@ async def test_approve_does_not_mutate_request_plugin_data(
     app_obj = await _make_app_with_plugin(db)
 
     gr = await CreateGroupRequest(
-        requester_user=requester,
+        requester=requester,
         requested_group_name=f"App-{app_obj.name}-Admins",
         requested_group_type="app_group",
         requested_app_id=app_obj.id,
@@ -677,7 +677,7 @@ async def test_approve_invalid_plugin_config_emits_no_approve_audit_event(
     app_obj = await _make_app_with_plugin(db)
 
     gr = await CreateGroupRequest(
-        requester_user=requester,
+        requester=requester,
         requested_group_name=f"App-{app_obj.name}-Admins",
         requested_group_type="app_group",
         requested_app_id=app_obj.id,
@@ -737,7 +737,7 @@ async def test_approve_drops_plugin_data_and_warns_when_app_has_no_plugin(
     await db.session.commit()
 
     gr = await CreateGroupRequest(
-        requester_user=requester,
+        requester=requester,
         requested_group_name=f"App-{app_obj.name}-Admins",
         requested_group_type="app_group",
         requested_app_id=app_obj.id,

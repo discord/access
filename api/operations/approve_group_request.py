@@ -62,7 +62,8 @@ class ApproveGroupRequest:
     Raises:
         ConflictError: The request is no longer pending, its requester is no longer active,
             or its group name is taken.
-        InvalidRequestError: The request can't be carried out as resolved, for example because
+        InvalidRequestError: The approver is not an active user, or the request can't be
+            carried out as resolved, for example because
             an end date has passed, no owner is named, or a grant is blocked by the new
             group's self-add or reason constraints.
     """
@@ -113,8 +114,14 @@ class ApproveGroupRequest:
         if self.approver_user_id is None:
             approver_email = None
         else:
-            approver = await db.session.get(OktaUser, self.approver_user_id)
-            assert approver is not None
+            approver = (
+                await db.session.scalars(
+                    select(OktaUser).where(OktaUser.id == self.approver_user_id).where(OktaUser.deleted_at.is_(None))
+                )
+            ).first()
+            # A service principal, or a user since deleted, can't approve anything.
+            if approver is None:
+                raise InvalidRequestError("Only an active user can approve a group request")
             approver_id = approver.id
             approver_email = approver.email
 
@@ -129,7 +136,7 @@ class ApproveGroupRequest:
             raise ConflictError("Group request is no longer pending")
 
         # Don't allow requester to approve their own request
-        if approver_id is not None and group_request.requester_user_id == approver_id and not self.bypass_self_approval:
+        if group_request.is_requested_by(approver_id) and not self.bypass_self_approval:
             return group_request
 
         # Don't allow approving a request whose requester is deleted.
