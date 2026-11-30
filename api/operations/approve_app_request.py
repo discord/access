@@ -20,7 +20,7 @@ from api.operations._app_requests import (
 )
 from api.operations._ending_at import KEEP, Keep, resolve_ending_at
 from api.operations._fan_out import defer_notification
-from api.operations._grants import carry_out_grants, grants_on_group
+from api.operations._grants import carry_out_grants, fit_resolution_reason, grants_on_group
 from api.operations._requesters import load_active_requester, split_requester
 from api.operations._service_principals import audit_ref
 from api.operations.create_app import CreateApp
@@ -267,10 +267,10 @@ class ApproveAppRequest:
         app_request.status = AccessRequestStatus.APPROVED
         app_request.resolved_at = func.now()
         app_request.resolver_user_id = approver_id
-        app_request.resolution_reason = (
-            self.approval_reason
-            + (f" (Skipped, no longer active: {'; '.join(departed)})" if departed else "")
-            + outcome.note
+        app_request.resolution_reason = fit_resolution_reason(
+            self.approval_reason,
+            outcome,
+            f" (Skipped, no longer active: {'; '.join(departed)})" if departed else "",
         )
         app_request.resolved_ownership_ending_at = ownership_ending_at
         app_request.resolved_membership_ending_at = membership_ending_at
