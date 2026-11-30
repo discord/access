@@ -1307,7 +1307,7 @@ async def test_401_advertises_resource_metadata(
 async def test_list_group_requests_filters_by_service_principal_requester(with_mcp_enabled: None, db: Db) -> None:
     from api.mcp.auth import reset_mcp_identity
     from api.mcp.server import create_mcp_server
-    from api.models import ServicePrincipalOwner
+    from api.models import NamedGrants, ServicePrincipalOwner
     from api.operations import CreateGroupRequest
     from tests.factories import OktaUserFactory, ServicePrincipalFactory
 
@@ -1322,7 +1322,7 @@ async def test_list_group_requests_filters_by_service_principal_requester(with_m
         requester_user=sp_id,
         requested_group_name="Bot-Listed",
         requested_group_type="okta_group",
-        requested_owner_user_ids=[owner_id],
+        requested_grants=NamedGrants(owner_user_ids=[owner_id]),
     ).execute()
     assert gr is not None
     gr_id = gr.id

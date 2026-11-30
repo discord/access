@@ -48,6 +48,8 @@ vi.mock('react-router-dom', () => ({
   )),
 }));
 
+let reasonRequired = false;
+
 vi.mock('../../constraints', () => ({
   timeLimitLabel: (seconds: number) => `${seconds / 86400} days`,
   useConstraintsForTags: (ids: string[]) => {
@@ -57,7 +59,7 @@ vi.mock('../../constraints', () => ({
       error: null,
       blocked: false,
       timeLimit: () => (reportLimit ? OWNER_LIMIT_SECONDS : null),
-      isReasonRequired: () => false,
+      isReasonRequired: () => reasonRequired,
       isSelfAddDisallowed: () => false,
       forGroup: () => ({timeLimit: () => null, isReasonRequired: () => false, isSelfAddDisallowed: () => false}),
     };
@@ -91,6 +93,7 @@ beforeEach(() => {
   createMutate.mockClear();
   constraintsAskedFor.mockClear();
   reportLimit = true;
+  reasonRequired = false;
 });
 
 const renderDialog = () => render(<CreateRequest currentUser={USER} open setOpen={vi.fn()} />);
@@ -180,9 +183,9 @@ describe('naming owners and members', () => {
     renderDialog();
 
     await userEvent.type(screen.getByLabelText(/^Name/), 'Support-Tools');
-    await pick('Owners: users', OWNER_USER.display_name);
+    await pick('Owners', OWNER_USER.display_name);
     expect(screen.queryByRole('combobox', {name: 'Requested membership length'})).not.toBeInTheDocument();
-    await pick('Members: roles', MEMBER_ROLE.name);
+    await pick('Members', MEMBER_ROLE.name);
     expect(screen.getByRole('combobox', {name: 'Requested membership length'})).toBeInTheDocument();
     await userEvent.type(screen.getByLabelText(/Why do you need this group/), 'Support needs it');
     await userEvent.click(screen.getByRole('button', {name: 'Submit'}));
@@ -190,10 +193,12 @@ describe('naming owners and members', () => {
     await waitFor(() => expect(createMutate).toHaveBeenCalledTimes(1));
     const body = createMutate.mock.calls[0][0].body;
     expect(body).toMatchObject({
-      requested_owner_user_ids: [OWNER_USER.id],
-      requested_owner_role_ids: [],
-      requested_member_user_ids: [],
-      requested_member_role_ids: [MEMBER_ROLE.id],
+      requested_grants: {
+        owner_user_ids: [OWNER_USER.id],
+        owner_role_ids: [],
+        member_user_ids: [],
+        member_role_ids: [MEMBER_ROLE.id],
+      },
     });
     expect(body?.requested_membership_ending_at).toEqual(expect.any(String));
   });
@@ -207,30 +212,66 @@ describe('naming owners and members', () => {
 
     await waitFor(() => expect(createMutate).toHaveBeenCalledTimes(1));
     const body = createMutate.mock.calls[0][0].body;
-    expect(body?.requested_owner_user_ids).toEqual([]);
-    expect(body?.requested_owner_role_ids).toEqual([]);
+    expect(body?.requested_grants).toEqual({
+      owner_user_ids: [],
+      owner_role_ids: [],
+      member_user_ids: [],
+      member_role_ids: [],
+    });
+    expect(body?.access_reason).toEqual('');
     expect(body?.requested_membership_ending_at).toBeUndefined();
   });
 });
 
 describe('naming roles on a role request', () => {
-  it('disables the role pickers for a Role', async () => {
+  it('offers no roles for a Role', async () => {
     renderDialog();
 
     await userEvent.click(screen.getByRole('combobox', {name: 'Group Type'}));
     await userEvent.click(await screen.findByRole('option', {name: 'Role'}));
 
-    expect(screen.getByRole('combobox', {name: 'Owners: roles'})).toBeDisabled();
-    expect(screen.getByRole('combobox', {name: 'Members: roles'})).toBeDisabled();
+    await userEvent.click(screen.getByRole('combobox', {name: 'Members'}));
+    expect(await screen.findByRole('option', {name: OWNER_USER.display_name})).toBeInTheDocument();
+    expect(screen.queryByRole('option', {name: MEMBER_ROLE.name})).not.toBeInTheDocument();
   });
 
   it('flags roles already named once the name files the request as a role', async () => {
     renderDialog();
 
-    await pick('Members: roles', MEMBER_ROLE.name);
+    await pick('Members', MEMBER_ROLE.name);
     await userEvent.type(screen.getByLabelText(/^Name/), 'Role-Support');
 
-    expect(screen.getByRole('combobox', {name: 'Members: roles'})).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByRole('combobox', {name: 'Members'})).toHaveAttribute('aria-invalid', 'true');
     expect(screen.getByRole('button', {name: 'Submit'})).toBeDisabled();
+  });
+});
+
+describe('justifying the access a request names', () => {
+  it('asks for a justification only once someone besides the requester is named', async () => {
+    renderDialog();
+
+    expect(screen.queryByLabelText(/Why do the owners and members/)).not.toBeInTheDocument();
+    expect(screen.getByText('If this request is approved, you will be added as the group owner.')).toBeInTheDocument();
+
+    await pick('Owners', OWNER_USER.display_name);
+    expect(screen.getByLabelText(/Why do the owners and members/)).not.toBeRequired();
+    expect(
+      screen.getByText(/the owners named below will be the group owners. You will not be one./),
+    ).toBeInTheDocument();
+  });
+
+  it('requires it when the tags require a reason, and sends it', async () => {
+    reasonRequired = true;
+    renderDialog();
+
+    await userEvent.type(screen.getByLabelText(/^Name/), 'Support-Tools');
+    await pick('Members', MEMBER_ROLE.name);
+    expect(screen.getByLabelText(/Why do the owners and members/)).toBeRequired();
+    await userEvent.type(screen.getByLabelText(/Why do you need this group/), 'Support needs it');
+    await userEvent.type(screen.getByLabelText(/Why do the owners and members/), 'They answer tickets');
+    await userEvent.click(screen.getByRole('button', {name: 'Submit'}));
+
+    await waitFor(() => expect(createMutate).toHaveBeenCalledTimes(1));
+    expect(createMutate.mock.calls[0][0].body?.access_reason).toEqual('They answer tickets');
   });
 });

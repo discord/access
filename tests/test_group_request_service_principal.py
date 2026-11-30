@@ -15,6 +15,7 @@ from api.models import (
     AccessRequestStatus,
     App,
     GroupRequest,
+    NamedGrants,
     OktaGroup,
     OktaUser,
     OktaUserGroupMember,
@@ -74,7 +75,7 @@ async def test_service_principal_creates_group_request(
     sp_id, owner_id = await _principal(db)
     mock_user(sp_id)
 
-    rep = await client.post(GR_URL, json=_body("Bot-Group", requested_owner_user_ids=[owner_id]))
+    rep = await client.post(GR_URL, json=_body("Bot-Group", requested_grants={"owner_user_ids": [owner_id]}))
     assert rep.status_code == 201, rep.text
     data = rep.json()
     assert data["status"] == AccessRequestStatus.PENDING
@@ -82,7 +83,7 @@ async def test_service_principal_creates_group_request(
     assert data["requester_service_principal"]["id"] == sp_id
     assert data["requester_service_principal"]["display_name"] == "Deploy bot"
     assert data["requester_service_principal"]["owners"][0]["user_id"] == owner_id
-    assert data["requested_owner_user_ids"] == [owner_id]
+    assert data["requested_grants"]["owner_user_ids"] == [owner_id]
 
     # Approvers hear about it like any other request.
     assert notifications["created"].call_count == 1
@@ -104,7 +105,7 @@ async def test_service_principal_request_must_name_owner(db: Db, client: AsyncCl
     assert "must name at least one owner" in rep.json()["detail"]
 
     role = await RoleGroupFactory.create_async()
-    rep = await client.post(GR_URL, json=_body("Owned-By-Role", requested_owner_role_ids=[role.id]))
+    rep = await client.post(GR_URL, json=_body("Owned-By-Role", requested_grants={"owner_role_ids": [role.id]}))
     assert rep.status_code == 201
 
 
@@ -119,7 +120,7 @@ async def test_unknown_caller_cannot_create_group_request(db: Db, client: AsyncC
     sp.deleted_at = sp.created_at
     await db.session.commit()
     mock_user(sp_id)
-    rep = await client.post(GR_URL, json=_body("Deleted", requested_owner_user_ids=[owner_id]))
+    rep = await client.post(GR_URL, json=_body("Deleted", requested_grants={"owner_user_ids": [owner_id]}))
     assert rep.status_code == 403
 
 
@@ -129,7 +130,7 @@ async def test_admin_approval_of_service_principal_request(
     sp_id, owner_id = await _principal(db)
     admin_id = await _admin_id(db)
     mock_user(sp_id)
-    rep = await client.post(GR_URL, json=_body("Approved-Bot", requested_owner_user_ids=[owner_id]))
+    rep = await client.post(GR_URL, json=_body("Approved-Bot", requested_grants={"owner_user_ids": [owner_id]}))
     gr_id = rep.json()["id"]
 
     mock_user(admin_id)
@@ -177,7 +178,7 @@ async def test_conditional_access_decides_service_principal_request(
     app_obj: App = await AppFactory.create_async()
     evaluate = mocker.patch(
         "api.operations.create_group_request.evaluate_conditional_access",
-        return_value=[ConditionalAccessResponse(approved=approved, reason="rule", allow_named_grants=True)],
+        return_value=[ConditionalAccessResponse(approved=approved, reason="rule")],
     )
 
     gr = await CreateGroupRequest(
@@ -185,7 +186,7 @@ async def test_conditional_access_decides_service_principal_request(
         requested_group_name=f"App-{app_obj.name}-Stack",
         requested_group_type="app_group",
         requested_app_id=app_obj.id,
-        requested_owner_user_ids=[owner_id],
+        requested_grants=NamedGrants(owner_user_ids=[owner_id]),
     ).execute()
     assert gr is not None
     assert isinstance(evaluate.call_args.kwargs["requester"], ServicePrincipal)
@@ -206,8 +207,12 @@ async def test_service_principal_retry_replaces_pending_request(db: Db, client: 
     sp_id, owner_id = await _principal(db)
     mock_user(sp_id)
 
-    first = (await client.post(GR_URL, json=_body("Retry", requested_owner_user_ids=[owner_id]))).json()["id"]
-    second = (await client.post(GR_URL, json=_body("Retry", requested_owner_user_ids=[owner_id]))).json()["id"]
+    first = (await client.post(GR_URL, json=_body("Retry", requested_grants={"owner_user_ids": [owner_id]}))).json()[
+        "id"
+    ]
+    second = (await client.post(GR_URL, json=_body("Retry", requested_grants={"owner_user_ids": [owner_id]}))).json()[
+        "id"
+    ]
     assert first != second
     assert (await client.get(f"{GR_URL}/{first}")).json()["status"] == AccessRequestStatus.REJECTED
     assert (await client.get(f"{GR_URL}/{second}")).json()["status"] == AccessRequestStatus.PENDING
@@ -219,9 +224,11 @@ async def test_service_principal_can_cancel_but_not_approve(
     sp_id, owner_id = await _principal(db)
     other_sp_id, _ = await _principal(db)
     mock_user(sp_id)
-    own = (await client.post(GR_URL, json=_body("Own", requested_owner_user_ids=[owner_id]))).json()["id"]
+    own = (await client.post(GR_URL, json=_body("Own", requested_grants={"owner_user_ids": [owner_id]}))).json()["id"]
     mock_user(other_sp_id)
-    theirs = (await client.post(GR_URL, json=_body("Theirs", requested_owner_user_ids=[owner_id]))).json()["id"]
+    theirs = (await client.post(GR_URL, json=_body("Theirs", requested_grants={"owner_user_ids": [owner_id]}))).json()[
+        "id"
+    ]
 
     mock_user(sp_id)
     assert (await client.put(f"{GR_URL}/{own}", json={"approved": True})).status_code == 403
@@ -240,7 +247,9 @@ async def test_group_request_listing_includes_service_principals(db: Db, client:
     sp_id, owner_id = await _principal(db)
     admin_id = await _admin_id(db)
     mock_user(sp_id)
-    gr_id = (await client.post(GR_URL, json=_body("Listed", requested_owner_user_ids=[owner_id]))).json()["id"]
+    gr_id = (await client.post(GR_URL, json=_body("Listed", requested_grants={"owner_user_ids": [owner_id]}))).json()[
+        "id"
+    ]
 
     mine = (await client.get(GR_URL, params={"requester_user_id": "@me"})).json()["items"]
     assert [i["id"] for i in mine] == [gr_id]
@@ -282,29 +291,13 @@ async def test_deleting_principal_rejects_its_pending_requests(db: Db, client: A
     sp_id, owner_id = await _principal(db)
     admin_id = await _admin_id(db)
     mock_user(sp_id)
-    gr_id = (await client.post(GR_URL, json=_body("Stranded", requested_owner_user_ids=[owner_id]))).json()["id"]
+    gr_id = (await client.post(GR_URL, json=_body("Stranded", requested_grants={"owner_user_ids": [owner_id]}))).json()[
+        "id"
+    ]
 
     mock_user(admin_id)
     assert (await client.delete(f"/api/service-principals/{sp_id}")).status_code == 200
     assert (await client.get(f"{GR_URL}/{gr_id}")).json()["status"] == AccessRequestStatus.REJECTED
-
-
-async def test_plugin_approval_needs_named_grants_opt_in(db: Db, mocker: MockerFixture) -> None:
-    sp_id, owner_id = await _principal(db)
-    mocker.patch(
-        "api.operations.create_group_request.evaluate_conditional_access",
-        return_value=[ConditionalAccessResponse(approved=True, reason="legacy rule")],
-    )
-    gr = await CreateGroupRequest(
-        requester_user=sp_id,
-        requested_group_name="Needs-Opt-In",
-        requested_group_type="okta_group",
-        requested_owner_user_ids=[owner_id],
-    ).execute()
-    assert gr is not None
-    await db.session.refresh(gr)
-    # A service principal's request always names someone else as owner.
-    assert gr.status == AccessRequestStatus.PENDING
 
 
 async def test_request_audit_names_requester_service_principal(
@@ -316,7 +309,7 @@ async def test_request_audit_names_requester_service_principal(
     sp_id, owner_id = await _principal(db)
     mock_user(sp_id)
     with caplog.at_level(logging.INFO, logger="access.audit"):
-        await client.post(GR_URL, json=_body("Audited", requested_owner_user_ids=[owner_id]))
+        await client.post(GR_URL, json=_body("Audited", requested_grants={"owner_user_ids": [owner_id]}))
     entry = next(
         json.loads(r.getMessage())
         for r in caplog.records

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -16,6 +17,7 @@ from api.database import DbSession
 from api.models import AccessRequestStatus, App, GroupRequest, OktaUser, RoleGroup, ServicePrincipal, Tag
 from api.models.request_reviewers import is_assigned_reviewer
 from api.operations import ApproveGroupRequest, CreateGroupRequest, RejectGroupRequest
+from api.operations._ending_at import KEEP, Keep
 from api.pagination import Page, validated
 from api.plugins.app_group_lifecycle import (
     AppGroupLifecyclePluginFilteringError,
@@ -54,24 +56,10 @@ def _load_options() -> tuple:
     )
 
 
-_NAMED_USER_FIELDS = (
-    "requested_owner_user_ids",
-    "requested_member_user_ids",
-    "resolved_owner_user_ids",
-    "resolved_member_user_ids",
-)
-_NAMED_ROLE_FIELDS = (
-    "requested_owner_role_ids",
-    "requested_member_role_ids",
-    "resolved_owner_role_ids",
-    "resolved_member_role_ids",
-)
-
-
 async def _attach_named_principals(db: DbSession, details: Sequence[GroupRequestDetail]) -> None:
     """Fill each detail's `named_users` / `named_roles` with two queries for the whole batch."""
-    user_ids = {uid for d in details for f in _NAMED_USER_FIELDS for uid in getattr(d, f)}
-    role_ids = {rid for d in details for f in _NAMED_ROLE_FIELDS for rid in getattr(d, f)}
+    user_ids = {uid for d in details for uid in d.requested_grants.user_ids + d.resolved_grants.user_ids}
+    role_ids = {rid for d in details for rid in d.requested_grants.role_ids + d.resolved_grants.role_ids}
     users = (
         {
             u.id: OktaUserSummary.model_validate(u, from_attributes=True)
@@ -95,16 +83,22 @@ async def _attach_named_principals(db: DbSession, details: Sequence[GroupRequest
         else {}
     )
     for d in details:
-        wanted_users = dict.fromkeys(uid for f in _NAMED_USER_FIELDS for uid in getattr(d, f))
-        wanted_roles = dict.fromkeys(rid for f in _NAMED_ROLE_FIELDS for rid in getattr(d, f))
+        wanted_users = dict.fromkeys(d.requested_grants.user_ids + d.resolved_grants.user_ids)
+        wanted_roles = dict.fromkeys(d.requested_grants.role_ids + d.resolved_grants.role_ids)
         d.named_users = [users[u] for u in wanted_users if u in users]
         d.named_roles = [roles[r] for r in wanted_roles if r in roles]
 
 
 async def _detail(db: DbSession, gr: GroupRequest) -> GroupRequestDetail:
+    """Serialize a group request with the users and roles it names."""
     detail = GroupRequestDetail.model_validate(gr, from_attributes=True)
     await _attach_named_principals(db, [detail])
     return detail
+
+
+def _ending_at_choice(body: ResolveGroupRequestBody, field: str) -> datetime | None | Keep:
+    """The approver's end date from `body`: a date, None when sent as null (indefinite), or `KEEP` when omitted."""
+    return getattr(body, field) if field in body.model_fields_set else KEEP
 
 
 @router.get("", name="group_requests")
@@ -314,11 +308,9 @@ async def post_group_request(
             requested_ownership_ending_at=body.requested_ownership_ending_at,
             request_reason=body.request_reason or "",
             requested_plugin_data=body.requested_plugin_data if isinstance(body, _AppGroupRequestBody) else {},
-            requested_owner_user_ids=body.requested_owner_user_ids,
-            requested_owner_role_ids=body.requested_owner_role_ids,
-            requested_member_user_ids=body.requested_member_user_ids,
-            requested_member_role_ids=body.requested_member_role_ids,
+            requested_grants=body.requested_grants,
             requested_membership_ending_at=body.requested_membership_ending_at,
+            access_reason=body.access_reason or "",
         ).execute()
     except ValueError as e:
         raise HTTPException(400, f"Failed to create group request: {e}") from e
@@ -390,12 +382,8 @@ async def put_group_request(
         gr.resolved_app_id = body.resolved_app_id
     if body.resolved_group_tags is not None:
         gr.resolved_group_tags = body.resolved_group_tags
-    if body.resolved_ownership_ending_at is not None:
-        gr.resolved_ownership_ending_at = body.resolved_ownership_ending_at
     if body.resolved_plugin_data is not None:
         gr.resolved_plugin_data = body.resolved_plugin_data
-    if body.resolved_membership_ending_at is not None:
-        gr.resolved_membership_ending_at = body.resolved_membership_ending_at
 
     await db.commit()  # nosemgrep: router-direct-db-write
 
@@ -406,10 +394,9 @@ async def put_group_request(
                 group_request=gr,
                 approver_user=current_user_id,
                 approval_reason=resolution_reason,
-                owner_user_ids=body.resolved_owner_user_ids,
-                owner_role_ids=body.resolved_owner_role_ids,
-                member_user_ids=body.resolved_member_user_ids,
-                member_role_ids=body.resolved_member_role_ids,
+                grants=body.resolved_grants,
+                ownership_ending_at=_ending_at_choice(body, "resolved_ownership_ending_at"),
+                membership_ending_at_choice=_ending_at_choice(body, "resolved_membership_ending_at"),
             ).execute()
         # Approval re-validates the resolved plugin config: a ValueError means the
         # config no longer passes, while a filtering error means the app's plugin id is

@@ -250,12 +250,7 @@ export default function ReadGroupRequest() {
   const [memberRoles, setMemberRoles] = React.useState<RoleOption[]>([]);
   // The pickers are seeded from the named principals, which omit any since deleted, so
   // only a picker the approver touched says anything about what to grant.
-  const [principalsTouched, setPrincipalsTouched] = React.useState({
-    ownerUsers: false,
-    ownerRoles: false,
-    memberUsers: false,
-    memberRoles: false,
-  });
+  const [principalsTouched, setPrincipalsTouched] = React.useState({owners: false, members: false});
   const touch =
     <T,>(picker: keyof typeof principalsTouched, set: (value: T) => void) =>
     (value: T) => {
@@ -288,10 +283,10 @@ export default function ReadGroupRequest() {
       if (data.requested_membership_ending_at) {
         setMembershipUntil(untilIdFor(data.requested_membership_ending_at, data.created_at));
       }
-      setOwnerUsers(pickByIds(data.requested_owner_user_ids, data.named_users));
-      setOwnerRoles(pickByIds(data.requested_owner_role_ids, data.named_roles));
-      setMemberUsers(pickByIds(data.requested_member_user_ids, data.named_users));
-      setMemberRoles(pickByIds(data.requested_member_role_ids, data.named_roles));
+      setOwnerUsers(pickByIds(data.requested_grants?.owner_user_ids, data.named_users));
+      setOwnerRoles(pickByIds(data.requested_grants?.owner_role_ids, data.named_roles));
+      setMemberUsers(pickByIds(data.requested_grants?.member_user_ids, data.named_users));
+      setMemberRoles(pickByIds(data.requested_grants?.member_role_ids, data.named_roles));
       setTypesSeeded(true);
     }
   }, [data, typesSeeded]);
@@ -353,21 +348,17 @@ export default function ReadGroupRequest() {
   const rolesBlocked = groupType === 'role_group' && (ownerRoles.length > 0 || memberRoles.length > 0);
 
   const departed = {
-    ownerUsers: departedIds(groupRequest.requested_owner_user_ids, groupRequest.named_users).length,
-    ownerRoles: departedIds(groupRequest.requested_owner_role_ids, groupRequest.named_roles).length,
-    memberUsers: departedIds(groupRequest.requested_member_user_ids, groupRequest.named_users).length,
-    memberRoles: departedIds(groupRequest.requested_member_role_ids, groupRequest.named_roles).length,
+    ownerUsers: departedIds(groupRequest.requested_grants?.owner_user_ids, groupRequest.named_users).length,
+    ownerRoles: departedIds(groupRequest.requested_grants?.owner_role_ids, groupRequest.named_roles).length,
+    memberUsers: departedIds(groupRequest.requested_grants?.member_user_ids, groupRequest.named_users).length,
+    memberRoles: departedIds(groupRequest.requested_grants?.member_role_ids, groupRequest.named_roles).length,
   };
-  const untouchedDeparted = (picker: keyof typeof departed) => (principalsTouched[picker] ? 0 : departed[picker]);
   const departedPlaces = [
-    {where: 'Owners: users', count: untouchedDeparted('ownerUsers')},
-    {where: 'Owners: roles', count: untouchedDeparted('ownerRoles')},
-    {where: 'Members: users', count: untouchedDeparted('memberUsers')},
-    {where: 'Members: roles', count: untouchedDeparted('memberRoles')},
+    {where: 'Owners', count: principalsTouched.owners ? 0 : departed.ownerUsers + departed.ownerRoles},
+    {where: 'Members', count: principalsTouched.members ? 0 : departed.memberUsers + departed.memberRoles},
   ];
   const departedBlocked = departedPlaces.some((place) => place.count > 0);
-  const ownersCleared =
-    (principalsTouched.ownerUsers || principalsTouched.ownerRoles) && ownerUsers.length + ownerRoles.length === 0;
+  const ownersCleared = principalsTouched.owners && ownerUsers.length + ownerRoles.length === 0;
 
   const isAppOwner = React.useMemo<boolean>(() => {
     if (admin || ownRequest || requestedGroupType !== 'app_group' || !requestedAppId) {
@@ -519,23 +510,23 @@ export default function ReadGroupRequest() {
     });
     const ownersField = principalsField(
       'Owners',
-      groupRequest.requested_owner_user_ids,
-      groupRequest.requested_owner_role_ids,
-      groupRequest.resolved_owner_user_ids,
-      groupRequest.resolved_owner_role_ids,
+      groupRequest.requested_grants?.owner_user_ids,
+      groupRequest.requested_grants?.owner_role_ids,
+      groupRequest.resolved_grants?.owner_user_ids,
+      groupRequest.resolved_grants?.owner_role_ids,
     );
     const membersField = principalsField(
       'Members',
-      groupRequest.requested_member_user_ids,
-      groupRequest.requested_member_role_ids,
-      groupRequest.resolved_member_user_ids,
-      groupRequest.resolved_member_role_ids,
+      groupRequest.requested_grants?.member_user_ids,
+      groupRequest.requested_grants?.member_role_ids,
+      groupRequest.resolved_grants?.member_user_ids,
+      groupRequest.resolved_grants?.member_role_ids,
     );
     const anyMembers =
-      (groupRequest.requested_member_user_ids ?? []).length > 0 ||
-      (groupRequest.requested_member_role_ids ?? []).length > 0 ||
-      (groupRequest.resolved_member_user_ids ?? []).length > 0 ||
-      (groupRequest.resolved_member_role_ids ?? []).length > 0;
+      (groupRequest.requested_grants?.member_user_ids ?? []).length > 0 ||
+      (groupRequest.requested_grants?.member_role_ids ?? []).length > 0 ||
+      (groupRequest.resolved_grants?.member_user_ids ?? []).length > 0 ||
+      (groupRequest.resolved_grants?.member_role_ids ?? []).length > 0;
 
     const fields: ApprovedField[] = [
       {
@@ -661,18 +652,26 @@ export default function ReadGroupRequest() {
       resolveRequest.resolved_plugin_data = extractRequestedPluginData(responseForm);
     }
 
-    // Send only the lists the approver changed, so the backend checks the requested
-    // ones itself rather than receiving a copy filtered to what is still active.
-    if (canApprove) {
-      const ids = (touched: boolean, selected: {id: string}[]) => (touched ? selected.map((x) => x.id) : undefined);
-      resolveRequest.resolved_owner_user_ids = ids(principalsTouched.ownerUsers, ownerUsers);
-      resolveRequest.resolved_owner_role_ids = ids(principalsTouched.ownerRoles, ownerRoles);
-      resolveRequest.resolved_member_user_ids = ids(principalsTouched.memberUsers, memberUsers);
-      resolveRequest.resolved_member_role_ids = ids(principalsTouched.memberRoles, memberRoles);
+    // Send grants only when the approver changed them. An untouched picker sends the requested
+    // ids, not its seeded copy filtered to what is still active, so the backend checks them itself.
+    if (canApprove && (principalsTouched.owners || principalsTouched.members)) {
+      const requested = groupRequest.requested_grants;
+      const ids = (selected: {id: string}[]) => selected.map((x) => x.id);
+      resolveRequest.resolved_grants = {
+        owner_user_ids: principalsTouched.owners ? ids(ownerUsers) : (requested?.owner_user_ids ?? []),
+        owner_role_ids: principalsTouched.owners ? ids(ownerRoles) : (requested?.owner_role_ids ?? []),
+        member_user_ids: principalsTouched.members ? ids(memberUsers) : (requested?.member_user_ids ?? []),
+        member_role_ids: principalsTouched.members ? ids(memberRoles) : (requested?.member_role_ids ?? []),
+      };
     }
 
     switch (responseForm.resolved_ownership_ending_at) {
       case 'indefinite':
+        // Null approves indefinitely; sending nothing would keep a requested end date.
+        if (groupRequest.requested_ownership_ending_at) {
+          resolveRequest.resolved_ownership_ending_at = null;
+        }
+        break;
       case undefined:
         break;
       case 'custom':
@@ -692,6 +691,10 @@ export default function ReadGroupRequest() {
     if (namesMembers) {
       switch (responseForm.resolved_membership_ending_at) {
         case 'indefinite':
+          if (groupRequest.requested_membership_ending_at) {
+            resolveRequest.resolved_membership_ending_at = null;
+          }
+          break;
         case undefined:
           break;
         case 'custom':
@@ -717,12 +720,12 @@ export default function ReadGroupRequest() {
 
   const requesterDisplayName = requesterName(groupRequest.requester, groupRequest.requester_service_principal);
   const requestedOwners = {
-    users: pickByIds(groupRequest.requested_owner_user_ids, groupRequest.named_users),
-    roles: pickByIds(groupRequest.requested_owner_role_ids, groupRequest.named_roles),
+    users: pickByIds(groupRequest.requested_grants?.owner_user_ids, groupRequest.named_users),
+    roles: pickByIds(groupRequest.requested_grants?.owner_role_ids, groupRequest.named_roles),
   };
   const requestedMembers = {
-    users: pickByIds(groupRequest.requested_member_user_ids, groupRequest.named_users),
-    roles: pickByIds(groupRequest.requested_member_role_ids, groupRequest.named_roles),
+    users: pickByIds(groupRequest.requested_grants?.member_user_ids, groupRequest.named_users),
+    roles: pickByIds(groupRequest.requested_grants?.member_role_ids, groupRequest.named_roles),
   };
   const requestedGroupName = groupRequest.requested_group_name ?? 'Unknown Group';
   const titleGroupName =
@@ -873,6 +876,11 @@ export default function ReadGroupRequest() {
                     <Typography variant="body2" sx={{pt: 1}}>
                       <b>Reason:</b> {groupRequest.request_reason ? groupRequest.request_reason : 'No reason given'}
                     </Typography>
+                    {groupRequest.access_reason ? (
+                      <Typography variant="body2" sx={{pt: 1}}>
+                        <b>Access justification:</b> {groupRequest.access_reason}
+                      </Typography>
+                    ) : null}
                   </Paper>
                   <Paper sx={{p: 2, mt: 1, mb: 0}}>
                     <Typography variant="h6" gutterBottom>
@@ -1259,8 +1267,8 @@ export default function ReadGroupRequest() {
                                   label="Owners"
                                   users={ownerUsers}
                                   roles={ownerRoles}
-                                  onUsersChange={touch('ownerUsers', setOwnerUsers)}
-                                  onRolesChange={touch('ownerRoles', setOwnerRoles)}
+                                  onUsersChange={touch('owners', setOwnerUsers)}
+                                  onRolesChange={touch('owners', setOwnerRoles)}
                                   rolesDisallowed={groupType === 'role_group'}
                                   helperText={
                                     ownerUsers.length === 0 && ownerRoles.length === 0
@@ -1272,8 +1280,8 @@ export default function ReadGroupRequest() {
                                   label="Members"
                                   users={memberUsers}
                                   roles={memberRoles}
-                                  onUsersChange={touch('memberUsers', setMemberUsers)}
-                                  onRolesChange={touch('memberRoles', setMemberRoles)}
+                                  onUsersChange={touch('members', setMemberUsers)}
+                                  onRolesChange={touch('members', setMemberRoles)}
                                   rolesDisallowed={groupType === 'role_group'}
                                 />
                                 {namesMembers && (

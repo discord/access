@@ -6,6 +6,7 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import joinedload, selectin_polymorphic, selectinload
 
 from api.context import get_request_context
+from api.exceptions import InvalidRequestError
 from api.extensions import db
 from api.models import (
     AccessRequest,
@@ -51,6 +52,7 @@ class ModifyRoleGroups:
         current_user_id: str | None = None,
         created_reason: str = "",
         notify: bool = True,
+        raise_if_blocked: bool = False,
     ):
         self.role_group_id = role_group if isinstance(role_group, str) else role_group.id
 
@@ -70,6 +72,8 @@ class ModifyRoleGroups:
         self.created_reason = created_reason
 
         self.notify = notify
+        # Raise instead of returning unchanged when a self-add or reason constraint blocks the change.
+        self.raise_if_blocked = raise_if_blocked
 
     async def execute(self) -> RoleGroup:
         self.role = (
@@ -192,23 +196,27 @@ class ModifyRoleGroups:
             return self.role
 
         # Check group tags on groups being added to see if current user isn't adding themselves as member or owner
-        valid, _ = await CheckForSelfAdd(
+        valid, message = await CheckForSelfAdd(
             group=self.role,
             current_user=self.current_user_id,
             members_to_add=[g.id for g in groups_to_add],
             owners_to_add=[g.id for g in owner_groups_to_add],
         ).execute_for_role()
         if not valid:
+            if self.raise_if_blocked:
+                raise InvalidRequestError(message)
             return self.role
 
         # Check group tags on groups being added to see if a reason is required
-        valid, _ = await CheckForReason(
+        valid, message = await CheckForReason(
             group=self.role,
             reason=self.created_reason,
             members_to_add=[g.id for g in groups_to_add],
             owners_to_add=[g.id for g in owner_groups_to_add],
         ).execute_for_role()
         if not valid:
+            if self.raise_if_blocked:
+                raise InvalidRequestError(message)
             return self.role
 
         # Audit logging
