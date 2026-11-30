@@ -50,6 +50,32 @@ class GrantOutcome:
         return f" (Not granted, see logs: {'; '.join(g.label for g in self.failed)})"
 
 
+# The width of a request's `resolution_reason` column.
+RESOLUTION_REASON_MAX_LENGTH = 1024
+
+
+def fit_resolution_reason(reason: str, outcome: GrantOutcome, *notes: str) -> str:
+    """Build a resolution reason from the approver's reason and notes, fitting its column.
+
+    The failed grants are listed when they fit and counted when they don't; whatever
+    still overflows is cut, since an oversized value would fail the commit after the
+    grants were made. The logs name every failed grant either way.
+
+    Args:
+        reason: The approver's reason.
+        outcome: What the grants did.
+        notes: Other notes to append, such as principals skipped as no longer active.
+
+    Returns:
+        The resolution reason, at most `RESOLUTION_REASON_MAX_LENGTH` characters.
+    """
+    full = reason + "".join(notes) + outcome.note
+    if len(full) <= RESOLUTION_REASON_MAX_LENGTH or not outcome.failed:
+        return full[:RESOLUTION_REASON_MAX_LENGTH]
+    counted = f" ({len(outcome.failed)} grants not made, see logs)"
+    return (reason + "".join(notes))[: RESOLUTION_REASON_MAX_LENGTH - len(counted)] + counted
+
+
 def grants_on_group(
     group_id: str,
     grants: NamedGrants,
