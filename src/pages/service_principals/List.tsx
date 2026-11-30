@@ -20,6 +20,7 @@ import {ServicePrincipalDetail} from '../../api/apiSchemas';
 import TablePaginationActions from '../../components/actions/TablePaginationActions';
 import TableTopBar, {TableTopBarAutocomplete} from '../../components/TableTopBar';
 import CreateUpdateServicePrincipal from './CreateUpdate';
+import MarkdownDescription from '../../components/MarkdownDescription';
 import ServicePrincipalOwners from '../../components/ServicePrincipalOwners';
 
 export default function ListServicePrincipals() {
@@ -72,6 +73,7 @@ export default function ListServicePrincipals() {
           <TableHead>
             <TableRow>
               <TableCell>Name</TableCell>
+              <TableCell>Description</TableCell>
               <TableCell>Provider</TableCell>
               <TableCell>Owners</TableCell>
             </TableRow>
@@ -87,6 +89,9 @@ export default function ListServicePrincipals() {
                     {row.display_name}
                   </Link>
                 </TableCell>
+                <TableCell>
+                  <MarkdownDescription description={row.description} inline />
+                </TableCell>
                 <TableCell>{row.provider}</TableCell>
                 <TableCell>
                   <ServicePrincipalOwners owners={row.owners} />
@@ -95,7 +100,7 @@ export default function ListServicePrincipals() {
             ))}
             {emptyRows > 0 && (
               <TableRow style={{height: 33 * emptyRows}}>
-                <TableCell colSpan={3} />
+                <TableCell colSpan={4} />
               </TableRow>
             )}
           </TableBody>

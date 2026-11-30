@@ -12,7 +12,7 @@ import path from 'node:path';
 import {expect, test, type Page} from '@playwright/test';
 
 const fixtures = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'fixtures.json'), 'utf8'));
-const {users, apps, groups, tags, requests} = fixtures;
+const {users, apps, groups, tags, servicePrincipals, requests} = fixtures;
 
 const side = process.env.VISUAL_DIFF_SIDE ?? 'head';
 const resultsDir =
@@ -54,6 +54,8 @@ const PAGES: PageCase[] = [
   {route: '/expiring-roles', url: '/expiring-roles'},
   {route: '/tags', url: '/tags'},
   {route: '/tags/:id', url: `/tags/${tags.sox}`},
+  {route: '/service-principals', url: '/service-principals'},
+  {route: '/service-principals/:id', url: `/service-principals/${servicePrincipals.deploy}`},
   {route: '/role-requests', url: '/role-requests'},
   {route: '/role-requests/:id', url: `/role-requests/${requests.role}`},
   {route: '/group-requests', url: '/group-requests'},

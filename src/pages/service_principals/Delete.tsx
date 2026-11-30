@@ -1,5 +1,6 @@
 import * as React from 'react';
 import {useNavigate} from 'react-router-dom';
+import {useQueryClient} from '@tanstack/react-query';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import CircularProgress from '@mui/material/CircularProgress';
@@ -23,6 +24,7 @@ interface DeleteDialogProps {
 
 function DeleteDialog(props: DeleteDialogProps) {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [requestError, setRequestError] = React.useState('');
 
   const deleteServicePrincipal = useServicePrincipalByIdDelete({
@@ -30,6 +32,7 @@ function DeleteDialog(props: DeleteDialogProps) {
       if (error != null) {
         setRequestError(requestErrorMessage(error));
       } else {
+        void queryClient.invalidateQueries({queryKey: ['api', 'service-principals']});
         props.setOpen(false);
         void navigate('/service-principals');
       }

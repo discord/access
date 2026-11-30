@@ -21,6 +21,7 @@ import ChangeTitle from '../../tab-title';
 import NotFound from '../NotFound';
 import CreateUpdateServicePrincipal from './CreateUpdate';
 import DeleteServicePrincipal from './Delete';
+import MarkdownDescription from '../../components/MarkdownDescription';
 import ServicePrincipalOwners from '../../components/ServicePrincipalOwners';
 
 export default function ReadServicePrincipal() {
@@ -51,6 +52,7 @@ export default function ReadServicePrincipal() {
                   <Typography variant="body2" color="text.secondary">
                     Service principal
                   </Typography>
+                  <MarkdownDescription description={data.description} />
                 </Stack>
                 {isAccessAdmin(currentUser) && (
                   <>
