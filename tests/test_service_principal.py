@@ -1,18 +1,31 @@
 import json
 import logging
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 from fastapi import HTTPException
 from httpx import AsyncClient
+from pytest_mock import MockerFixture
+from sqlalchemy import select
 from starlette.requests import Request
 
 from api.auth.dependencies import get_current_user_id
 from api.auth.permissions import require_access_admin_or_app_creator
 from api.config import settings
+from api.exceptions import ConflictError
 from api.extensions import Db
-from api.models import OktaUser, RoleGroup, ServicePrincipal, ServicePrincipalOwner, ServicePrincipalProvider
-from api.operations import CreateServicePrincipal, DeleteServicePrincipal, ModifyServicePrincipal
+from api.models import (
+    OktaGroup,
+    OktaUser,
+    RoleGroup,
+    RoleGroupMap,
+    ServicePrincipal,
+    ServicePrincipalOwner,
+    ServicePrincipalProvider,
+)
+from api.operations import CreateServicePrincipal, DeleteServicePrincipal, ModifyGroupType, ModifyServicePrincipal
+from api.services import okta
 from tests.factories import AppFactory, OktaGroupFactory, OktaUserFactory, RoleGroupFactory, ServicePrincipalFactory
 
 SP_URL = "/api/service-principals"
@@ -347,3 +360,60 @@ async def test_service_principal_fails_ownership_gated_routes(client: AsyncClien
     assert rep.status_code == 403
     rep = await client.put(f"/api/apps/{app_id}", json={"name": "Renamed"})
     assert rep.status_code == 403
+
+
+async def test_a_role_owning_a_principal_cannot_change_type(client: AsyncClient, db: Db, mocker: MockerFixture) -> None:
+    for name in ("update_group", "remove_user_from_group", "remove_owner_from_group"):
+        mocker.patch.object(okta, name)
+    owner = await OktaUserFactory.create_async()
+    role = await RoleGroupFactory.create_async(name=f"{RoleGroup.ROLE_GROUP_NAME_PREFIX}Billing-Admins")
+    group = await OktaGroupFactory.create_async()
+    db.session.add(RoleGroupMap(role_group_id=role.id, group_id=group.id, is_owner=False))
+    principals = []
+    for display_name, deleted in (("Deploy bot", False), ("Billing exporter", False), ("Retired bot", True)):
+        sp = ServicePrincipalFactory.build(
+            display_name=display_name, deleted_at=datetime.now(UTC).replace(tzinfo=None) if deleted else None
+        )
+        sp.owners = [ServicePrincipalOwner(user_id=owner.id), ServicePrincipalOwner(role_group_id=role.id)]
+        db.session.add(sp)
+        principals.append(sp)
+    await db.session.commit()
+    role_id, role_name, owner_id = role.id, role.name, owner.id
+    deploy_id, billing_id, retired_id = (sp.id for sp in principals)
+
+    rep = await client.put(f"/api/groups/{role_id}", json={"type": "okta_group", "name": "Billing-Admins"})
+    assert rep.status_code == 409, rep.text
+    assert rep.json()["detail"] == (
+        f"{role_name} owns the service principals Billing exporter and Deploy bot. "
+        "Replace it as their owner on each principal's page, then change its type."
+    )
+    with pytest.raises(ConflictError):
+        await ModifyGroupType(
+            group=role_id, group_changes=OktaGroup(name="Billing-Admins"), current_user_id=None
+        ).execute()
+
+    # Nothing was changed: the name, the type, and what the role grants.
+    db.session.expire_all()
+    unchanged = await db.session.get(OktaGroup, role_id)
+    assert unchanged is not None
+    assert (unchanged.type, unchanged.name) == ("role_group", role_name)
+    maps = (await db.session.scalars(select(RoleGroupMap).where(RoleGroupMap.role_group_id == role_id))).all()
+    assert [m.ended_at for m in maps] == [None]
+
+    # Once the role is replaced as each active principal's owner, the conversion goes through,
+    # and the deleted principal's owner row no longer holds the role row in place.
+    for sp_id in (deploy_id, billing_id):
+        await ModifyServicePrincipal(service_principal=sp_id, owner_role_ids=[]).execute()
+    rep = await client.put(f"/api/groups/{role_id}", json={"type": "okta_group", "name": "Billing-Admins"})
+    assert rep.status_code == 200, rep.text
+    assert rep.json()["type"] == "okta_group"
+    remaining = (
+        await db.session.scalars(select(ServicePrincipalOwner).where(ServicePrincipalOwner.role_group_id == role_id))
+    ).all()
+    assert remaining == []
+    retired_owners = (
+        await db.session.scalars(
+            select(ServicePrincipalOwner.user_id).where(ServicePrincipalOwner.service_principal_id == retired_id)
+        )
+    ).all()
+    assert retired_owners == [owner_id]
