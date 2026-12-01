@@ -26,7 +26,7 @@ from api.models.request_reviewers import get_assigned_reviewers
 from api.models.tag import coalesce_ended_at
 from api.operations._active_ids import require_active_ids
 from api.operations._fan_out import defer_notification
-from api.operations._requesters import load_active_requester, split_requester
+from api.operations._requesters import load_active_requester, requester_graph, split_requester
 from api.operations._service_principals import audit_ref
 from api.operations.approve_group_request import ApproveGroupRequest, new_group, require_access_reason
 from api.operations.constraints import prospective_group
@@ -350,7 +350,7 @@ class CreateGroupRequest:
             db.session,
             NotificationHook.ACCESS_GROUP_REQUEST_CREATED,
             # `app` too: hooks may read it via group_request.requested_app
-            detach=[group_request, app, requester, *approvers],
+            detach=[group_request, app, *requester_graph(requester), *approvers],
             group_request=group_request,
             requester=requester,
             approvers=approvers,
