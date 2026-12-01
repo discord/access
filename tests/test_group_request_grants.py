@@ -806,3 +806,22 @@ async def test_many_failed_grants_still_fit_the_resolution_reason(db: Db, mocker
     assert reloaded.status == AccessRequestStatus.APPROVED
     assert len(reloaded.resolution_reason) <= 1024
     assert reloaded.resolution_reason.endswith("(1 grants not made, see logs)")
+
+
+async def test_a_resubmission_that_fails_leaves_the_pending_request(db: Db, client: AsyncClient) -> None:
+    tag = await TagFactory.create_async(constraints={Tag.REQUIRE_MEMBER_REASON_CONSTRAINT_KEY: True})
+    member = await OktaUserFactory.create_async()
+    tag_id, member_id = tag.id, member.id
+    body = {
+        "requested_group_name": "Resubmitted",
+        "requested_group_type": "okta_group",
+        "requested_group_tags": [tag_id],
+        "request_reason": "a home for the team",
+    }
+    first = await client.post(GR_URL, json=body)
+    assert first.status_code == 201, first.text
+
+    # The retry adds a member but no justification, which the tag requires.
+    rep = await client.post(GR_URL, json={**body, "requested_grants": {"member_user_ids": [member_id]}})
+    assert rep.status_code == 400
+    assert (await client.get(f"{GR_URL}/{first.json()['id']}")).json()["status"] == AccessRequestStatus.PENDING
