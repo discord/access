@@ -97,6 +97,26 @@ async def test_service_principal_creates_group_request(
     assert data["id"] in assigned.all()
 
 
+async def test_plugins_can_read_a_service_principal_requesters_owners(
+    db: Db, client: AsyncClient, mock_user: Any, mocker: MockerFixture, notifications: dict[str, Any]
+) -> None:
+    sp_id, owner_id = await _principal(db)
+    mock_user(sp_id)
+    seen: list[str] = []
+
+    def read_owners(*_: Any, **kwargs: Any) -> list[ConditionalAccessResponse]:
+        seen.extend(o.active_user.id for o in kwargs["requester"].owners)
+        return []
+
+    mocker.patch("api.operations.create_group_request.evaluate_conditional_access", side_effect=read_owners)
+    notifications["created"].side_effect = read_owners
+
+    rep = await client.post(GR_URL, json=_body("Bot-Readers", requested_grants={"owner_user_ids": [owner_id]}))
+    assert rep.status_code == 201, rep.text
+    assert notifications["created"].call_count == 1
+    assert seen == [owner_id, owner_id]
+
+
 async def test_service_principal_request_must_name_owner(db: Db, client: AsyncClient, mock_user: Any) -> None:
     sp_id, _ = await _principal(db)
     mock_user(sp_id)
