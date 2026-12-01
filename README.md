@@ -227,7 +227,8 @@ Services can call the Access API with a
 admin registers each service as a **service principal** on the Service Principals page (or
 `POST /api/service-principals`), giving it a display name, an optional description, the service token's client ID as
 its subject, and one or more owning users or roles. Owners are recorded for accountability only and gain no
-permissions.
+permissions. A role that owns a service principal can't be converted to another group type. Replace it as the
+principal's owner first; the principal must keep at least one owner.
 
 A request authenticated with a registered token acts as that service principal. A service principal never owns,
 joins, or approves anything, so it fails every ownership and admin check, including the `APP_CREATOR_ID` and
