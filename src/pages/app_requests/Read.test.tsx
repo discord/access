@@ -89,6 +89,8 @@ vi.mock('../../api/apiComponents', () => ({
   }),
   useAppRequestById: () => ({data: appRequest, isError: false, isLoading: false}),
   useAppRequestByIdPut: () => ({mutate: resolveMutate}),
+  useAppGroupLifecyclePluginAppConfigProps: () => ({data: {region: {display_name: 'Region'}}}),
+  useAppGroupLifecyclePluginGroupConfigProps: () => ({data: {}}),
 }));
 
 import ReadAppRequest from './Read';
@@ -116,6 +118,18 @@ describe('the requested details', () => {
     expect(screen.getByText(OWNER_USER.display_name)).toBeInTheDocument();
     expect(screen.getByText(MEMBER_ROLE.name)).toBeInTheDocument();
     expect(screen.getByText(/Membership Ending:/)).toBeInTheDocument();
+  });
+
+  it('shows the lifecycle plugin and the app config the approval will apply', () => {
+    appRequest = {
+      ...PENDING_REQUEST,
+      requested_app_group_lifecycle_plugin: 'directory-sync',
+      requested_plugin_data: {'directory-sync': {configuration: {region: 'us-east'}}},
+    };
+    renderPage();
+
+    expect(screen.getByText('Lifecycle plugin:').closest('p')).toHaveTextContent('Lifecycle plugin: directory-sync');
+    expect(screen.getByText('Region:').closest('p')).toHaveTextContent('Region: us-east');
   });
 
   it('counts named owners who are no longer active as departed', () => {

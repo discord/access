@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 
 from api.exceptions import ConflictError, InvalidRequestError
 from api.extensions import db
-from api.models import App, AppGroup, NamedGrants, OktaUser, RoleGroup
+from api.models import App, AppGroup, NamedGrants, OktaGroup, OktaUser, RoleGroup
 from api.models.okta_group import is_group_name_taken
 from api.operations._active_ids import require_active_ids
 from api.operations.approve_group_request import require_access_reason
@@ -16,16 +16,41 @@ from api.operations.constraints import prospective_group
 from api.operations.create_app import owner_group_conflict
 from api.schemas.app_requests import AppRequestGroup
 
+# The width of `OktaGroup.name`.
+_GROUP_NAME_MAX_LENGTH = 255
+
+
+def require_group_name_fits(name: str) -> None:
+    """Check that a group name the app request would create fits its column.
+
+    Args:
+        name: The group's full name, prefix included.
+
+    Raises:
+        InvalidRequestError: The name is longer than a group name can be.
+    """
+    if len(name) > _GROUP_NAME_MAX_LENGTH:
+        raise InvalidRequestError(f"Group name {name} is longer than {_GROUP_NAME_MAX_LENGTH} characters")
+
 
 async def ensure_app_name_available(app_name: str) -> None:
-    """Check that an app named `app_name` can be created.
+    """Check that an app named `app_name` can be created by request.
+
+    Creating an app makes every other existing group named with its prefix one of
+    its app groups, managed by the app's owners. A request is refused when there
+    are any, so it can't hand its owners groups the approver never saw; an Access
+    admin can create such an app directly.
 
     Args:
         app_name: The requested app name.
 
     Raises:
-        ConflictError: An app has the name, or its owners group already exists with owners.
+        InvalidRequestError: The app's owners group name is too long.
+        ConflictError: An app has the name, its owners group already exists with
+            owners, or other groups already carry its prefix.
     """
+    owners_group_name = AppGroup.owners_group_name_for(app_name)
+    require_group_name_fits(owners_group_name)
     existing = (
         await db.session.scalars(
             select(App.id).where(func.lower(App.name) == func.lower(app_name)).where(App.deleted_at.is_(None))
@@ -36,6 +61,21 @@ async def ensure_app_name_available(app_name: str) -> None:
     conflict = await owner_group_conflict(app_name)
     if conflict is not None:
         raise ConflictError(conflict)
+    absorbed = (
+        await db.session.scalars(
+            select(OktaGroup.name)
+            .where(OktaGroup.name.istartswith(AppGroup.prefix_for(app_name), autoescape=True))
+            .where(func.lower(OktaGroup.name) != func.lower(owners_group_name))
+            .where(OktaGroup.type != AppGroup.__mapper_args__["polymorphic_identity"])
+            .where(OktaGroup.deleted_at.is_(None))
+            .order_by(OktaGroup.name)
+        )
+    ).all()
+    if absorbed:
+        raise ConflictError(
+            f"Creating app '{app_name}' would make existing groups its app groups: {', '.join(absorbed)}. "
+            "Rename them, or ask an Access admin to create the app."
+        )
 
 
 async def ensure_app_group_names_free(names: Sequence[str]) -> None:
@@ -86,8 +126,8 @@ async def validate_app_groups(app_name: str, app_groups: Sequence[AppRequestGrou
         The groups with full names and each one's named ids deduplicated.
 
     Raises:
-        InvalidRequestError: A name names the app's owners group or repeats, or a
-            named owner or member is unknown.
+        InvalidRequestError: A name names the app's owners group, repeats, or is too
+            long, or a named owner or member is unknown.
         ConflictError: A group with one of the names already exists.
     """
     prefix = AppGroup.prefix_for(app_name)
@@ -96,6 +136,7 @@ async def validate_app_groups(app_name: str, app_groups: Sequence[AppRequestGrou
     validated = []
     for group in app_groups:
         name = group.name if group.name.startswith(prefix) else prefix + group.name
+        require_group_name_fits(name)
         if name.lower() == owners_group_name.lower():
             raise InvalidRequestError(f"{owners_group_name} is created with the app; name its owners on the app")
         if name.lower() in seen:
