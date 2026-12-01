@@ -41,6 +41,7 @@ from api.operations import (
     ModifyGroupType,
     ModifyGroupUsers,
 )
+from api.operations._service_principals import require_role_owns_no_service_principal
 from api.operations.constraints import CheckForReason, CheckForSelfAdd
 from api.pagination import Page, validated
 from api.plugins.app_group_lifecycle import validate_group_plugin_config_or_raise
@@ -321,6 +322,9 @@ async def put_group(
     type_changed = body.type != group.type
     if type_changed and not await is_access_admin(db, current_user_id):
         raise HTTPException(403, "Current user is not an Access admin and not allowed to change group types")
+    # Checked before the rename below commits; ModifyGroupType checks it again.
+    if type_changed and isinstance(group, RoleGroup):
+        await require_role_owns_no_service_principal(group)
 
     new_plugin_data = (
         body.plugin_data if isinstance(body, _AppGroupUpdateBody) and "plugin_data" in fields_set else None
