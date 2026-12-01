@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -12,9 +14,10 @@ from starlette.requests import Request
 
 from api.auth.dependencies import CurrentUserId
 from api.database import DbSession
-from api.models import AccessRequestStatus, App, GroupRequest, OktaUser, Tag
+from api.models import AccessRequestStatus, App, GroupRequest, OktaUser, RoleGroup, Tag
 from api.models.request_reviewers import is_assigned_reviewer
 from api.operations import ApproveGroupRequest, CreateGroupRequest, RejectGroupRequest
+from api.operations._ending_at import KEEP, Keep
 from api.pagination import Page, validated
 from api.plugins.app_group_lifecycle import (
     AppGroupLifecyclePluginFilteringError,
@@ -26,8 +29,10 @@ from api.routers._reviewers import request_reviewers_response
 from api.schemas import (
     CreateGroupRequestBody,
     GroupRequestDetail,
+    OktaUserSummary,
     RequestReviewers,
     ResolveGroupRequestBody,
+    RoleGroupRef,
     SearchGroupRequestQuery,
 )
 from api.schemas.requests_schemas import _AppGroupRequestBody
@@ -46,6 +51,51 @@ def _load_options() -> tuple:
         joinedload(GroupRequest.requester),
         joinedload(GroupRequest.resolver),
     )
+
+
+async def _attach_named_principals(db: DbSession, details: Sequence[GroupRequestDetail]) -> None:
+    """Fill each detail's `named_users` / `named_roles` with two queries for the whole batch."""
+    user_ids = {uid for d in details for uid in d.requested_grants.user_ids + d.resolved_grants.user_ids}
+    role_ids = {rid for d in details for rid in d.requested_grants.role_ids + d.resolved_grants.role_ids}
+    users = (
+        {
+            u.id: OktaUserSummary.model_validate(u, from_attributes=True)
+            for u in (
+                await db.scalars(select(OktaUser).where(OktaUser.id.in_(user_ids)).where(OktaUser.deleted_at.is_(None)))
+            ).all()
+        }
+        if user_ids
+        else {}
+    )
+    roles = (
+        {
+            r.id: RoleGroupRef.model_validate(r, from_attributes=True)
+            for r in (
+                await db.scalars(
+                    select(RoleGroup).where(RoleGroup.id.in_(role_ids)).where(RoleGroup.deleted_at.is_(None))
+                )
+            ).all()
+        }
+        if role_ids
+        else {}
+    )
+    for d in details:
+        wanted_users = dict.fromkeys(d.requested_grants.user_ids + d.resolved_grants.user_ids)
+        wanted_roles = dict.fromkeys(d.requested_grants.role_ids + d.resolved_grants.role_ids)
+        d.named_users = [users[u] for u in wanted_users if u in users]
+        d.named_roles = [roles[r] for r in wanted_roles if r in roles]
+
+
+async def _detail(db: DbSession, gr: GroupRequest) -> GroupRequestDetail:
+    """Serialize a group request with the users and roles it names."""
+    detail = GroupRequestDetail.model_validate(gr, from_attributes=True)
+    await _attach_named_principals(db, [detail])
+    return detail
+
+
+def _ending_at_choice(body: ResolveGroupRequestBody, field: str) -> datetime | None | Keep:
+    """The approver's end date from `body`: a date, None when sent as null (indefinite), or `KEEP` when omitted."""
+    return getattr(body, field) if field in body.model_fields_set else KEEP
 
 
 @router.get("", name="group_requests")
@@ -136,7 +186,9 @@ async def list_group_requests(
             )
         )
 
-    return await apaginate(db, stmt, transformer=validated(GroupRequestDetail))
+    page = await apaginate(db, stmt, transformer=validated(GroupRequestDetail))
+    await _attach_named_principals(db, page.items)
+    return page
 
 
 @router.get("/{group_request_id}", name="group_request_by_id")
@@ -146,7 +198,7 @@ async def get_group_request(group_request_id: str, db: DbSession, current_user_i
     ).first()
     if gr is None:
         raise HTTPException(404, "Not Found")
-    return GroupRequestDetail.model_validate(gr, from_attributes=True)
+    return await _detail(db, gr)
 
 
 @router.get("/{group_request_id}/reviewers", name="group_request_reviewers")
@@ -202,6 +254,24 @@ async def post_group_request(
         if len(tags) != len(body.requested_group_tags):
             raise HTTPException(400, "One or more tags not found")
 
+    # Validate before replacing anything, so a bad retry leaves the pending request alone.
+    create = CreateGroupRequest(
+        requester_user=requester,
+        requested_group_name=body.requested_group_name,
+        requested_group_description=body.requested_group_description or "",
+        requested_group_type=body.requested_group_type,
+        requested_app_id=requested_app_id,
+        requested_group_tags=body.requested_group_tags,
+        requested_ownership_ending_at=body.requested_ownership_ending_at,
+        request_reason=body.request_reason or "",
+        requested_plugin_data=body.requested_plugin_data if isinstance(body, _AppGroupRequestBody) else {},
+        requested_grants=body.requested_grants,
+        requested_membership_ending_at=body.requested_membership_ending_at,
+        access_reason=body.access_reason or "",
+    )
+    if await create.validate() is None:
+        raise HTTPException(400, "Failed to create group request")
+
     # Auto-cancel any prior PENDING request from the same user for the same
     # group name (and same app, for app-group requests). Without this a user
     # clicking "Request" twice produces multiple PENDING rows.
@@ -227,17 +297,7 @@ async def post_group_request(
     # splits 400/500 by whether the plugin id is merely unknown. Same handling as the
     # PUT/approve path below.
     try:
-        gr = await CreateGroupRequest(
-            requester_user=requester,
-            requested_group_name=body.requested_group_name,
-            requested_group_description=body.requested_group_description or "",
-            requested_group_type=body.requested_group_type,
-            requested_app_id=requested_app_id,
-            requested_group_tags=body.requested_group_tags,
-            requested_ownership_ending_at=body.requested_ownership_ending_at,
-            request_reason=body.request_reason or "",
-            requested_plugin_data=body.requested_plugin_data if isinstance(body, _AppGroupRequestBody) else {},
-        ).execute()
+        gr = await create.execute()
     except ValueError as e:
         raise HTTPException(400, f"Failed to create group request: {e}") from e
     except AppGroupLifecyclePluginFilteringError as e:
@@ -251,7 +311,8 @@ async def post_group_request(
     refreshed = (
         await db.scalars(select(GroupRequest).options(*_load_options()).where(GroupRequest.id == gr_id))
     ).first()
-    return GroupRequestDetail.model_validate(refreshed, from_attributes=True)
+    assert refreshed is not None
+    return await _detail(db, refreshed)
 
 
 @router.put("/{group_request_id}", name="group_request_by_id_put")
@@ -306,8 +367,6 @@ async def put_group_request(
         gr.resolved_app_id = body.resolved_app_id
     if body.resolved_group_tags is not None:
         gr.resolved_group_tags = body.resolved_group_tags
-    if body.resolved_ownership_ending_at is not None:
-        gr.resolved_ownership_ending_at = body.resolved_ownership_ending_at
     if body.resolved_plugin_data is not None:
         gr.resolved_plugin_data = body.resolved_plugin_data
 
@@ -320,6 +379,10 @@ async def put_group_request(
                 group_request=gr,
                 approver_user=current_user_id,
                 approval_reason=resolution_reason,
+                grants=body.resolved_grants,
+                access_reason=body.access_reason,
+                ownership_ending_at=_ending_at_choice(body, "resolved_ownership_ending_at"),
+                membership_ending_at_choice=_ending_at_choice(body, "resolved_membership_ending_at"),
             ).execute()
         # Approval re-validates the resolved plugin config: a ValueError means the
         # config no longer passes, while a filtering error means the app's plugin id is
@@ -341,4 +404,5 @@ async def put_group_request(
     refreshed = (
         await db.scalars(select(GroupRequest).options(*_load_options()).where(GroupRequest.id == group_request_id))
     ).first()
-    return GroupRequestDetail.model_validate(refreshed, from_attributes=True)
+    assert refreshed is not None
+    return await _detail(db, refreshed)
