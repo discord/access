@@ -38,6 +38,9 @@ def upgrade():
         batch_op.add_column(sa.Column("requested_membership_ending_at", sa.DateTime(), nullable=True))
         batch_op.add_column(sa.Column("resolved_membership_ending_at", sa.DateTime(), nullable=True))
         batch_op.add_column(sa.Column("access_reason", sa.Unicode(length=1024), server_default="", nullable=False))
+        batch_op.add_column(
+            sa.Column("resolved_access_reason", sa.Unicode(length=1024), server_default="", nullable=False)
+        )
 
     group_request = sa.table(
         "group_request",
@@ -69,6 +72,7 @@ def upgrade():
 
 def downgrade():
     with op.batch_alter_table("group_request", schema=None) as batch_op:
+        batch_op.drop_column("resolved_access_reason")
         batch_op.drop_column("access_reason")
         batch_op.drop_column("resolved_membership_ending_at")
         batch_op.drop_column("requested_membership_ending_at")

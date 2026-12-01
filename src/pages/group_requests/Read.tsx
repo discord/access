@@ -576,6 +576,17 @@ export default function ReadGroupRequest() {
             },
           ]
         : []),
+      ...(groupRequest.access_reason || groupRequest.resolved_access_reason
+        ? [
+            {
+              kind: 'text' as const,
+              label: 'Access Justification',
+              value: groupRequest.resolved_access_reason || 'None given',
+              changed: (groupRequest.resolved_access_reason ?? '') !== (groupRequest.access_reason ?? ''),
+              from: groupRequest.access_reason || 'None given',
+            },
+          ]
+        : []),
       {
         kind: 'tags',
         label: 'Tags',

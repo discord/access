@@ -288,11 +288,8 @@ class ApproveGroupRequest:
         # A request making only its requester the owner records the request reason, as
         # it always has; any other grant records the request's access justification.
         requester_only = grants == NamedGrants(owner_user_ids=[group_request.requester_user_id])
-        created_reason = (
-            f"Group request approved: {group_request.request_reason}"
-            if requester_only
-            else (self.access_reason if self.access_reason is not None else group_request.access_reason)
-        )
+        access_reason = self.access_reason if self.access_reason is not None else group_request.access_reason
+        created_reason = f"Group request approved: {group_request.request_reason}" if requester_only else access_reason
 
         # Check the grants against the new group's self-add and reason constraints
         # before anything is created, with the same checks each grant runs. App-owner
@@ -441,6 +438,7 @@ class ApproveGroupRequest:
         group_request.resolved_ownership_ending_at = coalesced_ownership_ending_at
         group_request.resolved_membership_ending_at = coalesced_membership_ending_at
         group_request.resolved_grants = outcome.granted
+        group_request.resolved_access_reason = access_reason
 
         group_request.status = AccessRequestStatus.APPROVED
         group_request.resolved_at = func.now()

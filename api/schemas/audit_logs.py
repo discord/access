@@ -213,6 +213,7 @@ class _AuditGroupRequestRef(BaseModel):
     resolved_ownership_ending_at: datetime | None = None
     resolved_grants: NamedGrants | None = None
     resolved_membership_ending_at: datetime | None = None
+    resolved_access_reason: str | None = None
     resolution_reason: str | None = None
 
 
@@ -360,6 +361,7 @@ def _as_group_request_ref(v: Any) -> Any:
         "resolved_ownership_ending_at",
         "resolved_grants",
         "resolved_membership_ending_at",
+        "resolved_access_reason",
         "resolution_reason",
     )
 

@@ -741,7 +741,9 @@ async def test_request_saved_without_owners_makes_its_requester_the_owner(db: Db
     assert set((await _grants(db, gr.approved_group_id))["owner_users"]) == {requester_id}
 
 
-async def test_approver_supplies_the_justification_added_grants_need(db: Db, client: AsyncClient) -> None:
+async def test_approver_supplies_the_justification_added_grants_need(
+    db: Db, client: AsyncClient, caplog: pytest.LogCaptureFixture
+) -> None:
     tag = await TagFactory.create_async(constraints={Tag.REQUIRE_MEMBER_REASON_CONSTRAINT_KEY: True})
     member = await OktaUserFactory.create_async()
     requester = await OktaUserFactory.create_async()
@@ -765,8 +767,17 @@ async def test_approver_supplies_the_justification_added_grants_need(db: Db, cli
     assert rep.status_code == 400
     assert "access justification" in rep.json()["detail"]
 
-    rep = await client.put(f"{GR_URL}/{gr_id}", json={**body, "access_reason": "Joins the on-call rotation"})
+    with caplog.at_level(logging.INFO, logger="access.audit"):
+        rep = await client.put(f"{GR_URL}/{gr_id}", json={**body, "access_reason": "Joins the on-call rotation"})
     assert rep.status_code == 200, rep.text
+    assert rep.json()["access_reason"] == ""
+    assert rep.json()["resolved_access_reason"] == "Joins the on-call rotation"
+    entry = next(
+        json.loads(r.getMessage())
+        for r in caplog.records
+        if r.name == "access.audit" and json.loads(r.getMessage())["event_type"] == "GROUP_REQUEST_APPROVE"
+    )
+    assert entry["group_request"]["resolved_access_reason"] == "Joins the on-call rotation"
     membership = (
         await db.session.scalars(
             select(OktaUserGroupMember)

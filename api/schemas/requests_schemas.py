@@ -364,6 +364,7 @@ class GroupRequestDetail(BaseModel):
     # The owners and members the approval granted; empty until approved.
     resolved_grants: NamedGrants = Field(default_factory=NamedGrants)
     resolved_membership_ending_at: FlexibleDatetime | None = None
+    resolved_access_reason: str = ""
     resolution_reason: str | None = ""
     resolved_at: FlexibleDatetime | None = None
     approved_group_id: str | None = None
