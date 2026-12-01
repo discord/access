@@ -294,6 +294,28 @@ async def test_service_principal_must_name_an_owner(db: Db, client: AsyncClient,
     assert (await client.put(f"{AR_URL}/{other.id}", json={"approved": True})).status_code == 403
 
 
+async def test_plugins_can_read_a_service_principal_requesters_owners(
+    db: Db, client: AsyncClient, mock_user: Any, mocker: MockerFixture, notifications: dict[str, Any]
+) -> None:
+    sp_id, owner_id = await _principal(db)
+    mock_user(sp_id)
+    seen: list[str] = []
+
+    def read_owners(*_: Any, **kwargs: Any) -> list[ConditionalAccessResponse]:
+        seen.extend(o.active_user.id for o in kwargs["requester"].owners)
+        return []
+
+    mocker.patch("api.operations.create_app_request.evaluate_conditional_access", side_effect=read_owners)
+    notifications["created"].side_effect = read_owners
+
+    rep = await client.post(
+        AR_URL, json={"requested_app_name": "Owned", "requested_owners_group": {"owner_user_ids": [owner_id]}}
+    )
+    assert rep.status_code == 201, rep.text
+    assert notifications["created"].call_count == 1
+    assert seen == [owner_id, owner_id]
+
+
 @pytest.mark.parametrize("approved", [True, False])
 async def test_conditional_access_decides_service_principal_request(
     db: Db, mocker: MockerFixture, notifications: dict[str, Any], approved: bool

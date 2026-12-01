@@ -23,7 +23,7 @@ from api.operations._app_requests import (
 )
 from api.operations._conditional_access import apply_conditional_access, current_status
 from api.operations._fan_out import defer_notification
-from api.operations._requesters import load_active_requester, split_requester
+from api.operations._requesters import load_active_requester, requester_graph, split_requester
 from api.operations._service_principals import audit_ref
 from api.operations.approve_app_request import ApproveAppRequest
 from api.operations.reject_app_request import RejectAppRequest
@@ -221,7 +221,7 @@ class CreateAppRequest:
         await defer_notification(
             db.session,
             NotificationHook.ACCESS_APP_REQUEST_CREATED,
-            detach=[app_request, requester, *approvers],
+            detach=[app_request, *requester_graph(requester), *approvers],
             app_request=app_request,
             requester=requester,
             approvers=approvers,
