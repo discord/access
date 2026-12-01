@@ -47,6 +47,8 @@ from api.models import (
 ServicePrincipal: Any = getattr(_models, "ServicePrincipal", None)
 ServicePrincipalOwner: Any = getattr(_models, "ServicePrincipalOwner", None)
 ServicePrincipalProvider: Any = getattr(_models, "ServicePrincipalProvider", None)
+AppRequest: Any = getattr(_models, "AppRequest", None)
+NamedGrants: Any = getattr(_models, "NamedGrants", None)
 
 FIXTURES = json.loads((Path(__file__).parent / "fixtures.json").read_text())
 DAY = timedelta(days=1)
@@ -97,131 +99,164 @@ def _rows(anchor: datetime) -> list[Any]:
     )
     app_tag = AppTagMap(id=1, tag_id=tags["sox"], app_id=apps["wiki"], **stamps())
 
-    return [
-        user("admin", "Ada", "Admin", "Access Administrator", email=FIXTURES["adminEmail"]),
-        user("owner", "Grace", "Owner", "Engineering Manager"),
-        user("member", "Linus", "Member", "Software Engineer"),
-        user("requester", "Margaret", "Requester", "Data Analyst"),
-        App(id=apps["access"], name=access_name, description=f"The {access_name} Portal", **stamps()),
-        App(id=apps["wiki"], name="Wiki", description="The team wiki", **stamps()),
-        Tag(
-            id=tags["sox"],
-            name="SOX",
-            description="Quarterly-reviewed access",
-            enabled=True,
-            constraints={
-                Tag.MEMBER_TIME_LIMIT_CONSTRAINT_KEY: 90 * 24 * 60 * 60,
-                Tag.REQUIRE_MEMBER_REASON_CONSTRAINT_KEY: True,
-            },
-            **stamps(),
-        ),
-        AppGroup(
-            id=groups["accessOwners"],
-            name=f"{prefix}{access_name}{sep}{owners_suffix}",
-            description=f"Owners of the {access_name} application",
-            app_id=apps["access"],
-            is_owner=True,
-            **stamps(),
-        ),
-        AppGroup(
-            id=groups["wikiOwners"],
-            name=f"{prefix}Wiki{sep}{owners_suffix}",
-            description="Owners of the Wiki application",
-            app_id=apps["wiki"],
-            is_owner=True,
-            **stamps(),
-        ),
-        AppGroup(
-            id=groups["wikiEditors"],
-            name=f"{prefix}Wiki{sep}Editors",
-            description="Can edit every wiki page",
-            app_id=apps["wiki"],
-            is_owner=False,
-            **stamps(),
-        ),
-        OktaGroup(
-            id=groups["engineering"],
-            type="okta_group",
-            name="Engineering",
-            description="Everyone in engineering",
-            **stamps(),
-        ),
-        RoleGroup(
-            id=groups["role"],
-            name=f"{RoleGroup.ROLE_GROUP_NAME_PREFIX}Software-Engineer",
-            description="Software engineers",
-            **stamps(),
-        ),
-        app_tag,
-        OktaGroupTagMap(id=1, tag_id=tags["sox"], group_id=groups["wikiOwners"], app_tag_map_id=1, **stamps()),
-        OktaGroupTagMap(id=2, tag_id=tags["sox"], group_id=groups["wikiEditors"], app_tag_map_id=1, **stamps()),
-        role_map,
-        # The admin's membership in the Access owners group is what makes them an Access admin.
-        member("admin", "accessOwners", created_actor_id=None),
-        member("owner", "wikiOwners"),
-        member("owner", "engineering", is_owner=True),
-        member("owner", "role", is_owner=True),
-        member("member", "engineering", ended_at=anchor + 5 * DAY, created_reason="Onboarding project"),
-        member("member", "role"),
-        member("requester", "role", at=anchor - 20 * DAY),
-        member("requester", "engineering", ended_at=anchor - 3 * DAY, ended_actor_id=users["owner"]),
-        # Memberships the role grants through its mapping to the wiki editors group.
-        member("member", "wikiEditors", role_group_map_id=1, ended_at=anchor + 10 * DAY),
-        member("requester", "wikiEditors", role_group_map_id=1, ended_at=anchor + 10 * DAY),
-        AccessRequest(
-            id=requests["access"],
-            status=AccessRequestStatus.PENDING,
-            requester_user_id=users["requester"],
-            requested_group_id=groups["engineering"],
-            request_ownership=False,
-            request_reason="Need to read the deploy dashboards",
-            request_ending_at=anchor + 30 * DAY,
-            **stamps(anchor - 2 * DAY),
-        ),
-        RoleRequest(
-            id=requests["role"],
-            status=AccessRequestStatus.PENDING,
-            requester_user_id=users["owner"],
-            requester_role_id=groups["role"],
-            requested_group_id=groups["engineering"],
-            request_ownership=False,
-            request_reason="Every software engineer belongs in Engineering",
-            request_ending_at=None,
-            **stamps(anchor - 1 * DAY),
-        ),
-        GroupRequest(
-            id=requests["group"],
-            status=AccessRequestStatus.PENDING,
-            requester_user_id=users["requester"],
-            requested_group_name="Data-Platform",
-            requested_group_description="Analysts working on the data platform",
-            requested_group_type="okta_group",
-            requested_group_tags=[],
-            request_reason="A home for data platform access",
-            **stamps(anchor - 1 * DAY),
-        ),
-    ] + (
+    return (
         [
-            ServicePrincipal(
-                id=service_principals["deploy"],
-                display_name="Deploy bot",
-                description="Ships releases and cleans up the groups it creates",
-                provider=ServicePrincipalProvider.CLOUDFLARE,
-                subject="vd0000000000000000000000000000001.access",
-                **stamps(anchor - 10 * DAY),
+            user("admin", "Ada", "Admin", "Access Administrator", email=FIXTURES["adminEmail"]),
+            user("owner", "Grace", "Owner", "Engineering Manager"),
+            user("member", "Linus", "Member", "Software Engineer"),
+            user("requester", "Margaret", "Requester", "Data Analyst"),
+            App(id=apps["access"], name=access_name, description=f"The {access_name} Portal", **stamps()),
+            App(id=apps["wiki"], name="Wiki", description="The team wiki", **stamps()),
+            Tag(
+                id=tags["sox"],
+                name="SOX",
+                description="Quarterly-reviewed access",
+                enabled=True,
+                constraints={
+                    Tag.MEMBER_TIME_LIMIT_CONSTRAINT_KEY: 90 * 24 * 60 * 60,
+                    Tag.REQUIRE_MEMBER_REASON_CONSTRAINT_KEY: True,
+                },
+                **stamps(),
             ),
-            ServicePrincipalOwner(
-                id=1, service_principal_id=service_principals["deploy"], user_id=users["owner"], created_at=created
+            AppGroup(
+                id=groups["accessOwners"],
+                name=f"{prefix}{access_name}{sep}{owners_suffix}",
+                description=f"Owners of the {access_name} application",
+                app_id=apps["access"],
+                is_owner=True,
+                **stamps(),
             ),
-            ServicePrincipalOwner(
-                id=2,
-                service_principal_id=service_principals["deploy"],
-                role_group_id=groups["role"],
-                created_at=created,
+            AppGroup(
+                id=groups["wikiOwners"],
+                name=f"{prefix}Wiki{sep}{owners_suffix}",
+                description="Owners of the Wiki application",
+                app_id=apps["wiki"],
+                is_owner=True,
+                **stamps(),
+            ),
+            AppGroup(
+                id=groups["wikiEditors"],
+                name=f"{prefix}Wiki{sep}Editors",
+                description="Can edit every wiki page",
+                app_id=apps["wiki"],
+                is_owner=False,
+                **stamps(),
+            ),
+            OktaGroup(
+                id=groups["engineering"],
+                type="okta_group",
+                name="Engineering",
+                description="Everyone in engineering",
+                **stamps(),
+            ),
+            RoleGroup(
+                id=groups["role"],
+                name=f"{RoleGroup.ROLE_GROUP_NAME_PREFIX}Software-Engineer",
+                description="Software engineers",
+                **stamps(),
+            ),
+            app_tag,
+            OktaGroupTagMap(id=1, tag_id=tags["sox"], group_id=groups["wikiOwners"], app_tag_map_id=1, **stamps()),
+            OktaGroupTagMap(id=2, tag_id=tags["sox"], group_id=groups["wikiEditors"], app_tag_map_id=1, **stamps()),
+            role_map,
+            # The admin's membership in the Access owners group is what makes them an Access admin.
+            member("admin", "accessOwners", created_actor_id=None),
+            member("owner", "wikiOwners"),
+            member("owner", "engineering", is_owner=True),
+            member("owner", "role", is_owner=True),
+            member("member", "engineering", ended_at=anchor + 5 * DAY, created_reason="Onboarding project"),
+            member("member", "role"),
+            member("requester", "role", at=anchor - 20 * DAY),
+            member("requester", "engineering", ended_at=anchor - 3 * DAY, ended_actor_id=users["owner"]),
+            # Memberships the role grants through its mapping to the wiki editors group.
+            member("member", "wikiEditors", role_group_map_id=1, ended_at=anchor + 10 * DAY),
+            member("requester", "wikiEditors", role_group_map_id=1, ended_at=anchor + 10 * DAY),
+            AccessRequest(
+                id=requests["access"],
+                status=AccessRequestStatus.PENDING,
+                requester_user_id=users["requester"],
+                requested_group_id=groups["engineering"],
+                request_ownership=False,
+                request_reason="Need to read the deploy dashboards",
+                request_ending_at=anchor + 30 * DAY,
+                **stamps(anchor - 2 * DAY),
+            ),
+            RoleRequest(
+                id=requests["role"],
+                status=AccessRequestStatus.PENDING,
+                requester_user_id=users["owner"],
+                requester_role_id=groups["role"],
+                requested_group_id=groups["engineering"],
+                request_ownership=False,
+                request_reason="Every software engineer belongs in Engineering",
+                request_ending_at=None,
+                **stamps(anchor - 1 * DAY),
+            ),
+            GroupRequest(
+                id=requests["group"],
+                status=AccessRequestStatus.PENDING,
+                requester_user_id=users["requester"],
+                requested_group_name="Data-Platform",
+                requested_group_description="Analysts working on the data platform",
+                requested_group_type="okta_group",
+                requested_group_tags=[],
+                request_reason="A home for data platform access",
+                **stamps(anchor - 1 * DAY),
             ),
         ]
-        if ServicePrincipal is not None
-        else []
+        + (
+            [
+                ServicePrincipal(
+                    id=service_principals["deploy"],
+                    display_name="Deploy bot",
+                    description="Ships releases and cleans up the groups it creates",
+                    provider=ServicePrincipalProvider.CLOUDFLARE,
+                    subject="vd0000000000000000000000000000001.access",
+                    **stamps(anchor - 10 * DAY),
+                ),
+                ServicePrincipalOwner(
+                    id=1, service_principal_id=service_principals["deploy"], user_id=users["owner"], created_at=created
+                ),
+                ServicePrincipalOwner(
+                    id=2,
+                    service_principal_id=service_principals["deploy"],
+                    role_group_id=groups["role"],
+                    created_at=created,
+                ),
+            ]
+            if ServicePrincipal is not None
+            else []
+        )
+        + (
+            [
+                AppRequest(
+                    id=requests["app"],
+                    status=AccessRequestStatus.PENDING,
+                    requester_user_id=users["requester"],
+                    requested_app_name="Insights",
+                    requested_app_description="Self-serve analytics dashboards",
+                    requested_owners_group=NamedGrants(owner_user_ids=[users["requester"], users["owner"]]),
+                    requested_app_groups=[
+                        {
+                            "name": "App-Insights-Editors",
+                            "description": "Build and publish dashboards",
+                            "grants": {
+                                "owner_user_ids": [],
+                                "owner_role_ids": [],
+                                "member_user_ids": [users["member"]],
+                                "member_role_ids": [],
+                            },
+                        }
+                    ],
+                    requested_membership_ending_at=anchor + 30 * DAY,
+                    request_reason="The analytics team is launching self-serve dashboards",
+                    access_reason="Linus builds the first dashboards",
+                    **stamps(anchor - 1 * DAY),
+                )
+            ]
+            if AppRequest is not None
+            else []
+        )
     )
 
 

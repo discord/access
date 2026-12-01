@@ -160,6 +160,14 @@ export default function ReadAppRequest() {
 
   const appRequest: AppRequestDetail = data ?? ({} as AppRequestDetail);
 
+  // Seeded from the request so a requested end date with no matching duration shows its custom date.
+  const [untilSeededFor, setUntilSeededFor] = React.useState<string | null>(null);
+  if (data != null && untilSeededFor !== data.id) {
+    setUntilSeededFor(data.id);
+    setOwnershipUntil(untilIdFor(data.requested_ownership_ending_at, data.created_at));
+    setMembershipUntil(untilIdFor(data.requested_membership_ending_at, data.created_at));
+  }
+
   const ownRequest = appRequest.requester != null && appRequest.requester.id == currentUser.id;
   const canApprove = data != null && canApproveAppRequest(currentUser, appRequest);
   const canResolve = canApprove || ownRequest;

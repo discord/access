@@ -3,6 +3,8 @@ import {describe, it, expect, vi, beforeEach} from 'vitest';
 import {render, screen, waitFor} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
+import {AdapterDayjs} from '@mui/x-date-pickers/AdapterDayjs';
+import {LocalizationProvider} from '@mui/x-date-pickers/LocalizationProvider';
 
 import {AppRequestByIdPutVariables} from '../../api/apiComponents';
 import {AppRequestDetail, OktaUserDetail} from '../../api/apiSchemas';
@@ -98,7 +100,9 @@ import ReadAppRequest from './Read';
 const renderPage = () =>
   render(
     <QueryClientProvider client={new QueryClient({defaultOptions: {queries: {retry: false}}})}>
-      <ReadAppRequest />
+      <LocalizationProvider dateAdapter={AdapterDayjs}>
+        <ReadAppRequest />
+      </LocalizationProvider>
     </QueryClientProvider>,
   );
 
@@ -259,6 +263,15 @@ describe('an Access admin reviewing a pending request', () => {
     await waitFor(() => expect(resolveMutate).toHaveBeenCalledTimes(1));
     const endingAt = resolveMutate.mock.calls[0][0].body?.resolved_ownership_ending_at;
     expect(new Date(endingAt ?? '').getTime()).toBeGreaterThan(Date.now() + 89 * 86400 * 1000);
+  });
+
+  it('shows the requested date when it matches no duration', async () => {
+    // 75 days after the request was filed, which no duration option offers.
+    appRequest = {...PENDING_REQUEST, requested_ownership_ending_at: '2026-11-15T00:00:00Z'};
+    renderPage();
+
+    expect(screen.getByRole('combobox', {name: /Ownership Ending At/})).toHaveTextContent('Custom');
+    expect((await screen.findAllByLabelText(/^Custom End Date/)).length).toBeGreaterThan(0);
   });
 
   it('sends nothing when the request asked for indefinite ownership and it is kept', async () => {
