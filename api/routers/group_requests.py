@@ -254,6 +254,24 @@ async def post_group_request(
         if len(tags) != len(body.requested_group_tags):
             raise HTTPException(400, "One or more tags not found")
 
+    # Validate before replacing anything, so a bad retry leaves the pending request alone.
+    create = CreateGroupRequest(
+        requester_user=requester,
+        requested_group_name=body.requested_group_name,
+        requested_group_description=body.requested_group_description or "",
+        requested_group_type=body.requested_group_type,
+        requested_app_id=requested_app_id,
+        requested_group_tags=body.requested_group_tags,
+        requested_ownership_ending_at=body.requested_ownership_ending_at,
+        request_reason=body.request_reason or "",
+        requested_plugin_data=body.requested_plugin_data if isinstance(body, _AppGroupRequestBody) else {},
+        requested_grants=body.requested_grants,
+        requested_membership_ending_at=body.requested_membership_ending_at,
+        access_reason=body.access_reason or "",
+    )
+    if await create.validate() is None:
+        raise HTTPException(400, "Failed to create group request")
+
     # Auto-cancel any prior PENDING request from the same user for the same
     # group name (and same app, for app-group requests). Without this a user
     # clicking "Request" twice produces multiple PENDING rows.
@@ -279,20 +297,7 @@ async def post_group_request(
     # splits 400/500 by whether the plugin id is merely unknown. Same handling as the
     # PUT/approve path below.
     try:
-        gr = await CreateGroupRequest(
-            requester_user=requester,
-            requested_group_name=body.requested_group_name,
-            requested_group_description=body.requested_group_description or "",
-            requested_group_type=body.requested_group_type,
-            requested_app_id=requested_app_id,
-            requested_group_tags=body.requested_group_tags,
-            requested_ownership_ending_at=body.requested_ownership_ending_at,
-            request_reason=body.request_reason or "",
-            requested_plugin_data=body.requested_plugin_data if isinstance(body, _AppGroupRequestBody) else {},
-            requested_grants=body.requested_grants,
-            requested_membership_ending_at=body.requested_membership_ending_at,
-            access_reason=body.access_reason or "",
-        ).execute()
+        gr = await create.execute()
     except ValueError as e:
         raise HTTPException(400, f"Failed to create group request: {e}") from e
     except AppGroupLifecyclePluginFilteringError as e:

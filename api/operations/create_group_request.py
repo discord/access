@@ -1,6 +1,7 @@
 import logging
 import secrets
 import string
+from dataclasses import dataclass
 from datetime import datetime
 
 from sqlalchemy import select
@@ -31,6 +32,23 @@ from api.plugins import ConditionalAccessHook, NotificationHook, evaluate_condit
 from api.schemas import AuditLogSchema, EventType
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class ValidGroupRequest:
+    """What `CreateGroupRequest.validate` loaded and checked.
+
+    Attributes:
+        requester: The requesting user.
+        app: The requested app, for an app group.
+        tags: The requested tags.
+        grants: The owners and members to grant, owners defaulted to the requester.
+    """
+
+    requester: OktaUser
+    app: App | None
+    tags: list[Tag]
+    grants: NamedGrants
 
 
 class CreateGroupRequest:
@@ -66,7 +84,20 @@ class CreateGroupRequest:
         self.requested_membership_ending_at = requested_membership_ending_at
         self.access_reason = access_reason
 
-    async def execute(self) -> GroupRequest | None:
+    async def validate(self) -> ValidGroupRequest | None:
+        """Check the request without creating it, so a caller can do so before acting on it.
+
+        A caller that replaces the requester's earlier pending request calls this first, so a
+        request that would fail leaves the earlier one pending.
+
+        Returns:
+            What the check loaded, or None for a request that can't be created as named.
+
+        Raises:
+            ConflictError: The group name is taken.
+            InvalidRequestError: A named owner or member is unknown, a role names roles, or
+                the new group's tags require an access justification the request lacks.
+        """
         requester = await db.session.get(OktaUser, self.requester_user_id)
         assert requester is not None
 
@@ -153,6 +184,14 @@ class CreateGroupRequest:
                 app_id=app.id if app else None,
             )
             await require_access_reason(candidate, grants, self.access_reason)
+
+        return ValidGroupRequest(requester=requester, app=app, tags=tags, grants=grants)
+
+    async def execute(self) -> GroupRequest | None:
+        valid = await self.validate()
+        if valid is None:
+            return None
+        requester, app, tags, grants = valid.requester, valid.app, valid.tags, valid.grants
 
         # Apply tag ownership time constraints to requested_ownership_ending_at
         # Ensures that if tags have ownership time limits, they are enforced
