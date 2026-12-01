@@ -19,7 +19,6 @@ from api.models import (
     AppGroup,
     AppRequest,
     NamedGrants,
-    OktaGroup,
     OktaUser,
     OktaUserGroupMember,
     RoleGroupMap,
@@ -421,10 +420,6 @@ async def test_groups_created_for_a_service_principal_record_it(
     db: Db, mocker: MockerFixture, notifications: dict[str, Any]
 ) -> None:
     sp_id, owner_id = await _principal(db)
-    mocker.patch.object(okta, "update_group")
-    # An existing owners group without owners is absorbed, not created.
-    absorbed = await OktaGroupFactory.create_async(name="App-Svc-Owners")
-    absorbed_id = absorbed.id
     mocker.patch(
         "api.operations.create_app_request.evaluate_conditional_access",
         return_value=[ConditionalAccessResponse(approved=True, reason="rule")],
@@ -447,11 +442,8 @@ async def test_groups_created_for_a_service_principal_record_it(
         g.name: g.created_by_service_principal_id
         for g in (await db.session.scalars(select(AppGroup).where(AppGroup.app_id == ar.approved_app_id))).all()
     }
-    assert created["App-Svc-Owners"] is None
+    assert created["App-Svc-Owners"] == sp_id
     assert created["App-Svc-Deployers"] == sp_id
-    absorbed_group = await db.session.get(OktaGroup, absorbed_id)
-    assert absorbed_group is not None
-    assert absorbed_group.created_by_service_principal_id is None
 
 
 async def test_service_principal_withdrawal_and_deletion(db: Db, client: AsyncClient, mock_user: Any) -> None:
@@ -704,6 +696,20 @@ async def test_a_request_cannot_take_over_groups_with_its_prefix(db: Db, client:
 
     with pytest.raises(ConflictError, match="App-Absorbing-Secrets"):
         await CreateAppRequest(requester=requester, requested_app_name="Absorbing").execute()
+
+
+async def test_a_request_cannot_adopt_a_group_named_like_its_owners_group(db: Db) -> None:
+    requester = (await OktaUserFactory.create_async()).id
+    # Another app's ownerless group, which an app named "Foo-Billing" would take as its owners group.
+    foo_id = (await AppFactory.create_async(name="Foo")).id
+    await AppGroupFactory.create_async(name="App-Foo-Billing-Owners", app_id=foo_id, is_owner=False)
+    with pytest.raises(ConflictError, match="App-Foo-Billing-Owners"):
+        await CreateAppRequest(requester=requester, requested_app_name="Foo-Billing").execute()
+
+    # A plain ownerless group of that name, whose members would become the app's owners.
+    await OktaGroupFactory.create_async(name="App-Ledger-Owners")
+    with pytest.raises(ConflictError, match="App-Ledger-Owners"):
+        await CreateAppRequest(requester=requester, requested_app_name="Ledger").execute()
 
 
 async def test_group_names_must_fit_once_prefixed(db: Db) -> None:

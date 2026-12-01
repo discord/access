@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from api.exceptions import ConflictError, InvalidRequestError
 from api.extensions import db
@@ -13,7 +13,6 @@ from api.models.okta_group import is_group_name_taken
 from api.operations._active_ids import require_active_ids
 from api.operations.approve_group_request import require_access_reason
 from api.operations.constraints import prospective_group
-from api.operations.create_app import owner_group_conflict
 from api.schemas.app_requests import AppRequestGroup
 
 # The width of `OktaGroup.name`.
@@ -36,18 +35,18 @@ def require_group_name_fits(name: str) -> None:
 async def ensure_app_name_available(app_name: str) -> None:
     """Check that an app named `app_name` can be created by request.
 
-    Creating an app makes every other existing group named with its prefix one of
-    its app groups, managed by the app's owners. A request is refused when there
-    are any, so it can't hand its owners groups the approver never saw; an Access
-    admin can create such an app directly.
+    Creating an app adopts an existing group named like its owners group, of any
+    type, as its owners group, and makes every other existing non-app group named
+    with its prefix one of its app groups, managed by the app's owners. A request
+    is refused when there are any, so it can't hand its owners groups or members
+    the approver never saw; an Access admin can create such an app directly.
 
     Args:
         app_name: The requested app name.
 
     Raises:
         InvalidRequestError: The app's owners group name is too long.
-        ConflictError: An app has the name, its owners group already exists with
-            owners, or other groups already carry its prefix.
+        ConflictError: An app has the name, or the app would adopt existing groups.
     """
     owners_group_name = AppGroup.owners_group_name_for(app_name)
     require_group_name_fits(owners_group_name)
@@ -58,15 +57,16 @@ async def ensure_app_name_available(app_name: str) -> None:
     ).first()
     if existing is not None:
         raise ConflictError(f"An app named '{app_name}' already exists.")
-    conflict = await owner_group_conflict(app_name)
-    if conflict is not None:
-        raise ConflictError(conflict)
     absorbed = (
         await db.session.scalars(
             select(OktaGroup.name)
             .where(OktaGroup.name.istartswith(AppGroup.prefix_for(app_name), autoescape=True))
-            .where(func.lower(OktaGroup.name) != func.lower(owners_group_name))
-            .where(OktaGroup.type != AppGroup.__mapper_args__["polymorphic_identity"])
+            .where(
+                or_(
+                    func.lower(OktaGroup.name) == func.lower(owners_group_name),
+                    OktaGroup.type != AppGroup.__mapper_args__["polymorphic_identity"],
+                )
+            )
             .where(OktaGroup.deleted_at.is_(None))
             .order_by(OktaGroup.name)
         )
