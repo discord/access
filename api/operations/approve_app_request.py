@@ -6,7 +6,7 @@ from sqlalchemy import func, select
 from api.context import get_request_context
 from api.exceptions import ConflictError, InvalidRequestError, ResourceGoneError
 from api.extensions import db
-from api.models import AccessRequestStatus, App, AppGroup, AppRequest, NamedGrants, OktaGroup, OktaUser, RoleGroup, Tag
+from api.models import AccessRequestStatus, App, AppGroup, AppRequest, NamedGrants, OktaUser, RoleGroup, Tag
 from api.models.app_group import get_access_owners
 from api.models.request_reviewers import get_assigned_reviewers
 from api.models.tag import coalesce_ended_at
@@ -194,20 +194,6 @@ class ApproveAppRequest:
             app_request.requested_app_name, app_request.requested_app_tags, owners_group, app_groups, created_reason
         )
 
-        # Creating the app absorbs any existing groups already carrying its prefix;
-        # only the groups it creates are credited to the requesting service principal.
-        preexisting_group_ids = set(
-            (
-                await db.session.scalars(
-                    select(OktaGroup.id)
-                    .where(
-                        OktaGroup.name.istartswith(AppGroup.prefix_for(app_request.requested_app_name), autoescape=True)
-                    )
-                    .where(OktaGroup.deleted_at.is_(None))
-                )
-            ).all()
-        )
-
         approver_id = approver.id if approver else None
         approver_email = approver.email if approver else None
         additional_app_groups: list[GroupDict] = [
@@ -240,10 +226,10 @@ class ApproveAppRequest:
         }
         owners_group_id = next(g for g in app_groups_by_name.values() if g.is_owner).id
         group_ids = {group.name: app_groups_by_name[group.name.lower()].id for group in app_groups}
+        # The checks above leave no existing group for the app to absorb, so it created every one of its groups.
         if app_request.requester_service_principal_id is not None:
             for created in app_groups_by_name.values():
-                if created.id not in preexisting_group_ids:
-                    created.created_by_service_principal_id = app_request.requester_service_principal_id
+                created.created_by_service_principal_id = app_request.requester_service_principal_id
             await db.session.commit()
 
         grant_options = {
