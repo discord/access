@@ -187,9 +187,14 @@ async def reject_pending_deletion_requests(
     for deletion_request in await pending_deletion_requests(targets(group_id=group_id, app_id=app_id)):
         if deletion_request.id == except_id:
             continue
-        await RejectDeletionRequest(
-            deletion_request=deletion_request.id,
-            rejection_reason=reason,
-            closed_by_user_id=closed_by_user_id,
-            assigned_reviewers=(assigned_reviewers or {}).get(deletion_request.id),
-        ).execute()
+        try:
+            await RejectDeletionRequest(
+                deletion_request=deletion_request.id,
+                rejection_reason=reason,
+                closed_by_user_id=closed_by_user_id,
+                assigned_reviewers=(assigned_reviewers or {}).get(deletion_request.id),
+            ).execute()
+        except ConflictError:
+            # Resolved since it was listed, so there is nothing left to close, and the
+            # change that ran this sweep has already been committed.
+            continue

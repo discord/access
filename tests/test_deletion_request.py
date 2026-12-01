@@ -19,7 +19,7 @@ from api.models import (
     ServicePrincipal,
     ServicePrincipalOwner,
 )
-from api.operations import CreateDeletionRequest
+from api.operations import CreateDeletionRequest, RejectDeletionRequest
 from api.plugins import ConditionalAccessResponse, get_notification_hook
 from api.services import okta
 from tests.factories import (
@@ -322,6 +322,34 @@ async def test_deleting_a_target_closes_its_other_requests(db: Db, client: Async
     rep = await client.get(f"{DR_URL}/{second_id}")
     assert rep.json()["status"] == AccessRequestStatus.REJECTED
     assert rep.json()["resolution_reason"] == "Closed because the group was deleted"
+
+
+async def test_a_request_resolved_during_the_sweep_does_not_fail_the_delete(
+    db: Db, client: AsyncClient, mock_user: Any, mocker: MockerFixture
+) -> None:
+    group_id, owner_id = await _owned_group(db)
+    resolved = await CreateDeletionRequest(requester=await OktaUserFactory.create_async(), group_id=group_id).execute()
+    pending = await CreateDeletionRequest(requester=await OktaUserFactory.create_async(), group_id=group_id).execute()
+    resolved_id, pending_id = resolved.id, pending.id
+    await RejectDeletionRequest(deletion_request=resolved_id, rejection_reason="withdrawn").execute()
+
+    # The sweep listed the request before it was resolved.
+    from api.operations import reject_deletion_request
+
+    real_pending = reject_deletion_request.pending_deletion_requests
+
+    async def stale_listing(*args: Any, **kwargs: Any) -> list[DeletionRequest]:
+        stale = await db.session.get(DeletionRequest, resolved_id)
+        assert stale is not None
+        return [stale, *await real_pending(*args, **kwargs)]
+
+    mocker.patch.object(reject_deletion_request, "pending_deletion_requests", side_effect=stale_listing)
+
+    mock_user(owner_id)
+    assert (await client.delete(f"/api/groups/{group_id}")).status_code == 200
+    assert await _deleted(db, OktaGroup, group_id)
+    rep = await client.get(f"{DR_URL}/{pending_id}")
+    assert rep.json()["status"] == AccessRequestStatus.REJECTED
 
 
 async def test_deleting_an_app_directly_closes_requests_for_it_and_its_groups(
