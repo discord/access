@@ -1137,6 +1137,8 @@ class GroupRequest(Base, RequestedByMixin):
         NamedGrantsType(), nullable=False, default=NamedGrants, server_default=_EMPTY_GRANTS
     )
     resolved_membership_ending_at: Mapped[datetime | None] = mapped_column(NaiveUTCDateTime())
+    # The access justification the approval applied: the approver's, or the request's.
+    resolved_access_reason: Mapped[str] = mapped_column(Unicode(1024), nullable=False, default="", server_default="")
     resolution_reason: Mapped[str] = mapped_column(Unicode(1024), nullable=False, default="")
 
     approved_group_id: Mapped[str | None] = mapped_column(
