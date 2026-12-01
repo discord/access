@@ -559,7 +559,7 @@ export default function ReadGroupRequest() {
       {
         kind: 'text',
         label: 'Ownership Ending',
-        value: endingLabel(resolvedOwnership ?? requestedOwnership),
+        value: endingLabel(resolvedOwnership),
         changed: ownershipChanged,
         from: endingLabel(requestedOwnership),
       },
@@ -570,7 +570,7 @@ export default function ReadGroupRequest() {
             {
               kind: 'text' as const,
               label: 'Membership Ending',
-              value: endingLabel(resolvedMembership ?? requestedMembership),
+              value: endingLabel(resolvedMembership),
               changed: endingChanged(requestedMembership, resolvedMembership),
               from: endingLabel(requestedMembership),
             },

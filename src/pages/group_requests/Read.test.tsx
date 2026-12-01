@@ -505,3 +505,25 @@ describe('tags an app group inherits from its app', () => {
     expect(screen.queryByText(INHERITED_CHIP)).not.toBeInTheDocument();
   });
 });
+
+describe('an approved request', () => {
+  it('shows the end dates granted, not the ones requested', async () => {
+    groupRequest = {
+      ...NAMING_REQUEST,
+      status: 'APPROVED',
+      resolved_at: '2026-09-02T00:00:00Z',
+      resolved_group_name: NAMING_REQUEST.requested_group_name,
+      requested_ownership_ending_at: '2026-09-06T00:00:00Z',
+      resolved_ownership_ending_at: null,
+      resolved_membership_ending_at: null,
+      resolved_grants: NAMING_REQUEST.requested_grants,
+    };
+    renderPage();
+
+    for (const label of ['Ownership Ending:', 'Membership Ending:']) {
+      // The approved details come after the requested ones.
+      const line = (await screen.findAllByText(label)).at(-1)?.closest('p');
+      expect(line).toHaveTextContent(/Indefinite$/);
+    }
+  });
+});
