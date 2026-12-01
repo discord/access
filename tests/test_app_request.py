@@ -11,7 +11,7 @@ from pytest_mock import MockerFixture
 from sqlalchemy import func, or_, select
 
 from api.config import settings
-from api.exceptions import InvalidRequestError
+from api.exceptions import ConflictError, InvalidRequestError
 from api.extensions import Db
 from api.models import (
     AccessRequestStatus,
@@ -421,8 +421,9 @@ async def test_groups_created_for_a_service_principal_record_it(
     db: Db, mocker: MockerFixture, notifications: dict[str, Any]
 ) -> None:
     sp_id, owner_id = await _principal(db)
-    # A group already named under the app's prefix is absorbed, not created.
-    absorbed = await OktaGroupFactory.create_async(name="App-Svc-Legacy")
+    mocker.patch.object(okta, "update_group")
+    # An existing owners group without owners is absorbed, not created.
+    absorbed = await OktaGroupFactory.create_async(name="App-Svc-Owners")
     absorbed_id = absorbed.id
     mocker.patch(
         "api.operations.create_app_request.evaluate_conditional_access",
@@ -446,7 +447,7 @@ async def test_groups_created_for_a_service_principal_record_it(
         g.name: g.created_by_service_principal_id
         for g in (await db.session.scalars(select(AppGroup).where(AppGroup.app_id == ar.approved_app_id))).all()
     }
-    assert created["App-Svc-Owners"] == sp_id
+    assert created["App-Svc-Owners"] is None
     assert created["App-Svc-Deployers"] == sp_id
     absorbed_group = await db.session.get(OktaGroup, absorbed_id)
     assert absorbed_group is not None
@@ -576,13 +577,6 @@ async def test_an_existing_group_cant_be_named(db: Db, client: AsyncClient) -> N
     )
     assert rep.status_code == 409
 
-    # So is a plain group, which creating the app would convert into one of its app groups.
-    await OktaGroupFactory.create_async(name="App-Foo-Synced")
-    rep = await client.post(
-        AR_URL, json={"requested_app_name": "Foo", "requested_app_groups": [{"name": "App-Foo-SYNCED"}]}
-    )
-    assert rep.status_code == 409
-
     # A group claimed by another app after the request was filed is refused at approval.
     ar = await CreateAppRequest(
         requester=await OktaUserFactory.create_async(),
@@ -596,6 +590,13 @@ async def test_an_existing_group_cant_be_named(db: Db, client: AsyncClient) -> N
     group = await db.session.get(AppGroup, other_group_id)
     assert group is not None
     assert group.app_id == other_app_id
+
+    # So is a plain group, which creating the app would convert into one of its app groups.
+    await OktaGroupFactory.create_async(name="App-Foo-Synced")
+    rep = await client.post(
+        AR_URL, json={"requested_app_name": "Foo", "requested_app_groups": [{"name": "App-Foo-SYNCED"}]}
+    )
+    assert rep.status_code == 409
 
 
 async def test_approving_for_a_departed_requester_fails(db: Db, client: AsyncClient) -> None:
@@ -681,6 +682,39 @@ async def test_app_group_names_are_prefixed_for_the_requester(db: Db) -> None:
             requester=await OktaUserFactory.create_async(),
             requested_app_name="Prefixed-Again",
             requested_app_groups=[AppRequestGroup(name="Owners")],
+        ).execute()
+
+
+async def test_a_request_cannot_take_over_groups_with_its_prefix(db: Db, client: AsyncClient) -> None:
+    requester = (await OktaUserFactory.create_async()).id
+    pending = await CreateAppRequest(requester=requester, requested_app_name="Absorbing").execute()
+    pending_id = pending.id
+    # Matched literally: `_` is not a wildcard, and other apps' groups are left alone.
+    await OktaGroupFactory.create_async(name="App-AbsorbingXCase-Unrelated")
+    await CreateAppRequest(requester=requester, requested_app_name="Absorbing_Case").execute()
+    other_app_id = (await AppFactory.create_async(name="Absorbing-Other")).id
+    await AppGroupFactory.create_async(name="App-Absorbing-Other-Editors", app_id=other_app_id)
+    await CreateAppRequest(requester=requester, requested_app_name="Absorbing2").execute()
+
+    # A plain group carrying the prefix appears after filing; approval refuses it too.
+    await OktaGroupFactory.create_async(name="App-Absorbing-Secrets")
+    rep = await client.put(f"{AR_URL}/{pending_id}", json={"approved": True})
+    assert rep.status_code == 409
+    assert "App-Absorbing-Secrets" in rep.json()["detail"]
+
+    with pytest.raises(ConflictError, match="App-Absorbing-Secrets"):
+        await CreateAppRequest(requester=requester, requested_app_name="Absorbing").execute()
+
+
+async def test_group_names_must_fit_once_prefixed(db: Db) -> None:
+    requester = await OktaUserFactory.create_async()
+    with pytest.raises(InvalidRequestError, match="longer than 255"):
+        await CreateAppRequest(requester=requester, requested_app_name="A" * 250).execute()
+    with pytest.raises(InvalidRequestError, match="longer than 255"):
+        await CreateAppRequest(
+            requester=requester,
+            requested_app_name="Wide",
+            requested_app_groups=[AppRequestGroup(name="G" * 250)],
         ).execute()
 
 

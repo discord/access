@@ -281,7 +281,7 @@ class CreateApp:
         other_existing_app_groups = (
             await db.session.scalars(
                 select(with_polymorphic(OktaGroup, [AppGroup, RoleGroup]))
-                .where(OktaGroup.name.ilike(f"{self.app_group_prefix}%"))
+                .where(OktaGroup.name.istartswith(self.app_group_prefix, autoescape=True))
                 .where(func.lower(OktaGroup.name) != func.lower(self.owner_group_name))
                 .where(OktaGroup.deleted_at.is_(None))
             )

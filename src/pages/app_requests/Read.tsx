@@ -48,7 +48,8 @@ import {useTagsByIds} from '../../useTagsByIds';
 import ServicePrincipalOwners from '../../components/ServicePrincipalOwners';
 import ChangeTitle from '../../tab-title';
 import NotFound from '../NotFound';
-import {requestErrorMessage} from '../../helpers';
+import {pluginDataEntry, requestErrorMessage} from '../../helpers';
+import PluginConfigDisplay from '../group_requests/PluginConfigDisplay';
 
 dayjs.extend(RelativeTime);
 dayjs.extend(IsSameOrBefore);
@@ -447,6 +448,24 @@ export default function ReadAppRequest() {
                               <Chip key={tag.id} label={tag.name} size="small" />
                             ))}
                           </Stack>
+                        </Grid>
+                      )}
+                      {appRequest.requested_app_group_lifecycle_plugin && (
+                        <Grid size={12}>
+                          <Typography variant="body2">
+                            <b>Lifecycle plugin:</b> {appRequest.requested_app_group_lifecycle_plugin}
+                          </Typography>
+                          <PluginConfigDisplay
+                            label="Plugin Configuration"
+                            entityType="app"
+                            pluginId={appRequest.requested_app_group_lifecycle_plugin}
+                            configuration={
+                              pluginDataEntry(
+                                appRequest.requested_plugin_data,
+                                appRequest.requested_app_group_lifecycle_plugin,
+                              )?.configuration ?? {}
+                            }
+                          />
                         </Grid>
                       )}
                       <Grid size={{xs: 12, sm: 6}}>
