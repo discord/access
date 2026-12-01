@@ -6,13 +6,13 @@ import secrets
 import string
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
 from api.context import get_request_context
 from api.exceptions import ConflictError, InvalidRequestError
 from api.extensions import db
-from api.models import OktaUser, ServicePrincipal, ServicePrincipalOwner, ServicePrincipalProvider
+from api.models import OktaUser, RoleGroup, ServicePrincipal, ServicePrincipalOwner, ServicePrincipalProvider
 from api.routers._eager import service_principal_options
 from api.schemas import AuditLogSchema, EventType
 
@@ -78,6 +78,53 @@ def require_owners(user_ids: list[str], role_ids: list[str]) -> None:
     """
     if not user_ids and not role_ids:
         raise InvalidRequestError("A service principal needs at least one owning user or role")
+
+
+async def require_role_owns_no_service_principal(role: RoleGroup) -> None:
+    """Check that no active service principal names `role` as an owner.
+
+    A role's owner rows reference its role row, which changing the role's type
+    removes, so the role must be replaced as each principal's owner first.
+
+    Args:
+        role: The role whose type is changing.
+
+    Raises:
+        ConflictError: An active service principal names the role as an owner.
+    """
+    names = (
+        await db.session.scalars(
+            select(ServicePrincipal.display_name)
+            .join(ServicePrincipalOwner, ServicePrincipalOwner.service_principal_id == ServicePrincipal.id)
+            .where(ServicePrincipalOwner.role_group_id == role.id)
+            .where(ServicePrincipal.deleted_at.is_(None))
+            .order_by(ServicePrincipal.display_name)
+        )
+    ).all()
+    if not names:
+        return
+    owned = (
+        f"the service principal {names[0]}"
+        if len(names) == 1
+        else f"the service principals {', '.join(names[:-1])} and {names[-1]}"
+    )
+    raise ConflictError(
+        f"{role.name} owns {owned}. Replace it as their owner on each principal's page, then change its type."
+    )
+
+
+async def remove_deleted_service_principal_owners(role: RoleGroup) -> None:
+    """Delete the owner rows naming `role` on deleted service principals, so its role row can be removed.
+
+    Args:
+        role: The role whose type is changing.
+    """
+    deleted = select(ServicePrincipal.id).where(ServicePrincipal.deleted_at.is_not(None))
+    await db.session.execute(
+        delete(ServicePrincipalOwner)
+        .where(ServicePrincipalOwner.role_group_id == role.id)
+        .where(ServicePrincipalOwner.service_principal_id.in_(deleted))
+    )
 
 
 async def commit_service_principal() -> None:
