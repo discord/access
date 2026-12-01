@@ -259,6 +259,32 @@ async def test_plugin_can_limit_service_to_what_it_created(
     assert notifications["completed"].call_count == 0
 
 
+async def test_plugins_can_read_a_service_principal_requesters_owners(
+    db: Db, client: AsyncClient, mock_user: Any, mocker: MockerFixture, notifications: dict[str, Any]
+) -> None:
+    owner = await OktaUserFactory.create_async()
+    sp = ServicePrincipalFactory.build()
+    sp.owners = [ServicePrincipalOwner(user_id=owner.id)]
+    db.session.add(sp)
+    await db.session.commit()
+    sp_id, owner_id = sp.id, owner.id
+    group_id = (await OktaGroupFactory.create_async()).id
+    mock_user(sp_id)
+    seen: list[str] = []
+
+    def read_owners(*_: Any, **kwargs: Any) -> list[ConditionalAccessResponse]:
+        seen.extend(o.active_user.id for o in kwargs["requester"].owners)
+        return []
+
+    mocker.patch("api.operations.create_deletion_request.evaluate_conditional_access", side_effect=read_owners)
+    notifications["created"].side_effect = read_owners
+
+    rep = await client.post(DR_URL, json={"group_id": group_id, "request_reason": "retired"})
+    assert rep.status_code == 201, rep.text
+    assert notifications["created"].call_count == 1
+    assert seen == [owner_id, owner_id]
+
+
 async def test_service_principal_cannot_approve_deletions(db: Db, client: AsyncClient, mock_user: Any) -> None:
     group_id, _ = await _owned_group(db)
     requester = await OktaUserFactory.create_async()

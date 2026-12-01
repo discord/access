@@ -10,7 +10,7 @@ from api.models.request_reviewers import get_assigned_reviewers
 from api.operations._conditional_access import apply_conditional_access, current_status
 from api.operations._deletion_requests import load_deletable_target
 from api.operations._fan_out import defer_notification
-from api.operations._requesters import load_active_requester, split_requester
+from api.operations._requesters import load_active_requester, requester_graph, split_requester
 from api.operations._service_principals import audit_ref
 from api.operations.approve_deletion_request import ApproveDeletionRequest
 from api.operations.reject_deletion_request import RejectDeletionRequest
@@ -121,7 +121,7 @@ class CreateDeletionRequest:
         await defer_notification(
             db.session,
             NotificationHook.ACCESS_DELETION_REQUEST_CREATED,
-            detach=[deletion_request, group, app, requester, *approvers],
+            detach=[deletion_request, group, app, *requester_graph(requester), *approvers],
             deletion_request=deletion_request,
             group=group,
             app=app,
