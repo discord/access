@@ -559,4 +559,18 @@ describe('an approved request', () => {
       expect(line).toHaveTextContent(/Indefinite$/);
     }
   });
+  it('shows the access justification the approver gave', async () => {
+    groupRequest = {
+      ...NAMING_REQUEST,
+      status: 'APPROVED',
+      resolved_at: '2026-09-02T00:00:00Z',
+      resolved_grants: NAMING_REQUEST.requested_grants,
+      access_reason: '',
+      resolved_access_reason: 'Joins the on-call rotation',
+    };
+    renderPage();
+
+    const line = (await screen.findByText('Access Justification:')).closest('p');
+    expect(line).toHaveTextContent('Access Justification: None given → Joins the on-call rotation');
+  });
 });

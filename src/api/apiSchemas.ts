@@ -729,6 +729,10 @@ export type GroupRequestDetail = {
   /**
    * @default
    */
+  resolved_access_reason?: string;
+  /**
+   * @default
+   */
   resolution_reason?: string | null;
   resolved_at?: string | null;
   approved_group_id?: string | null;
