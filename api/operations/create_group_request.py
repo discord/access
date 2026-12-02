@@ -313,6 +313,7 @@ class CreateGroupRequest:
             ConditionalAccessHook.GROUP_REQUEST_CREATED,
             group_request=group_request,
             requester=requester,
+            app=app,
         )
 
         for response in conditional_access_responses:

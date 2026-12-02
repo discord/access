@@ -194,9 +194,10 @@ class NotificationPluginSpec:
     ) -> None:
         """Notify the requester that their group request has been processed.
 
-        ``requester`` is typed like ``access_group_request_created``'s, but Access
-        fires this only for a user's request: a service principal learns the
-        outcome by reading the request.
+        ``requester`` is the user or service principal that filed it. Approvers are
+        told either way, so they can mark their review messages resolved; for a
+        service principal ``notify_requester`` is false, since it reads the outcome
+        from the request.
         """
 
 
