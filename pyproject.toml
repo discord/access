@@ -10,7 +10,7 @@ version = "2.0"
 requires-python = ">=3.13"
 dependencies = [
     # FastAPI
-    "fastapi>=0.139.0,<0.163",
+    "fastapi>=0.139.0,<0.166",
     "fastapi-pagination>=0.15.15,<0.17",
     "uvicorn[standard]>=0.51.0,<0.55",
     "gunicorn>=26.0.0,<27",
@@ -73,14 +73,14 @@ test = [
 workflow-lint = [
     # Exact pin: zizmor adds audits in minor releases, so a bump can surface
     # new findings and belongs in its own reviewed change.
-    "zizmor==1.32.0",
+    "zizmor==1.33.1",
 ]
 dev = [
     # Lint / format
     "ruff>=0.15.21,<0.18",
     # Typing
     # Exact pin: every 0.0.x release of ty may change its diagnostics.
-    "ty==0.0.94",
+    "ty==0.0.109",
     "types-python-dateutil>=2.9.0.20260807,<3",
     "types-cachetools>=7.0.0.20260713,<8",
     { include-group = "test" },
