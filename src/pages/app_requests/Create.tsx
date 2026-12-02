@@ -295,7 +295,7 @@ function CreateRequestContainer(props: CreateRequestContainerProps) {
             ? 'If this request is approved, you will be added as the app owner.'
             : ownerUsers.some((u) => u.id === props.currentUser.id)
               ? 'If this request is approved, you and the other owners named below will be the app owners.'
-              : 'If this request is approved, the owners named below will be the app owners. You will not be one.'}
+              : 'If this request is approved, the owners named below will be the app owners.'}
         </Typography>
         <FormControl margin="normal" fullWidth>
           <Box onChange={(e: React.ChangeEvent<HTMLInputElement>) => setNameInput(e.target.value)}>
