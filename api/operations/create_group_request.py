@@ -314,6 +314,7 @@ class CreateGroupRequest:
             ConditionalAccessHook.GROUP_REQUEST_CREATED,
             group_request=group_request,
             requester=requester,
+            app=app,
         )
 
         group_request_id = group_request.id

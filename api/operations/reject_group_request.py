@@ -9,7 +9,7 @@ from api.models import AccessRequestStatus, AppGroup, GroupRequest, OktaUser, Ok
 from api.models.app_group import get_access_owners
 from api.models.request_reviewers import get_assigned_reviewers
 from api.operations._fan_out import defer_notification
-from api.operations._requesters import load_active_requester, split_requester
+from api.operations._requesters import load_active_requester, load_requester, requester_graph, split_requester
 from api.operations._service_principals import audit_ref
 from api.plugins import NotificationHook
 from api.schemas import AuditLogSchema, EventType
@@ -137,22 +137,22 @@ class RejectGroupRequest:
 
         await db.session.commit()
 
-        # A service principal learns the outcome by polling the request, so only a
-        # user requester is notified.
-        if self.notify and group_request.requester_user_id is not None:
-            requester = await db.session.get(OktaUser, group_request.requester_user_id)
+        # Approvers are always told the request closed. A service principal requester
+        # reads the outcome from the request, so it isn't notified.
+        if self.notify:
+            requester = await load_requester(group_request.requester_id)
 
             approvers = await get_assigned_reviewers(group_request)
 
             await defer_notification(
                 db.session,
                 NotificationHook.ACCESS_GROUP_REQUEST_COMPLETED,
-                detach=[group_request, requester, *approvers],
+                detach=[group_request, *requester_graph(requester), *approvers],
                 group_request=group_request,
                 group=None,
                 requester=requester,
                 approvers=approvers,
-                notify_requester=self.notify_requester,
+                notify_requester=self.notify_requester and not isinstance(requester, ServicePrincipal),
             )
 
         return group_request

@@ -205,9 +205,10 @@ class NotificationPluginSpec:
     ) -> None:
         """Notify the requester that their group request has been processed.
 
-        ``requester`` is typed like ``access_group_request_created``'s, but Access
-        fires this only for a user's request: a service principal learns the
-        outcome by reading the request.
+        ``requester`` is the user or service principal that filed it. Approvers are
+        told either way, so they can mark their review messages resolved; for a
+        service principal ``notify_requester`` is false, since it reads the outcome
+        from the request.
         """
 
     @hookspec
@@ -228,15 +229,15 @@ class NotificationPluginSpec:
         self,
         app_request: AppRequest,
         app: App | None,
-        requester: OktaUser,
+        requester: OktaUser | ServicePrincipal,
         approvers: list[OktaUser],
         notify_requester: bool,
     ) -> None:
         """Notify the requester that their app request has been processed.
 
         ``app`` is the created app when the request was approved, else None.
-        Fired only for a user's request: a service principal learns the outcome
-        by reading the request.
+        ``requester`` and ``notify_requester`` work as in
+        ``access_group_request_completed``.
         """
 
     @hookspec

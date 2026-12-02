@@ -85,7 +85,8 @@ class ConditionalAccessPluginSpec:
         ``requester`` is the user or service principal that filed the request. A
         rule that reads user-only attributes (such as ``email``) must check the
         type first; one keyed only on the app or group name applies to service
-        principals' requests too.
+        principals' requests too. ``app`` is the requested app for an app group
+        request, else None.
 
         An approval creates the requested group with the owners and members the
         request names (users and roles; a user's request that names no owners

@@ -473,7 +473,7 @@ async def access_request_completed(
 async def access_group_request_completed(
     group_request: GroupRequest,
     group: OktaGroup | None,
-    requester: OktaUser,
+    requester: OktaUser | ServicePrincipal,
     approvers: list[OktaUser],
     notify_requester: bool,
 ) -> None:
@@ -482,7 +482,7 @@ async def access_group_request_completed(
     Args:
         group_request (GroupRequest): The group request.
         group (Optional[OktaGroup]): The group created (None if rejected).
-        requester (OktaUser): The user requesting the group.
+        requester (OktaUser | ServicePrincipal): The user or service principal requesting the group.
         approvers (list[OktaUser]): The list of approvers.
         notify_requester (bool): Whether to notify the requester.
     """
@@ -508,6 +508,10 @@ async def access_group_request_completed(
         if approver.id != requester.id:
             await send_slack_dm(approver, message)
     logger.info("Approvers received group request completion notification")
+
+    # A service principal has no Slack account to relate the channel post to.
+    if isinstance(requester, ServicePrincipal):
+        return
 
     # Post to the alerts channel
     await send_slack_channel_message(requester, message)

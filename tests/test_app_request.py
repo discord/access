@@ -77,6 +77,21 @@ async def _principal(db: Db) -> tuple[str, str]:
     return sp.id, owner.id
 
 
+def _assert_completed_for_principal(
+    notifications: dict[str, Any], sp_id: str, *approver_ids: str, calls: int = 1
+) -> None:
+    """Check the completed hook fired, naming the principal, without notifying it."""
+    assert notifications["completed"].call_count == calls
+    kwargs = notifications["completed"].call_args.kwargs
+    assert isinstance(kwargs["requester"], ServicePrincipal)
+    assert kwargs["requester"].id == sp_id
+    assert kwargs["notify_requester"] is False
+    # The plugin may read the principal's owners from the detached requester.
+    assert [o.user_id for o in kwargs["requester"].owners]
+    for approver_id in approver_ids:
+        assert approver_id in [a.id for a in kwargs["approvers"]]
+
+
 async def _grants(db: Db, group_id: str) -> dict[str, dict[str, datetime | None]]:
     users = (
         await db.session.scalars(
@@ -446,7 +461,9 @@ async def test_groups_created_for_a_service_principal_record_it(
     assert created["App-Svc-Deployers"] == sp_id
 
 
-async def test_service_principal_withdrawal_and_deletion(db: Db, client: AsyncClient, mock_user: Any) -> None:
+async def test_service_principal_withdrawal_and_deletion(
+    db: Db, client: AsyncClient, mock_user: Any, notifications: dict[str, Any]
+) -> None:
     sp_id, owner_id = await _principal(db)
     admin_id = await _admin_id(db)
     mock_user(sp_id)
@@ -464,10 +481,32 @@ async def test_service_principal_withdrawal_and_deletion(db: Db, client: AsyncCl
     rep = await client.put(f"{AR_URL}/{withdrawn}", json={"approved": False})
     assert rep.json()["resolver"] is None
     assert rep.json()["resolver_service_principal"]["id"] == sp_id
+    _assert_completed_for_principal(notifications, sp_id)
 
     mock_user(admin_id)
     assert (await client.delete(f"/api/service-principals/{sp_id}")).status_code == 200
     assert (await client.get(f"{AR_URL}/{stranded}")).json()["status"] == AccessRequestStatus.REJECTED
+    # The deleted principal is still named to the approvers it was assigned to.
+    _assert_completed_for_principal(notifications, sp_id, admin_id, calls=2)
+
+
+async def test_admin_approval_of_service_principal_request_notifies_approvers(
+    db: Db, client: AsyncClient, mock_user: Any, notifications: dict[str, Any]
+) -> None:
+    sp_id, owner_id = await _principal(db)
+    admin_id = await _admin_id(db)
+    mock_user(sp_id)
+    ar_id = (
+        await client.post(
+            AR_URL, json={"requested_app_name": "Approved", "requested_owners_group": {"owner_user_ids": [owner_id]}}
+        )
+    ).json()["id"]
+
+    mock_user(admin_id)
+    rep = await client.put(f"{AR_URL}/{ar_id}", json={"approved": True, "reason": "ok"})
+    assert rep.status_code == 200, rep.text
+    _assert_completed_for_principal(notifications, sp_id, admin_id)
+    assert notifications["completed"].call_args.kwargs["app"].id == rep.json()["approved_app_id"]
 
 
 async def test_invalid_retry_keeps_the_pending_request(db: Db, client: AsyncClient, mock_user: Any) -> None:
