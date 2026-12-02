@@ -133,7 +133,7 @@ async def test_delete_user_rejects_pending_group_request(db: Db, user: OktaUser)
     await db.session.commit()
 
     group_request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name="Test Group",
         requested_group_description="Test Description",
         requested_group_type="okta_group",

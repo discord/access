@@ -19,6 +19,7 @@ from api.models import (
     OktaUser,
     OktaUserGroupMember,
     RoleGroup,
+    ServicePrincipal,
     Tag,
 )
 from api.models.app_group import get_access_owners
@@ -29,6 +30,8 @@ from api.operations._active_ids import require_active_ids
 from api.operations._ending_at import KEEP, Keep, resolve_ending_at
 from api.operations._fan_out import defer_notification
 from api.operations._grants import carry_out_grants, fit_resolution_reason, grants_on_group
+from api.operations._requesters import load_active_requester, load_requester, requester_graph, split_requester
+from api.operations._service_principals import audit_ref
 from api.operations.constraints import CheckForReason, CheckForSelfAdd, prospective_group
 from api.operations.create_group import CreateGroup
 from api.plugins import NotificationHook
@@ -60,8 +63,10 @@ class ApproveGroupRequest:
             keep it. Lets an approver who adds grants, or whose tags require a reason, supply one.
 
     Raises:
-        ConflictError: The request is no longer pending, or its group name is taken.
-        InvalidRequestError: The request can't be carried out as resolved, for example because
+        ConflictError: The request is no longer pending, its requester is no longer active,
+            or its group name is taken.
+        InvalidRequestError: The approver is not an active user, or the request can't be
+            carried out as resolved, for example because
             an end date has passed, no owner is named, or a grant is blocked by the new
             group's self-add or reason constraints.
     """
@@ -114,8 +119,14 @@ class ApproveGroupRequest:
         if self.approver_user_id is None:
             approver_email = None
         else:
-            approver = await db.session.get(OktaUser, self.approver_user_id)
-            assert approver is not None
+            approver = (
+                await db.session.scalars(
+                    select(OktaUser).where(OktaUser.id == self.approver_user_id).where(OktaUser.deleted_at.is_(None))
+                )
+            ).first()
+            # A service principal, or a user since deleted, can't approve anything.
+            if approver is None:
+                raise InvalidRequestError("Only an active user can approve a group request")
             approver_id = approver.id
             approver_email = approver.email
 
@@ -130,16 +141,14 @@ class ApproveGroupRequest:
             raise ConflictError("Group request is no longer pending")
 
         # Don't allow requester to approve their own request
-        if group_request.requester_user_id == approver_id and not self.bypass_self_approval:
+        if group_request.is_requested_by(approver_id) and not self.bypass_self_approval:
             return group_request
 
-        # Don't allow approving a request if the requester is deleted. (Note:
-        # a deleted requester usually can't even load above — active_requester
-        # is an inner join filtering deleted_at — so this is a belt-and-braces
-        # check that mirrors the historical no-op rather than a 4xx path.)
-        requester = await db.session.get(OktaUser, group_request.requester_user_id)
-        if requester is None or requester.deleted_at is not None:
-            return group_request
+        # Don't allow approving a request whose requester is deleted.
+        requester = await load_active_requester(group_request.requester_id)
+        if requester is None:
+            raise ConflictError("The requester is no longer active")
+        requester_user, _ = split_requester(requester)
 
         # Resolve group fields: use resolved_* if set, otherwise fall back to requested_*
         resolved_name = (
@@ -287,7 +296,7 @@ class ApproveGroupRequest:
 
         # A request making only its requester the owner records the request reason, as
         # it always has; any other grant records the request's access justification.
-        requester_only = grants == NamedGrants(owner_user_ids=[group_request.requester_user_id])
+        requester_only = requester_user is not None and grants == NamedGrants(owner_user_ids=[requester_user.id])
         access_reason = self.access_reason if self.access_reason is not None else group_request.access_reason
         created_reason = f"Group request approved: {group_request.request_reason}" if requester_only else access_reason
 
@@ -385,6 +394,8 @@ class ApproveGroupRequest:
         if new_group_plugin_data:
             group_to_create.plugin_data = new_group_plugin_data
 
+        group_to_create.created_by_service_principal_id = group_request.requester_service_principal_id
+
         created_group: AppGroup | OktaGroup | RoleGroup = await CreateGroup(
             group=group_to_create,
             tags=resolved_tags,
@@ -448,7 +459,9 @@ class ApproveGroupRequest:
 
         await db.session.commit()
 
-        # Logged once the grants are made, so the entry records what was granted.
+        # Logged once the grants are made, so the entry records what was granted. A
+        # failed grant rolled the session back, so the requester is read again.
+        audit_user, audit_service_principal = split_requester(await load_active_requester(group_request.requester_id))
         _ctx = get_request_context()
         logging.getLogger("access.audit").info(
             AuditLogSchema().dumps(
@@ -459,11 +472,14 @@ class ApproveGroupRequest:
                     "current_user_id": approver_id,
                     "current_user_email": approver_email,
                     "group_request": group_request,
-                    "requester": await db.session.get(OktaUser, group_request.requester_user_id),
+                    "requester": audit_user,
+                    "requester_service_principal": audit_ref(audit_service_principal),
                 }
             )
         )
 
+        # Approvers are always told the request closed. A service principal requester
+        # reads the outcome from the request, so it isn't notified.
         if self.notify:
             created_group = (
                 await db.session.scalars(
@@ -472,19 +488,19 @@ class ApproveGroupRequest:
                     .where(OktaGroup.id == created_group_id)
                 )
             ).one()
-            requester = await db.session.get(OktaUser, group_request.requester_user_id)
+            requester = await load_requester(group_request.requester_id)
             # Same as before the commit: a group request's levels are the requested
             # app's owners and Access admins, which creating the group leaves unchanged.
             approvers = await get_assigned_reviewers(group_request)
             await defer_notification(
                 db.session,
                 NotificationHook.ACCESS_GROUP_REQUEST_COMPLETED,
-                detach=[group_request, created_group, requester, *approvers],
+                detach=[group_request, created_group, *requester_graph(requester), *approvers],
                 group_request=group_request,
                 group=created_group,
                 requester=requester,
                 approvers=approvers,
-                notify_requester=True,
+                notify_requester=not isinstance(requester, ServicePrincipal),
             )
 
         return group_request

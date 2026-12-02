@@ -5,10 +5,12 @@ from sqlalchemy import func, or_, select
 from api.context import get_request_context
 from api.exceptions import ConflictError
 from api.extensions import db
-from api.models import AccessRequestStatus, AppGroup, GroupRequest, OktaUser, OktaUserGroupMember
+from api.models import AccessRequestStatus, AppGroup, GroupRequest, OktaUser, OktaUserGroupMember, ServicePrincipal
 from api.models.app_group import get_access_owners
 from api.models.request_reviewers import get_assigned_reviewers
 from api.operations._fan_out import defer_notification
+from api.operations._requesters import load_active_requester, load_requester, requester_graph, split_requester
+from api.operations._service_principals import audit_ref
 from api.plugins import NotificationHook
 from api.schemas import AuditLogSchema, EventType
 
@@ -21,7 +23,7 @@ class RejectGroupRequest:
         rejection_reason: str = "",
         notify: bool = True,
         notify_requester: bool = True,
-        current_user_id: str | OktaUser | None = None,
+        current_user_id: str | OktaUser | ServicePrincipal | None = None,
     ):
         self.group_request_id = group_request if isinstance(group_request, str) else group_request.id
         self.current_user_id = (
@@ -45,15 +47,15 @@ class RejectGroupRequest:
         ).first()
         assert group_request is not None
 
-        if self.current_user_id is None:
-            rejecter_id = None
-        else:
-            user = (
-                await db.session.scalars(
-                    select(OktaUser).where(OktaUser.deleted_at.is_(None)).where(OktaUser.id == self.current_user_id)
-                )
-            ).first()
-            rejecter_id = user.id if user else None
+        rejecter = await load_active_requester(self.current_user_id)
+        # A service principal may only withdraw its own request, and only while it is active.
+        withdrawing = self.current_user_id is not None and ServicePrincipal.is_service_principal_id(
+            self.current_user_id
+        )
+        if withdrawing and (rejecter is None or not group_request.is_requested_by(rejecter.id)):
+            return group_request
+        rejecter_user, rejecter_service_principal = split_requester(rejecter)
+        rejecter_id = rejecter.id if rejecter else None
 
         # Already resolved — raise rather than silently no-op so a stale/
         # concurrent rejection surfaces as a conflict instead of a success.
@@ -65,7 +67,7 @@ class RejectGroupRequest:
         )
 
         if rejecter_id is not None:
-            is_self_rejection = group_request.requester_user_id == rejecter_id
+            is_self_rejection = group_request.is_requested_by(rejecter_id)
 
             if not is_self_rejection:
                 access_owner_ids = {u.id for u in await get_access_owners()}
@@ -99,7 +101,12 @@ class RejectGroupRequest:
                         return group_request
 
         # Audit logging
-        email = getattr(await db.session.get(OktaUser, rejecter_id), "email", None) if rejecter_id else None
+        email = rejecter_user.email if rejecter_user else None
+        requester_service_principal = (
+            await db.session.get(ServicePrincipal, group_request.requester_service_principal_id)
+            if group_request.requester_service_principal_id is not None
+            else None
+        )
         _ctx = get_request_context()
         logging.getLogger("access.audit").info(
             AuditLogSchema().dumps(
@@ -110,32 +117,42 @@ class RejectGroupRequest:
                     "current_user_id": rejecter_id,
                     "current_user_email": email,
                     "group_request": group_request,
-                    "requester": await db.session.get(OktaUser, group_request.requester_user_id),
+                    "requester": (
+                        await db.session.get(OktaUser, group_request.requester_user_id)
+                        if group_request.requester_user_id is not None
+                        else None
+                    ),
+                    "requester_service_principal": audit_ref(requester_service_principal),
                 }
             )
         )
 
         group_request.status = AccessRequestStatus.REJECTED
         group_request.resolved_at = func.now()
-        group_request.resolver_user_id = rejecter_id
+        if rejecter_service_principal is not None:
+            group_request.resolver_service_principal_id = rejecter_service_principal.id
+        else:
+            group_request.resolver_user_id = rejecter_id
         group_request.resolution_reason = self.rejection_reason
 
         await db.session.commit()
 
+        # Approvers are always told the request closed. A service principal requester
+        # reads the outcome from the request, so it isn't notified.
         if self.notify:
-            requester = await db.session.get(OktaUser, group_request.requester_user_id)
+            requester = await load_requester(group_request.requester_id)
 
             approvers = await get_assigned_reviewers(group_request)
 
             await defer_notification(
                 db.session,
                 NotificationHook.ACCESS_GROUP_REQUEST_COMPLETED,
-                detach=[group_request, requester, *approvers],
+                detach=[group_request, *requester_graph(requester), *approvers],
                 group_request=group_request,
                 group=None,
                 requester=requester,
                 approvers=approvers,
-                notify_requester=self.notify_requester,
+                notify_requester=self.notify_requester and not isinstance(requester, ServicePrincipal),
             )
 
         return group_request
