@@ -66,6 +66,19 @@ async def _admin_id(db: Db) -> str:
     ).one()
 
 
+def _assert_completed_for_principal(notifications: dict[str, Any], sp_id: str, *approver_ids: str) -> None:
+    """Check the completed hook fired once, naming the principal, without notifying it."""
+    assert notifications["completed"].call_count == 1
+    kwargs = notifications["completed"].call_args.kwargs
+    assert isinstance(kwargs["requester"], ServicePrincipal)
+    assert kwargs["requester"].id == sp_id
+    assert kwargs["notify_requester"] is False
+    # The plugin may read the principal's owners from the detached requester.
+    assert [o.user_id for o in kwargs["requester"].owners]
+    for approver_id in approver_ids:
+        assert approver_id in [a.id for a in kwargs["approvers"]]
+
+
 def _body(name: str, **kwargs: Any) -> dict[str, Any]:
     return {"requested_group_name": name, "requested_group_type": "okta_group", "request_reason": "bot", **kwargs}
 
@@ -170,8 +183,8 @@ async def test_admin_approval_of_service_principal_request(
         )
     ).all()
     assert owners == [owner_id]
-    # No requester-facing notification for a service principal.
-    assert notifications["completed"].call_count == 0
+    # Approvers hear the request closed; the principal isn't notified.
+    _assert_completed_for_principal(notifications, sp_id)
 
 
 async def test_human_request_records_no_service_principal(db: Db, client: AsyncClient) -> None:
@@ -211,6 +224,7 @@ async def test_conditional_access_decides_service_principal_request(
     ).execute()
     assert gr is not None
     assert isinstance(evaluate.call_args.kwargs["requester"], ServicePrincipal)
+    assert evaluate.call_args.kwargs["app"].id == app_obj.id
     await db.session.refresh(gr)
     if approved:
         assert gr.status == AccessRequestStatus.APPROVED
@@ -261,7 +275,7 @@ async def test_service_principal_can_cancel_but_not_approve(
     assert rep.json()["status"] == AccessRequestStatus.REJECTED
     assert rep.json()["resolver"] is None
     assert rep.json()["resolver_service_principal"]["id"] == sp_id
-    assert notifications["completed"].call_count == 0
+    _assert_completed_for_principal(notifications, sp_id)
 
 
 async def test_group_request_listing_includes_service_principals(db: Db, client: AsyncClient, mock_user: Any) -> None:
@@ -297,7 +311,9 @@ async def test_service_principal_cannot_request_access(db: Db, client: AsyncClie
     assert rep.status_code == 403
 
 
-async def test_deleting_principal_rejects_its_pending_requests(db: Db, client: AsyncClient, mock_user: Any) -> None:
+async def test_deleting_principal_rejects_its_pending_requests(
+    db: Db, client: AsyncClient, mock_user: Any, notifications: dict[str, Any]
+) -> None:
     sp_id, owner_id = await _principal(db)
     admin_id = await _admin_id(db)
     mock_user(sp_id)
@@ -308,6 +324,8 @@ async def test_deleting_principal_rejects_its_pending_requests(db: Db, client: A
     mock_user(admin_id)
     assert (await client.delete(f"/api/service-principals/{sp_id}")).status_code == 200
     assert (await client.get(f"{GR_URL}/{gr_id}")).json()["status"] == AccessRequestStatus.REJECTED
+    # The deleted principal is still named to the approvers it was assigned to.
+    _assert_completed_for_principal(notifications, sp_id, admin_id)
 
 
 async def test_request_audit_names_requester_service_principal(

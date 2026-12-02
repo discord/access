@@ -17,22 +17,33 @@ async def load_active_requester(requester_id: str | None) -> OktaUser | ServiceP
     A service principal comes with its owners and each owner's user or role loaded, so
     plugins handed it as a request's requester can read them.
     """
+    return await _load_requester(requester_id, active_only=True)
+
+
+async def load_requester(requester_id: str | None) -> OktaUser | ServicePrincipal | None:
+    """Return the user or service principal with id `requester_id`, deleted or not, or None.
+
+    Loaded like `load_active_requester`, for notifying about a request whose requester
+    may since have been deleted (deleting one closes its pending requests).
+    """
+    return await _load_requester(requester_id, active_only=False)
+
+
+async def _load_requester(requester_id: str | None, *, active_only: bool) -> OktaUser | ServicePrincipal | None:
+    """Load a requester by id, skipping deleted ones when `active_only` is set."""
     if requester_id is None:
         return None
     if ServicePrincipal.is_service_principal_id(requester_id):
-        return (
-            await db.session.scalars(
-                select(ServicePrincipal)
-                .options(*service_principal_options())
-                .where(ServicePrincipal.id == requester_id)
-                .where(ServicePrincipal.deleted_at.is_(None))
-            )
-        ).first()
-    return (
-        await db.session.scalars(
-            select(OktaUser).where(OktaUser.id == requester_id).where(OktaUser.deleted_at.is_(None))
+        query = (
+            select(ServicePrincipal).options(*service_principal_options()).where(ServicePrincipal.id == requester_id)
         )
-    ).first()
+        if active_only:
+            query = query.where(ServicePrincipal.deleted_at.is_(None))
+        return (await db.session.scalars(query)).first()
+    user_query = select(OktaUser).where(OktaUser.id == requester_id)
+    if active_only:
+        user_query = user_query.where(OktaUser.deleted_at.is_(None))
+    return (await db.session.scalars(user_query)).first()
 
 
 def split_requester(

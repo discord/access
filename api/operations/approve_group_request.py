@@ -19,6 +19,7 @@ from api.models import (
     OktaUser,
     OktaUserGroupMember,
     RoleGroup,
+    ServicePrincipal,
     Tag,
 )
 from api.models.app_group import get_access_owners
@@ -29,7 +30,7 @@ from api.operations._active_ids import require_active_ids
 from api.operations._ending_at import KEEP, Keep, resolve_ending_at
 from api.operations._fan_out import defer_notification
 from api.operations._grants import carry_out_grants, fit_resolution_reason, grants_on_group
-from api.operations._requesters import load_active_requester, split_requester
+from api.operations._requesters import load_active_requester, load_requester, requester_graph, split_requester
 from api.operations._service_principals import audit_ref
 from api.operations.constraints import CheckForReason, CheckForSelfAdd, prospective_group
 from api.operations.create_group import CreateGroup
@@ -477,9 +478,9 @@ class ApproveGroupRequest:
             )
         )
 
-        # A service principal learns the outcome by polling the request, so only a
-        # user requester is notified.
-        if self.notify and group_request.requester_user_id is not None:
+        # Approvers are always told the request closed. A service principal requester
+        # reads the outcome from the request, so it isn't notified.
+        if self.notify:
             created_group = (
                 await db.session.scalars(
                     select(OktaGroup)
@@ -487,19 +488,19 @@ class ApproveGroupRequest:
                     .where(OktaGroup.id == created_group_id)
                 )
             ).one()
-            requester = await db.session.get(OktaUser, group_request.requester_user_id)
+            requester = await load_requester(group_request.requester_id)
             # Same as before the commit: a group request's levels are the requested
             # app's owners and Access admins, which creating the group leaves unchanged.
             approvers = await get_assigned_reviewers(group_request)
             await defer_notification(
                 db.session,
                 NotificationHook.ACCESS_GROUP_REQUEST_COMPLETED,
-                detach=[group_request, created_group, requester, *approvers],
+                detach=[group_request, created_group, *requester_graph(requester), *approvers],
                 group_request=group_request,
                 group=created_group,
                 requester=requester,
                 approvers=approvers,
-                notify_requester=True,
+                notify_requester=not isinstance(requester, ServicePrincipal),
             )
 
         return group_request
