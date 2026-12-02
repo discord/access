@@ -224,15 +224,15 @@ class NotificationPluginSpec:
         self,
         app_request: AppRequest,
         app: App | None,
-        requester: OktaUser,
+        requester: OktaUser | ServicePrincipal,
         approvers: list[OktaUser],
         notify_requester: bool,
     ) -> None:
         """Notify the requester that their app request has been processed.
 
         ``app`` is the created app when the request was approved, else None.
-        Fired only for a user's request: a service principal learns the outcome
-        by reading the request.
+        ``requester`` and ``notify_requester`` work as in
+        ``access_group_request_completed``.
         """
 
 

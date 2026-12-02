@@ -6,7 +6,17 @@ from sqlalchemy import func, select
 from api.context import get_request_context
 from api.exceptions import ConflictError, InvalidRequestError, ResourceGoneError
 from api.extensions import db
-from api.models import AccessRequestStatus, App, AppGroup, AppRequest, NamedGrants, OktaUser, RoleGroup, Tag
+from api.models import (
+    AccessRequestStatus,
+    App,
+    AppGroup,
+    AppRequest,
+    NamedGrants,
+    OktaUser,
+    RoleGroup,
+    ServicePrincipal,
+    Tag,
+)
 from api.models.app_group import get_access_owners
 from api.models.request_reviewers import get_assigned_reviewers
 from api.models.tag import coalesce_ended_at
@@ -21,7 +31,7 @@ from api.operations._app_requests import (
 from api.operations._ending_at import KEEP, Keep, resolve_ending_at
 from api.operations._fan_out import defer_notification
 from api.operations._grants import carry_out_grants, fit_resolution_reason, grants_on_group
-from api.operations._requesters import load_active_requester, split_requester
+from api.operations._requesters import load_active_requester, load_requester, requester_graph, split_requester
 from api.operations._service_principals import audit_ref
 from api.operations.create_app import CreateApp
 from api.operations.create_group import GroupDict
@@ -284,20 +294,21 @@ class ApproveAppRequest:
             )
         )
 
-        # A service principal learns the outcome by polling the request, so only a
-        # user requester is notified.
-        if self.notify and requester_user is not None:
+        # Approvers are always told the request closed. A service principal requester
+        # reads the outcome from the request, so it isn't notified.
+        if self.notify:
             approved_app = await db.session.get(App, app_id)
+            requester = await load_requester(app_request.requester_id)
             approvers = await get_assigned_reviewers(app_request)
             await defer_notification(
                 db.session,
                 NotificationHook.ACCESS_APP_REQUEST_COMPLETED,
-                detach=[app_request, approved_app, requester_user, *approvers],
+                detach=[app_request, approved_app, *requester_graph(requester), *approvers],
                 app_request=app_request,
                 app=approved_app,
-                requester=requester_user,
+                requester=requester,
                 approvers=approvers,
-                notify_requester=True,
+                notify_requester=not isinstance(requester, ServicePrincipal),
             )
 
         return app_request
