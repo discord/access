@@ -25,6 +25,7 @@ from api.models.okta_group import is_group_name_taken
 from api.models.request_reviewers import get_assigned_reviewers
 from api.models.tag import coalesce_ended_at
 from api.operations._active_ids import require_active_ids
+from api.operations._conditional_access import apply_conditional_access, current_status
 from api.operations._fan_out import defer_notification
 from api.operations._requesters import load_active_requester, requester_graph, split_requester
 from api.operations._service_principals import audit_ref
@@ -316,35 +317,23 @@ class CreateGroupRequest:
             app=app,
         )
 
-        for response in conditional_access_responses:
-            if response is not None:
-                if response.approved:
-                    try:
-                        await ApproveGroupRequest(
-                            group_request=group_request,
-                            approval_reason=response.reason,
-                            ending_at=response.ending_at,
-                            membership_ending_at=response.membership_ending_at,
-                            notify=False,
-                        ).execute()
-                    except (ConflictError, InvalidRequestError) as e:
-                        logger.warning(
-                            "Conditional access approval of group request %s failed: %s", group_request.id, e
-                        )
-                    # Approval leaves the request pending when the group can't be
-                    # created as requested (e.g. its name is already taken, or the
-                    # plugin's ending_at has passed); route it to reviewers like any
-                    # other pending request.
-                    if group_request.status == AccessRequestStatus.PENDING:
-                        break
-                else:
-                    await RejectGroupRequest(
-                        group_request=group_request,
-                        rejection_reason=response.reason,
-                        notify=False,
-                    ).execute()
-
-                return group_request
+        group_request_id = group_request.id
+        if await apply_conditional_access(
+            conditional_access_responses,
+            request_label=f"group request {group_request_id}",
+            approve=lambda r: ApproveGroupRequest(
+                group_request=group_request_id,
+                approval_reason=r.reason,
+                ending_at=r.ending_at,
+                membership_ending_at=r.membership_ending_at,
+                notify=False,
+            ).execute(),
+            reject=lambda r: RejectGroupRequest(
+                group_request=group_request_id, rejection_reason=r.reason, notify=False
+            ).execute(),
+            status=lambda: current_status(GroupRequest, group_request_id),
+        ):
+            return group_request
 
         # Send notification to approvers (deferred to after the response)
         await defer_notification(
