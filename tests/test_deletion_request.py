@@ -498,6 +498,39 @@ async def test_approval_fires_group_deleted(db: Db, client: AsyncClient, mock_us
     assert hook.call_args.args[0] == AppGroupLifecycleHook.GROUP_DELETED
 
 
+async def test_a_reject_during_the_delete_finds_the_request_approved(
+    db: Db, client: AsyncClient, mock_user: Any, mocker: MockerFixture
+) -> None:
+    """The approval commits with the delete, so a reject racing the rest of the delete can't overwrite it."""
+    from api.exceptions import ConflictError
+
+    group_id, owner_id = await _owned_group(db)
+    requester = await OktaUserFactory.create_async()
+    dr = await CreateDeletionRequest(requester=requester, group_id=group_id).execute()
+    dr_id, requester_id = dr.id, requester.id
+    withdrawal: list[str] = []
+
+    async def withdraw(*args: Any, **kwargs: Any) -> None:
+        # The lifecycle hook runs after the delete commits, while the approval is still in progress.
+        try:
+            await RejectDeletionRequest(
+                deletion_request=dr_id, rejection_reason="never mind", current_user_id=requester_id
+            ).execute()
+            withdrawal.append("rejected")
+        except ConflictError:
+            withdrawal.append("conflict")
+
+    mocker.patch("api.operations.delete_group.invoke_app_group_lifecycle_hook", side_effect=withdraw)
+
+    mock_user(owner_id)
+    rep = await client.put(f"{DR_URL}/{dr_id}", json={"approved": True, "reason": "cleanup"})
+    assert rep.status_code == 200, rep.text
+    assert withdrawal == ["conflict"]
+    assert rep.json()["status"] == AccessRequestStatus.APPROVED
+    assert rep.json()["resolution_reason"] == "cleanup"
+    assert await _deleted(db, OktaGroup, group_id)
+
+
 async def test_principal_files_and_retries_through_the_api(
     db: Db, client: AsyncClient, mock_user: Any, notifications: dict[str, Any]
 ) -> None:

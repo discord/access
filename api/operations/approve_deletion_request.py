@@ -79,6 +79,13 @@ class ApproveDeletionRequest:
         # Who to notify is read before the delete ends the target's ownerships.
         approvers = await get_assigned_reviewers(deletion_request) if self.notify else []
 
+        # Recorded on the locked request before the delete, whose first commit saves both and
+        # releases the lock, so a concurrent reject finds the request already approved.
+        deletion_request.status = AccessRequestStatus.APPROVED
+        deletion_request.resolved_at = func.now()
+        deletion_request.resolver_user_id = approver_id
+        deletion_request.resolution_reason = self.approval_reason
+
         if target.group is not None:
             await DeleteGroup(
                 group=target.group, current_user_id=approver_id, deletion_request_id=deletion_request_id
@@ -91,11 +98,6 @@ class ApproveDeletionRequest:
 
         deletion_request = await db.session.get(DeletionRequest, deletion_request_id)
         assert deletion_request is not None
-        deletion_request.status = AccessRequestStatus.APPROVED
-        deletion_request.resolved_at = func.now()
-        deletion_request.resolver_user_id = approver_id
-        deletion_request.resolution_reason = self.approval_reason
-        await db.session.commit()
 
         # Logged once the target is deleted, so a failed delete records no approval.
         requester_user, requester_service_principal = split_requester(
