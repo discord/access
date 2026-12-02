@@ -15,7 +15,7 @@ from api.operations._deletion_requests import (
     targets,
 )
 from api.operations._fan_out import defer_notification
-from api.operations._requesters import load_active_requester, split_requester
+from api.operations._requesters import load_active_requester, load_requester, requester_graph, split_requester
 from api.operations._service_principals import audit_ref
 from api.plugins import NotificationHook
 from api.schemas import AuditLogSchema, EventType
@@ -123,9 +123,10 @@ class RejectDeletionRequest:
             )
         )
 
-        # A service principal learns the outcome by polling the request, so only a
-        # user requester is notified.
-        if self.notify and requester_user is not None:
+        # Approvers are always told the request closed. A service principal requester
+        # reads the outcome from the request, so it isn't notified.
+        if self.notify:
+            requester = await load_requester(deletion_request.requester_id)
             approvers = (
                 self.assigned_reviewers
                 if self.assigned_reviewers is not None
@@ -136,13 +137,13 @@ class RejectDeletionRequest:
             await defer_notification(
                 db.session,
                 NotificationHook.ACCESS_DELETION_REQUEST_COMPLETED,
-                detach=[reloaded, target.group, target.app, requester_user, *approvers],
+                detach=[reloaded, target.group, target.app, *requester_graph(requester), *approvers],
                 deletion_request=reloaded,
                 group=target.group,
                 app=target.app,
-                requester=requester_user,
+                requester=requester,
                 approvers=approvers,
-                notify_requester=self.notify_requester,
+                notify_requester=self.notify_requester and not isinstance(requester, ServicePrincipal),
             )
         return deletion_request
 

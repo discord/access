@@ -6,11 +6,11 @@ from api.auth.permissions import can_approve_deletion
 from api.context import get_request_context
 from api.exceptions import ConflictError, ResourceGoneError
 from api.extensions import db
-from api.models import AccessRequestStatus, DeletionRequest, OktaUser
+from api.models import AccessRequestStatus, DeletionRequest, OktaUser, ServicePrincipal
 from api.models.request_reviewers import get_assigned_reviewers
 from api.operations._deletion_requests import load_deletable_target, lock_deletion_request
 from api.operations._fan_out import defer_notification
-from api.operations._requesters import load_active_requester, split_requester
+from api.operations._requesters import load_active_requester, load_requester, requester_graph, split_requester
 from api.operations._service_principals import audit_ref
 from api.operations.delete_app import DeleteApp
 from api.operations.delete_group import DeleteGroup
@@ -59,7 +59,6 @@ class ApproveDeletionRequest:
         requester = await load_active_requester(deletion_request.requester_id)
         if requester is None:
             raise ConflictError("The requester is no longer active")
-        requester_user, _ = split_requester(requester)
 
         target = await load_deletable_target(group_id=deletion_request.group_id, app_id=deletion_request.app_id)
 
@@ -78,7 +77,7 @@ class ApproveDeletionRequest:
         approver_email = approver.email if approver else None
 
         # Who to notify is read before the delete ends the target's ownerships.
-        approvers = await get_assigned_reviewers(deletion_request) if self.notify and requester_user is not None else []
+        approvers = await get_assigned_reviewers(deletion_request) if self.notify else []
 
         if target.group is not None:
             await DeleteGroup(
@@ -120,18 +119,19 @@ class ApproveDeletionRequest:
             )
         )
 
-        # A service principal learns the outcome by polling the request, so only a
-        # user requester is notified.
-        if self.notify and requester_user is not None:
+        # Approvers are always told the request closed. A service principal requester
+        # reads the outcome from the request, so it isn't notified.
+        if self.notify:
+            requester = await load_requester(deletion_request.requester_id)
             await defer_notification(
                 db.session,
                 NotificationHook.ACCESS_DELETION_REQUEST_COMPLETED,
-                detach=[deletion_request, target.group, target.app, requester_user, *approvers],
+                detach=[deletion_request, target.group, target.app, *requester_graph(requester), *approvers],
                 deletion_request=deletion_request,
                 group=target.group,
                 app=target.app,
-                requester=requester_user,
+                requester=requester,
                 approvers=approvers,
-                notify_requester=True,
+                notify_requester=not isinstance(requester, ServicePrincipal),
             )
         return deletion_request

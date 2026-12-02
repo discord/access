@@ -48,6 +48,21 @@ def notifications(mocker: MockerFixture) -> dict[str, Any]:
     }
 
 
+def _assert_completed_for_principal(
+    notifications: dict[str, Any], sp_id: str, *approver_ids: str, calls: int = 1
+) -> None:
+    """Check the completed hook fired, naming the principal, without notifying it."""
+    assert notifications["completed"].call_count == calls
+    kwargs = notifications["completed"].call_args.kwargs
+    assert isinstance(kwargs["requester"], ServicePrincipal)
+    assert kwargs["requester"].id == sp_id
+    assert kwargs["notify_requester"] is False
+    # The plugin may read the principal's owners from the detached requester.
+    assert [o.user_id for o in kwargs["requester"].owners]
+    for approver_id in approver_ids:
+        assert approver_id in [a.id for a in kwargs["approvers"]]
+
+
 async def _admin_id(db: Db) -> str:
     return (
         await db.session.scalars(select(OktaUser.id).where(OktaUser.email == settings.CURRENT_OKTA_USER_EMAIL))
@@ -368,8 +383,10 @@ async def test_deleting_an_app_directly_closes_requests_for_it_and_its_groups(
         assert (await client.get(f"{DR_URL}/{dr_id}")).json()["status"] == AccessRequestStatus.REJECTED
 
 
-async def test_deleting_the_requester_closes_its_requests(db: Db, client: AsyncClient, mock_user: Any) -> None:
-    group_id, _ = await _owned_group(db)
+async def test_deleting_the_requester_closes_its_requests(
+    db: Db, client: AsyncClient, mock_user: Any, notifications: dict[str, Any]
+) -> None:
+    group_id, group_owner_id = await _owned_group(db)
     user = await OktaUserFactory.create_async()
     user_request = await CreateDeletionRequest(requester=user, group_id=group_id).execute()
     owner = await OktaUserFactory.create_async()
@@ -384,13 +401,18 @@ async def test_deleting_the_requester_closes_its_requests(db: Db, client: AsyncC
     from api.operations import DeleteServicePrincipal, DeleteUser
 
     await DeleteUser(user=user_id, sync_to_okta=False).execute()
+    # The group's owner hears each request closed, though its requester is gone.
+    assert notifications["completed"].call_args.kwargs["requester"].id == user_id
     await DeleteServicePrincipal(service_principal=sp_id).execute()
+    _assert_completed_for_principal(notifications, sp_id, group_owner_id, calls=2)
     for dr_id in ids:
         assert (await client.get(f"{DR_URL}/{dr_id}")).json()["status"] == AccessRequestStatus.REJECTED
 
 
-async def test_service_principal_withdrawal_is_recorded(db: Db, client: AsyncClient, mock_user: Any) -> None:
-    group_id, _ = await _owned_group(db)
+async def test_service_principal_withdrawal_is_recorded(
+    db: Db, client: AsyncClient, mock_user: Any, notifications: dict[str, Any]
+) -> None:
+    group_id, group_owner_id = await _owned_group(db)
     owner = await OktaUserFactory.create_async()
     sp = ServicePrincipalFactory.build(display_name="Cleanup bot")
     sp.owners = [ServicePrincipalOwner(user_id=owner.id)]
@@ -403,6 +425,7 @@ async def test_service_principal_withdrawal_is_recorded(db: Db, client: AsyncCli
     rep = await client.put(f"{DR_URL}/{dr_id}", json={"approved": False})
     assert rep.json()["resolver"] is None
     assert rep.json()["resolver_service_principal"]["id"] == sp_id
+    _assert_completed_for_principal(notifications, sp_id, group_owner_id)
 
     found = (await client.get(DR_URL, params={"requester_user_id": "Cleanup bot"})).json()["items"]
     assert [i["id"] for i in found] == [dr_id]
@@ -489,12 +512,13 @@ async def test_principal_files_and_retries_through_the_api(
     assert second.status_code == 201
     assert (await client.get(f"{DR_URL}/{first.json()['id']}")).json()["status"] == AccessRequestStatus.REJECTED
 
-    # A person approves the principal's request; the principal gets no notification.
+    # A person approves the principal's request; its approvers hear, the principal doesn't.
+    notifications["completed"].reset_mock()
     mock_user(owner_id)
     rep = await client.put(f"{DR_URL}/{second.json()['id']}", json={"approved": True})
     assert rep.status_code == 200, rep.text
     assert rep.json()["status"] == AccessRequestStatus.APPROVED
-    assert notifications["completed"].call_count == 0
+    _assert_completed_for_principal(notifications, sp_id, owner_id)
 
 
 async def test_reviewers_exclude_the_requester(db: Db, client: AsyncClient, mock_user: Any) -> None:

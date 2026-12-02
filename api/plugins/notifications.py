@@ -263,14 +263,14 @@ class NotificationPluginSpec:
         deletion_request: DeletionRequest,
         group: OktaGroup | None,
         app: App | None,
-        requester: OktaUser,
+        requester: OktaUser | ServicePrincipal,
         approvers: list[OktaUser],
         notify_requester: bool,
     ) -> None:
         """Notify the requester that their deletion request has been processed.
 
-        Exactly one of ``group`` and ``app`` is set. Fired only for a user's
-        request: a service principal learns the outcome by reading the request.
+        Exactly one of ``group`` and ``app`` is set. ``requester`` and
+        ``notify_requester`` work as in ``access_group_request_completed``.
         """
 
 
