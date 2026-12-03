@@ -252,7 +252,7 @@ A service principal changes things only by filing the same requests users file, 
   since a service principal never owns anything. The created group or app records the service principal in
   `created_by_service_principal_id`.
 - **Deletion requests** (`POST /api/deletion-requests`) delete a group or an app, and are approved by anyone who could
-  delete it directly.
+  delete it directly, on the request's page under Deletion Requests or through the API.
 
 A [conditional-access plugin](#plugins) can approve or deny these requests as they are created, for example to let a
 service create groups in one app, or delete only the groups it created. Without one, every request waits for a human

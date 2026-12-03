@@ -26,6 +26,7 @@ import ExpiringRolesOwnedByMe from '@mui/icons-material/HowToReg';
 import ExpiringAll from '@mui/icons-material/SwitchAccount';
 import GroupRequestIcon from '@mui/icons-material/GroupAdd';
 import AppRequestIcon from '@mui/icons-material/AddBox';
+import DeletionRequestIcon from '@mui/icons-material/DeleteSweep';
 import ServicePrincipalIcon from '@mui/icons-material/SmartToy';
 
 import {useCurrentUser} from '../authentication';
@@ -90,6 +91,7 @@ export default function NavItems(props: NavItemsProps) {
   const [openAccessRequests, setOpenAccessRequests] = React.useState(false);
   const [openGroupRequests, setOpenGroupRequests] = React.useState(false);
   const [openAppRequests, setOpenAppRequests] = React.useState(false);
+  const [openDeletionRequests, setOpenDeletionRequests] = React.useState(false);
   const [openExpiringAccess, setOpenExpiringAccess] = React.useState(false);
   const currentUser = useCurrentUser();
 
@@ -244,6 +246,40 @@ export default function NavItems(props: NavItemsProps) {
             displayIcon={<RequestAll />}
             sx={{pl: 4}}
             tooltip="All app creation requests"
+          />
+        </List>
+      </Collapse>
+      <ListItemLink
+        to="/deletion-requests"
+        displayText="Deletion Requests"
+        displayIcon={<DeletionRequestIcon />}
+        open={openDeletionRequests}
+        onClick={() => setOpenDeletionRequests(!openDeletionRequests)}
+        sx={{pb: 1}}
+        tooltip="Requests to delete groups and apps"
+      />
+      <Collapse component="li" in={props.open && openDeletionRequests} timeout="auto" unmountOnExit>
+        <List disablePadding>
+          <ListItemLink
+            to="/deletion-requests?requester_user_id=@me"
+            displayText="From Me"
+            displayIcon={<RequestFromMe />}
+            sx={{pl: 4}}
+            tooltip="Deletion requests you submitted"
+          />
+          <ListItemLink
+            to="/deletion-requests?assignee_user_id=@me"
+            displayText="Assigned to Me"
+            displayIcon={<RequestToMe />}
+            sx={{pl: 4}}
+            tooltip="Deletion requests assigned to you for review"
+          />
+          <ListItemLink
+            to="/deletion-requests"
+            displayText="All"
+            displayIcon={<RequestAll />}
+            sx={{pl: 4}}
+            tooltip="All deletion requests"
           />
         </List>
       </Collapse>
