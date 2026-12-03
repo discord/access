@@ -48,6 +48,7 @@ ServicePrincipal: Any = getattr(_models, "ServicePrincipal", None)
 ServicePrincipalOwner: Any = getattr(_models, "ServicePrincipalOwner", None)
 ServicePrincipalProvider: Any = getattr(_models, "ServicePrincipalProvider", None)
 AppRequest: Any = getattr(_models, "AppRequest", None)
+DeletionRequest: Any = getattr(_models, "DeletionRequest", None)
 NamedGrants: Any = getattr(_models, "NamedGrants", None)
 
 FIXTURES = json.loads((Path(__file__).parent / "fixtures.json").read_text())
@@ -255,6 +256,20 @@ def _rows(anchor: datetime) -> list[Any]:
                 )
             ]
             if AppRequest is not None
+            else []
+        )
+        + (
+            [
+                DeletionRequest(
+                    id=requests["deletion"],
+                    status=AccessRequestStatus.PENDING,
+                    requester_service_principal_id=service_principals["deploy"],
+                    group_id=groups["wikiEditors"],
+                    request_reason="The wiki editors moved to role-based access",
+                    **stamps(anchor - 1 * DAY),
+                )
+            ]
+            if DeletionRequest is not None and ServicePrincipal is not None
             else []
         )
     )
