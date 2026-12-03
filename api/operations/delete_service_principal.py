@@ -4,9 +4,11 @@ from sqlalchemy import func, select
 
 from api.exceptions import ResourceGoneError
 from api.extensions import db
-from api.models import AccessRequestStatus, AppRequest, GroupRequest, ServicePrincipal
+from api.models import AccessRequestStatus, AppRequest, DeletionRequest, GroupRequest, ServicePrincipal
+from api.operations._deletion_requests import pending_deletion_requests
 from api.operations._service_principals import audit_log_entry, audit_snapshot, load_active_service_principal
 from api.operations.reject_app_request import RejectAppRequest
+from api.operations.reject_deletion_request import RejectDeletionRequest
 from api.operations.reject_group_request import RejectGroupRequest
 from api.schemas import EventType
 
@@ -63,4 +65,8 @@ class DeleteServicePrincipal:
         ).all():
             await RejectAppRequest(
                 app_request=app_request, rejection_reason=reason, current_user_id=self.current_user_id
+            ).execute()
+        for deletion_request in await pending_deletion_requests(DeletionRequest.is_requested_by(service_principal_id)):
+            await RejectDeletionRequest(
+                deletion_request=deletion_request, rejection_reason=reason, current_user_id=self.current_user_id
             ).execute()

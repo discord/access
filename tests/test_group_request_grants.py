@@ -723,6 +723,26 @@ def test_migration_keeps_existing_requesters_as_owners(tmp_path: Any) -> None:
     )
 
 
+async def test_plugin_approval_that_finds_something_gone_leaves_the_request_pending(
+    db: Db, mocker: MockerFixture
+) -> None:
+    from api.exceptions import ResourceGoneError
+
+    mocker.patch(
+        "api.operations.create_group_request.evaluate_conditional_access",
+        return_value=[ConditionalAccessResponse(approved=True, reason="rule")],
+    )
+    mocker.patch.object(ApproveGroupRequest, "execute", side_effect=ResourceGoneError("gone"))
+    gr = await CreateGroupRequest(
+        requester=await OktaUserFactory.create_async(),
+        requested_group_name="Vanished",
+        requested_group_type="okta_group",
+    ).execute()
+    assert gr is not None
+    await db.session.refresh(gr)
+    assert gr.status == AccessRequestStatus.PENDING
+
+
 async def test_request_saved_without_owners_makes_its_requester_the_owner(db: Db) -> None:
     requester = await OktaUserFactory.create_async()
     requester_id = requester.id

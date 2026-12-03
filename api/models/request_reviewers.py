@@ -11,6 +11,9 @@ Each request has a list of owner levels, nearest first:
 - A group request (`GroupRequest`) to create G: the owners of the requested
   app, if G is an app group; then Access admins.
 - An app request (`AppRequest`) to create an app: Access admins.
+- A deletion request (`DeletionRequest`) for group G: the owners of G; then
+  the owners of G's app, if G is an app group; then Access admins. For app A:
+  the owners of A; then Access admins.
 
 A user who owns at a level is an eligible reviewer, with three exceptions.
 The requester is not eligible. A deleted user is not eligible. And a user
@@ -19,9 +22,10 @@ G against an enabled `disallow_self_add_*` tag on G. Only a role request can
 do that, when the reviewer is a member of the requesting role. This matches
 `CheckForSelfAdd.execute_for_role`, which blocks that approval.
 
-An access or role request for a deleted group has no reviewers at any level.
-Deleting a group rejects its pending requests, so such a request is history;
-no one is assigned to it, and Access admins don't inherit it.
+An access, role, or deletion request for a deleted group (or a deletion
+request for a deleted app) has no reviewers at any level. Deleting the target
+rejects its pending requests, so such a request is history; no one is
+assigned to it, and Access admins don't inherit it.
 
 A request's assigned reviewers are the eligible reviewers at the nearest
 level that has any. Each level is a SQL condition on the request row. So one
@@ -46,6 +50,7 @@ from api.models.core_models import (
     App,
     AppGroup,
     AppRequest,
+    DeletionRequest,
     GroupRequest,
     OktaGroup,
     OktaGroupTagMap,
@@ -56,8 +61,8 @@ from api.models.core_models import (
 )
 
 OwnerLevel = Literal["group_owners", "app_owners", "access_admins"]
-AnyRequest = AccessRequest | RoleRequest | GroupRequest | AppRequest
-RequestModel = type[AccessRequest] | type[RoleRequest] | type[GroupRequest] | type[AppRequest]
+AnyRequest = AccessRequest | RoleRequest | GroupRequest | AppRequest | DeletionRequest
+RequestModel = type[AccessRequest] | type[RoleRequest] | type[GroupRequest] | type[AppRequest] | type[DeletionRequest]
 ReviewerId = ColumnExpressionArgument[str] | str
 _OwnershipCondition = Callable[[RequestModel, ReviewerId], ColumnElement[bool]]
 
@@ -92,15 +97,21 @@ def _exists(froms: tuple[Any, ...], *conditions: ColumnElement[bool]) -> ColumnE
     return exists().select_from(*froms).where(*conditions).correlate_except(*froms)
 
 
+def _target_group_id(request_cls: RequestModel) -> Any:
+    """The column naming the existing group an access, role, or deletion request is about."""
+    if request_cls is DeletionRequest:
+        return DeletionRequest.group_id
+    return cast(type[AccessRequest] | type[RoleRequest], request_cls).requested_group_id
+
+
 def _owns_group(request_cls: RequestModel, reviewer_id: ReviewerId) -> ColumnElement[bool]:
-    """The reviewer owns the requested group of an access or role request."""
-    assert request_cls is not GroupRequest
-    cls = cast(type[AccessRequest] | type[RoleRequest], request_cls)
+    """The reviewer owns the group of an access, role, or deletion request."""
+    assert request_cls is not GroupRequest and request_cls is not AppRequest
     group = aliased(OktaGroup)
     ownership = aliased(OktaUserGroupMember)
     return _exists(
         (group, ownership),
-        group.id == cls.requested_group_id,
+        group.id == _target_group_id(request_cls),
         group.deleted_at.is_(None),
         ownership.group_id == group.id,
         ownership.user_id == reviewer_id,
@@ -146,15 +157,21 @@ def _owns_app(request_cls: RequestModel, reviewer_id: ReviewerId) -> ColumnEleme
                 *owns_owners_group,
             ),
         )
-    cls = cast(type[AccessRequest] | type[RoleRequest], request_cls)
     group = aliased(AppGroup, flat=True)
-    return _exists(
+    via_group = _exists(
         (group, owners_group, ownership),
-        group.id == cls.requested_group_id,
+        group.id == _target_group_id(request_cls),
         group.deleted_at.is_(None),
         owners_group.app_id == group.app_id,
         *owns_owners_group,
     )
+    if request_cls is DeletionRequest:
+        # A deletion request names a group or an app; for an app, its own owners.
+        return or_(
+            via_group,
+            _exists((owners_group, ownership), owners_group.app_id == DeletionRequest.app_id, *owns_owners_group),
+        )
+    return via_group
 
 
 def _is_access_admin(_request_cls: RequestModel, reviewer_id: ReviewerId) -> ColumnElement[bool]:
@@ -177,13 +194,21 @@ def _is_access_admin(_request_cls: RequestModel, reviewer_id: ReviewerId) -> Col
 
 
 def _has_live_group(request_cls: RequestModel) -> ColumnElement[bool]:
-    """The request's group is not deleted; always true for a group or app request, which creates its target.
+    """The request's group (or a deletion request's app) is not deleted; always true for a group or app
+    request, which creates its target.
 
     Checked once per request row, outside the per-level conditions, so it
     adds a single lookup rather than one per candidate reviewer.
     """
     if request_cls is GroupRequest or request_cls is AppRequest:
         return true()
+    if request_cls is DeletionRequest:
+        group = aliased(OktaGroup)
+        app = aliased(App)
+        return or_(
+            _exists((group,), group.id == DeletionRequest.group_id, group.deleted_at.is_(None)),
+            _exists((app,), app.id == DeletionRequest.app_id, app.deleted_at.is_(None)),
+        )
     cls = cast(type[AccessRequest] | type[RoleRequest], request_cls)
     group = aliased(OktaGroup)
     return _exists((group,), group.id == cls.requested_group_id, group.deleted_at.is_(None))
