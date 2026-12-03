@@ -605,3 +605,29 @@ async def test_unmanaging_the_group_closes_its_deletion_requests(db: Db) -> None
     await db.session.refresh(stored)
     assert stored.status == AccessRequestStatus.REJECTED
     assert "no longer managed" in stored.resolution_reason
+
+
+async def test_search_matches_the_target_name(db: Db, client: AsyncClient, mock_user: Any) -> None:
+    """`q` matches the target group's or app's name, case-insensitively, including a deleted target."""
+    group = await OktaGroupFactory.create_async(name="Engineering-Tools")
+    owner = await OktaUserFactory.create_async()
+    await OktaUserGroupMemberFactory.create_async(user_id=owner.id, group_id=group.id, is_owner=True)
+    app = await AppFactory.create_async(name="Spreadsheets")
+    unrelated = await OktaGroupFactory.create_async(name="Marketing-Site")
+    group_id, owner_id, app_id = group.id, owner.id, app.id
+    requester = await OktaUserFactory.create_async()
+    group_request = await CreateDeletionRequest(requester=requester, group_id=group_id).execute()
+    app_request = await CreateDeletionRequest(requester=requester, app_id=app_id).execute()
+    await CreateDeletionRequest(requester=requester, group_id=unrelated.id).execute()
+    group_request_id, app_request_id = group_request.id, app_request.id
+
+    mock_user(owner_id)
+    assert (await client.put(f"{DR_URL}/{group_request_id}", json={"approved": True})).status_code == 200
+    assert await _deleted(db, OktaGroup, group_id)
+
+    found = (await client.get(DR_URL, params={"q": "engineering-TOOLS"})).json()
+    assert [i["id"] for i in found["items"]] == [group_request_id]
+    assert found["total"] == 1
+    found = (await client.get(DR_URL, params={"q": "spreadsheet"})).json()
+    assert [i["id"] for i in found["items"]] == [app_request_id]
+    assert found["total"] == 1
