@@ -46,24 +46,31 @@ export default defineConfig(
   },
   {
     files: ['src/**/*.{ts,tsx}'],
+    // typescript-eslint's type-checked rules (floating promises, unsafe `any`,
+    // redundant assertions) read types from the TS project, which covers only
+    // src/. Files outside it keep the untyped `recommended` set above.
+    extends: [tseslint.configs.recommendedTypeChecked, reactHooks.configs.flat['recommended-latest']],
     languageOptions: {
       globals: globals.browser,
-      // Type information for the rules that need it, such as
+      // Type information for the type-checked rules and for
       // @tanstack/query/no-void-query-fn.
       parserOptions: {
         projectService: true,
         tsconfigRootDir: import.meta.dirname,
       },
     },
-    plugins: {'react-hooks': reactHooks},
     rules: {
-      'react-hooks/rules-of-hooks': 'error',
       'react-hooks/exhaustive-deps': 'error',
       '@tanstack/query/exhaustive-deps': 'error',
+      // Warnings, not errors: these flag effects that copy search params or
+      // query results into state, and a memo keyed on a joined query-status
+      // string; reworking them changes when that state updates.
+      'react-hooks/set-state-in-effect': 'warn',
+      'react-hooks/use-memo': 'warn',
     },
   },
   {
-    files: ['*.{js,ts}', 'scripts/**/*.js', 'src/config/loadAccessConfig.js'],
+    files: ['*.{js,ts}', 'scripts/**/*.js', 'src/config/loadAccessConfig.js', '.github/ai-review/**/*.mjs'],
     languageOptions: {globals: globals.node},
   },
   eslintConfigPrettier,
