@@ -527,8 +527,9 @@ add a reviewer who is a member of the requesting role to G. This mirrors
 at the nearest level that has any. The detail pages list the **eligible reviewers by level**
 (`get_eligible_reviewers_by_level`): nearest first, each user once at their nearest level, levels
 with no eligible reviewer left out. The assigned reviewers are therefore listed first, and the
-rest show a requester who to contact to escalate. A request for a deleted group has no reviewers;
-deleting a group rejects its pending requests, so it's history, and Access admins don't inherit it.
+rest show a requester who to contact to escalate. A request for a deleted group (or a deletion
+request for a deleted app) has no reviewers; deleting the target rejects its pending requests, so
+it's history, and Access admins don't inherit it.
 
 Close notifications go to the reviewers assigned just before whatever closed the request. That
 can differ from who was notified when it opened: if the nearest level with an eligible reviewer
@@ -538,8 +539,9 @@ requests as a side effect of changing ownership or deleting a group takes the sn
 requests) before it makes the change, so its own change doesn't move who is notified.
 
 Assignment is not authorization. Who may approve or reject is checked by the resolve routes
-(`can_manage_group`, the self-approval guard, `CheckForSelfAdd`, and the group-request
-admin/app-owner checks); an Access admin can resolve any request. Every assigned reviewer can
+(`can_manage_group`, the self-approval guard, `CheckForSelfAdd`, the group-request
+admin/app-owner checks, the app-request admin check, and `can_approve_deletion`); an Access admin
+can resolve any request. Every assigned reviewer can
 approve; `tests/test_request_reviewers.py` checks that.
 
 ## Authorization
@@ -566,6 +568,25 @@ per-group `Depends` factory):
 
 The frontend mirrors this logic in `src/authorization.tsx`. When you change backend
 authorization rules, check whether the frontend needs updating too.
+
+### Service principals
+
+A **service principal** (`ServicePrincipal`, id prefixed `sp_`) is a registered non-human caller,
+such as a service authenticating with a Cloudflare service token. Access admins register and
+manage them; their owners are recorded for accountability and gain no permissions. A service
+principal is never a user: it has no `okta_user` row, so it never owns, joins, or approves
+anything, and it fails every ownership and admin check. Keep it that way: a change that lets a service principal hold
+a membership or ownership, or approve a request, breaks the model.
+
+A service principal changes things only by filing **group, app, and deletion requests**, which
+route to the usual reviewers. Their create routes take `CurrentRequester`, which resolves the
+caller to an active `OktaUser` or `ServicePrincipal`; routes a service principal must not call,
+such as creating an access or role request, use `reject_service_principal`. Code that handles a
+requester must accept both types: a `ServicePrincipal` has a `display_name` and `owners` but no
+`email`. A service principal's request must name at least one owner, the group or app it
+creates records it in `created_by_service_principal_id`, and requester-facing notifications are
+not sent to it. A conditional-access plugin can approve these requests automatically, for
+example to let a service delete only what it created.
 
 ### Read visibility is intentionally open to all authenticated users
 
@@ -616,20 +637,26 @@ owner, app owner (if app group), or Access admin.
 > *complementary* path: a role owner wanting access to a group they don't own initiates the
 > request (`can_manage_group(role)`) and the group owner approves (`can_manage_group(group)`).
 
-**`GroupRequest`** — a user requests creation of a new group, app group, or role. A new `App`
-cannot be requested via this flow. On approval, the requester is added as an owner. App group
-requests require selecting a parent app. For who reviews it, see Approver routing.
+**`GroupRequest`** — a user or service principal requests creation of a new group, app group,
+or role. A new `App` cannot be requested via this flow. The request names the users and roles to
+make owners and members of the new group; a user's request that names no owners names its
+requester, and a service principal is never made an owner. App group requests require selecting a
+parent app. For who reviews it, see Approver routing.
 
-**`AppRequest`** — a user or service principal requests creation of a new `App`, optionally
-with its owners and members and its initial app groups. A user's request that names no owners
-makes the requester the app's owner; a service principal is never made an owner, so its request
-must name one. Access admins review it.
+**`AppRequest`**: a user or service principal requests creation of a new `App`, optionally
+with its owners, owners-group members, tags, plugin, and initial app groups. A user's request
+that names no owners makes the requester the app's owner; a service principal is never made an
+owner, so its request must name one. Only Access admins approve it; the requester may withdraw it.
 
-**`DeletionRequest`** — a user or service principal requests deletion of exactly one group or
+**`DeletionRequest`**: a user or service principal requests deletion of exactly one group or
 app. Groups not managed by Access, app owner groups, and the Access app itself can't be
 targeted. Reviewers follow the same chain as an access request for the group, or the app's
-owners then Access admins for an app. Conditional access can approve one on creation, so treat
-filing it as potentially destructive.
+owners then Access admins for an app. Anyone who could delete the target directly approves it
+(`can_approve_deletion`: `can_manage_group` for a group, app owner or admin for an app).
+Approval runs `DeleteGroup` or `DeleteApp`, and deleting an app deletes every group in it,
+whoever created them. The requester may withdraw but never approve it. Deleting, or unmanaging,
+a target closes its other pending deletion requests. Conditional access can approve one on
+creation, so treat filing it as potentially destructive.
 
 ## MCP server
 
@@ -691,7 +718,11 @@ of its fire sites** (`DeleteGroup` and `ModifyGroupType`), calling
 longer resolves, and `sync_group` sweeps only live groups, so a deferred delete would vanish with
 nothing ever revisiting it — leaving the external group alive while Access shows the access as
 revoked. `defer_or_invoke_lifecycle_hook` routes `GROUP_DELETED` inline defensively so a new delete
-path cannot regress this. Because create/update responses no longer carry status a hook writes, a
+path cannot regress this. Because it fires inline, code that runs after `DeleteGroup` or `DeleteApp`
+(approving a deletion request, the sweep that closes a target's other requests) must not read ORM
+instances loaded before the delete: a failing plugin expires the instances it changed, the group
+among them, and a host rollback expires all of them. Serialize audit entries before the delete,
+carry ids across it, and reload what a notification needs afterwards. Because create/update responses no longer carry status a hook writes, a
 plugin declares `pending_values` on the status property holding its reconcile state and the group
 page refreshes until the value moves off them.
 
@@ -757,6 +788,12 @@ infrastructure details live there too.
   and role adds too
 - **Querying tags without filtering for enabled** — disabled tags still exist in the DB
 - **Putting operator-specific logic in the Access repo** — it belongs in an operator's own plugin
+- **Deleting a group or app without locking it first**: a route or operation that deletes a
+  target takes `lock_active_target` and re-checks that it's active, so a second concurrent delete
+  stops instead of deleting it again. `DeleteGroup` itself doesn't filter `deleted_at`, because the
+  syncer re-runs it on deleted groups to retry the Okta delete
+- **Assuming a requester is an `OktaUser`**: group, app, and deletion requests may come from a
+  `ServicePrincipal`, which has no `email`
 - **Rebuilding the reviewer chain** — use `api/models/request_reviewers.py`
   (`get_assigned_reviewers`, `is_assigned_reviewer`) instead of chaining
   `get_group_managers` / `get_app_managers` / `get_access_owners`
