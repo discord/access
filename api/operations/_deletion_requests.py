@@ -61,6 +61,20 @@ async def load_deletion_target(
     return DeletionTarget(app=(await db.session.scalars(stmt_app)).first())
 
 
+async def active_app_groups(app_id: str) -> list[AppGroup]:
+    """Return the app's active groups, including its owners group, by name."""
+    return list(
+        (
+            await db.session.scalars(
+                select(AppGroup)
+                .where(AppGroup.app_id == app_id)
+                .where(AppGroup.deleted_at.is_(None))
+                .order_by(AppGroup.name)
+            )
+        ).all()
+    )
+
+
 async def lock_active_target(*, group_id: str | None = None, app_id: str | None = None) -> bool:
     """Lock the group's or app's row until the transaction ends, so deletes of it run one at a time.
 

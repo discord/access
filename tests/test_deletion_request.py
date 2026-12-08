@@ -274,6 +274,47 @@ async def test_plugin_can_limit_service_to_what_it_created(
     assert notifications["completed"].call_count == 0
 
 
+@pytest.mark.parametrize("person_added_a_group", [True, False])
+async def test_plugin_can_check_who_created_each_group_of_an_app(
+    db: Db, mocker: MockerFixture, notifications: dict[str, Any], person_added_a_group: bool
+) -> None:
+    sp = ServicePrincipalFactory.build()
+    db.session.add(sp)
+    await db.session.commit()
+    sp_id = sp.id
+    app = await AppFactory.create_async(created_by_service_principal_id=sp_id)
+    app_id = app.id
+    owners_group = await AppGroupFactory.create_async(
+        app_id=app_id, is_owner=True, created_by_service_principal_id=sp_id
+    )
+    added_group = await AppGroupFactory.create_async(
+        app_id=app_id, created_by_service_principal_id=None if person_added_a_group else sp_id
+    )
+    await AppGroupFactory.create_async(app_id=app_id, deleted_at=added_group.created_at)
+    expected_group_ids = {owners_group.id, added_group.id}
+    seen_group_ids: set[str] = set()
+
+    async def rule(hook: Any, **kwargs: Any) -> list[ConditionalAccessResponse | None]:
+        requester, app, groups = kwargs["requester"], kwargs["app"], kwargs["groups"]
+        seen_group_ids.update(g.id for g in groups)
+        created = [app.created_by_service_principal_id, *(g.created_by_service_principal_id for g in groups)]
+        if all(creator == requester.id for creator in created):
+            return [ConditionalAccessResponse(approved=True, reason="created all of it")]
+        return [None]
+
+    mocker.patch("api.operations.create_deletion_request.evaluate_conditional_access", side_effect=rule)
+
+    dr = await CreateDeletionRequest(requester=sp_id, app_id=app_id).execute()
+    await db.session.refresh(dr)
+    assert seen_group_ids == expected_group_ids
+    if person_added_a_group:
+        assert dr.status == AccessRequestStatus.PENDING
+        assert not await _deleted(db, App, app_id)
+    else:
+        assert dr.status == AccessRequestStatus.APPROVED
+        assert await _deleted(db, App, app_id)
+
+
 async def test_plugins_can_read_a_service_principal_requesters_owners(
     db: Db, client: AsyncClient, mock_user: Any, mocker: MockerFixture, notifications: dict[str, Any]
 ) -> None:
