@@ -256,9 +256,9 @@ A service principal changes things only by filing the same requests users file, 
   the app.
 
 A [conditional-access plugin](#plugins) can approve or deny these requests as they are created, for example to let a
-service create groups in one app, or delete only what it created (for an app, checking each of its groups). Without one, every request waits for a human
-approver. Requester-facing notifications are not sent to service principals; a service reads the request to learn its
-outcome.
+service create groups in one app, or delete only what it created (for an app, checking each of its groups). Without
+one, every request waits for a human approver. Requester-facing notifications are not sent to service principals; a
+service reads the request to learn its outcome.
 
 ### Docker Build and Run
 
