@@ -8,13 +8,27 @@ import {defineConfig, devices} from '@playwright/test';
 const side = process.env.VISUAL_DIFF_SIDE ?? 'head';
 const outDir = process.env.VISUAL_DIFF_OUT_DIR ?? path.resolve(import.meta.dirname, '../../.visual-diff');
 
+/**
+ * The widths a page can be rendered at, each a project named for its width. The phone and tablet
+ * widths emulate a touch screen, so the app's `(pointer: coarse)` styles apply there as they would
+ * on a device.
+ */
+const WIDTHS = {
+  '375': {viewport: {width: 375, height: 812}, isMobile: true, hasTouch: true},
+  '768': {viewport: {width: 768, height: 1024}, isMobile: true, hasTouch: true},
+  '1440': {viewport: {width: 1440, height: 900}},
+};
+
+// `run.js --widths` picks which of them run; the first one also runs the route-coverage check.
+const widths = (process.env.VISUAL_DIFF_WIDTHS ?? '1440').split(',') as (keyof typeof WIDTHS)[];
+
 export default defineConfig({
   testDir: import.meta.dirname,
   testMatch: 'pages.spec.ts',
   outputDir: path.join(outDir, `test-results-${side}`),
   // Both sides write to and read from one directory, so the base run's screenshots become the
   // head run's expectations without anything ever being checked in.
-  snapshotPathTemplate: path.join(outDir, 'snapshots', '{arg}{ext}'),
+  snapshotPathTemplate: path.join(outDir, 'snapshots', '{projectName}', '{arg}{ext}'),
   fullyParallel: true,
   workers: 4,
   retries: 0,
@@ -35,25 +49,23 @@ export default defineConfig({
     contextOptions: {reducedMotion: 'reduce'},
     trace: 'off',
   },
-  projects: [
-    {
-      name: 'chromium',
-      use: {
-        ...devices['Desktop Chrome'],
-        viewport: {width: 1440, height: 900},
-        deviceScaleFactor: 1,
-        // Software rendering with hinting and subpixel text off, so the same page renders to the
-        // same pixels from one run to the next.
-        launchOptions: {
-          args: [
-            '--disable-gpu',
-            '--force-color-profile=srgb',
-            '--font-render-hinting=none',
-            '--disable-lcd-text',
-            '--disable-font-subpixel-positioning',
-          ],
-        },
+  projects: widths.map((width) => ({
+    name: width,
+    use: {
+      ...devices['Desktop Chrome'],
+      ...WIDTHS[width],
+      deviceScaleFactor: 1,
+      // Software rendering with hinting and subpixel text off, so the same page renders to the
+      // same pixels from one run to the next.
+      launchOptions: {
+        args: [
+          '--disable-gpu',
+          '--force-color-profile=srgb',
+          '--font-render-hinting=none',
+          '--disable-lcd-text',
+          '--disable-font-subpixel-positioning',
+        ],
       },
     },
-  ],
+  })),
 });

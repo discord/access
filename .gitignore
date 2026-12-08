@@ -14,9 +14,6 @@ instance/*
 /.visual-diff/
 # Ephemeral OpenAPI spec dumped by the client-drift CI check / local codegen
 /openapi.json
-# Output of the screenshot harness (`npm run screenshots`)
-/e2e/screenshots/
-/e2e/.results/
 
 ### Python ###
 # Byte-compiled / optimized / DLL files
