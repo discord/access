@@ -274,6 +274,47 @@ async def test_plugin_can_limit_service_to_what_it_created(
     assert notifications["completed"].call_count == 0
 
 
+@pytest.mark.parametrize("person_added_a_group", [True, False])
+async def test_plugin_can_check_who_created_each_group_of_an_app(
+    db: Db, mocker: MockerFixture, notifications: dict[str, Any], person_added_a_group: bool
+) -> None:
+    sp = ServicePrincipalFactory.build()
+    db.session.add(sp)
+    await db.session.commit()
+    sp_id = sp.id
+    app = await AppFactory.create_async(created_by_service_principal_id=sp_id)
+    app_id = app.id
+    owners_group = await AppGroupFactory.create_async(
+        app_id=app_id, is_owner=True, created_by_service_principal_id=sp_id
+    )
+    added_group = await AppGroupFactory.create_async(
+        app_id=app_id, created_by_service_principal_id=None if person_added_a_group else sp_id
+    )
+    await AppGroupFactory.create_async(app_id=app_id, deleted_at=added_group.created_at)
+    expected_group_ids = {owners_group.id, added_group.id}
+    seen_group_ids: set[str] = set()
+
+    async def rule(hook: Any, **kwargs: Any) -> list[ConditionalAccessResponse | None]:
+        requester, app, groups = kwargs["requester"], kwargs["app"], kwargs["groups"]
+        seen_group_ids.update(g.id for g in groups)
+        created = [app.created_by_service_principal_id, *(g.created_by_service_principal_id for g in groups)]
+        if all(creator == requester.id for creator in created):
+            return [ConditionalAccessResponse(approved=True, reason="created all of it")]
+        return [None]
+
+    mocker.patch("api.operations.create_deletion_request.evaluate_conditional_access", side_effect=rule)
+
+    dr = await CreateDeletionRequest(requester=sp_id, app_id=app_id).execute()
+    await db.session.refresh(dr)
+    assert seen_group_ids == expected_group_ids
+    if person_added_a_group:
+        assert dr.status == AccessRequestStatus.PENDING
+        assert not await _deleted(db, App, app_id)
+    else:
+        assert dr.status == AccessRequestStatus.APPROVED
+        assert await _deleted(db, App, app_id)
+
+
 async def test_plugins_can_read_a_service_principal_requesters_owners(
     db: Db, client: AsyncClient, mock_user: Any, mocker: MockerFixture, notifications: dict[str, Any]
 ) -> None:
@@ -498,6 +539,70 @@ async def test_approval_fires_group_deleted(db: Db, client: AsyncClient, mock_us
     assert hook.call_args.args[0] == AppGroupLifecycleHook.GROUP_DELETED
 
 
+def _expire_all_in_lifecycle_hook(db: Db, mocker: MockerFixture) -> None:
+    """Make group_deleted expire every instance in the session, as a host rollback does."""
+
+    async def roll_back(*args: Any, **kwargs: Any) -> list[BaseException]:
+        db.session.expire_all()
+        return [RuntimeError("plugin failed")]
+
+    mocker.patch("api.operations.delete_group.invoke_app_group_lifecycle_hook", side_effect=roll_back)
+
+
+async def test_approval_survives_a_rollback_in_the_lifecycle_hook(
+    db: Db, client: AsyncClient, mock_user: Any, mocker: MockerFixture, notifications: dict[str, Any]
+) -> None:
+    group_id, owner_id = await _owned_group(db)
+    group_name = (await db.session.get(OktaGroup, group_id)).name  # type: ignore[union-attr]
+    dr = await CreateDeletionRequest(requester=await OktaUserFactory.create_async(), group_id=group_id).execute()
+    dr_id = dr.id
+    _expire_all_in_lifecycle_hook(db, mocker)
+
+    mock_user(owner_id)
+    rep = await client.put(f"{DR_URL}/{dr_id}", json={"approved": True})
+    assert rep.status_code == 200, rep.text
+    assert await _deleted(db, OktaGroup, group_id)
+    kwargs = notifications["completed"].call_args.kwargs
+    assert kwargs["deletion_request"].status == AccessRequestStatus.APPROVED
+    assert kwargs["group"].name == group_name
+    assert [a.id for a in kwargs["approvers"]] == [owner_id]
+    assert kwargs["requester"].email
+
+
+async def test_closing_requests_survives_a_rollback_in_the_lifecycle_hook(
+    db: Db, client: AsyncClient, mocker: MockerFixture, notifications: dict[str, Any]
+) -> None:
+    group_id, owner_id = await _owned_group(db)
+    owner_email = (await db.session.get(OktaUser, owner_id)).email  # type: ignore[union-attr]
+    dr = await CreateDeletionRequest(requester=await OktaUserFactory.create_async(), group_id=group_id).execute()
+    dr_id = dr.id
+    _expire_all_in_lifecycle_hook(db, mocker)
+
+    assert (await client.delete(f"/api/groups/{group_id}")).status_code == 200
+    kwargs = notifications["completed"].call_args.kwargs
+    assert kwargs["deletion_request"].id == dr_id
+    assert kwargs["deletion_request"].status == AccessRequestStatus.REJECTED
+    assert [a.email for a in kwargs["approvers"]] == [owner_email]
+
+
+async def test_plugin_approval_survives_a_rollback_in_the_lifecycle_hook(
+    db: Db, client: AsyncClient, mock_user: Any, mocker: MockerFixture
+) -> None:
+    sp_id, _ = await _principal(db)
+    group_id, _ = await _owned_group(db)
+    mocker.patch(
+        "api.operations.create_deletion_request.evaluate_conditional_access",
+        return_value=[ConditionalAccessResponse(approved=True, reason="created it")],
+    )
+    _expire_all_in_lifecycle_hook(db, mocker)
+
+    mock_user(sp_id)
+    rep = await client.post(DR_URL, json={"group_id": group_id})
+    assert rep.status_code == 201, rep.text
+    assert rep.json()["status"] == AccessRequestStatus.APPROVED
+    assert await _deleted(db, OktaGroup, group_id)
+
+
 async def test_a_reject_during_the_delete_finds_the_request_approved(
     db: Db, client: AsyncClient, mock_user: Any, mocker: MockerFixture
 ) -> None:
@@ -605,3 +710,29 @@ async def test_unmanaging_the_group_closes_its_deletion_requests(db: Db) -> None
     await db.session.refresh(stored)
     assert stored.status == AccessRequestStatus.REJECTED
     assert "no longer managed" in stored.resolution_reason
+
+
+async def test_search_matches_the_target_name(db: Db, client: AsyncClient, mock_user: Any) -> None:
+    """`q` matches the target group's or app's name, case-insensitively, including a deleted target."""
+    group = await OktaGroupFactory.create_async(name="Engineering-Tools")
+    owner = await OktaUserFactory.create_async()
+    await OktaUserGroupMemberFactory.create_async(user_id=owner.id, group_id=group.id, is_owner=True)
+    app = await AppFactory.create_async(name="Spreadsheets")
+    unrelated = await OktaGroupFactory.create_async(name="Marketing-Site")
+    group_id, owner_id, app_id = group.id, owner.id, app.id
+    requester = await OktaUserFactory.create_async()
+    group_request = await CreateDeletionRequest(requester=requester, group_id=group_id).execute()
+    app_request = await CreateDeletionRequest(requester=requester, app_id=app_id).execute()
+    await CreateDeletionRequest(requester=requester, group_id=unrelated.id).execute()
+    group_request_id, app_request_id = group_request.id, app_request.id
+
+    mock_user(owner_id)
+    assert (await client.put(f"{DR_URL}/{group_request_id}", json={"approved": True})).status_code == 200
+    assert await _deleted(db, OktaGroup, group_id)
+
+    found = (await client.get(DR_URL, params={"q": "engineering-TOOLS"})).json()
+    assert [i["id"] for i in found["items"]] == [group_request_id]
+    assert found["total"] == 1
+    found = (await client.get(DR_URL, params={"q": "spreadsheet"})).json()
+    assert [i["id"] for i in found["items"]] == [app_request_id]
+    assert found["total"] == 1

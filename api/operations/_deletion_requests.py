@@ -10,7 +10,7 @@ from sqlalchemy.orm import joinedload, with_polymorphic
 
 from api.exceptions import InvalidRequestError, ResourceGoneError
 from api.extensions import db
-from api.models import AccessRequestStatus, App, AppGroup, DeletionRequest, OktaGroup, RoleGroup
+from api.models import AccessRequestStatus, App, AppGroup, DeletionRequest, OktaGroup, OktaUser, RoleGroup
 
 
 @dataclass
@@ -59,6 +59,49 @@ async def load_deletion_target(
     if active_only:
         stmt_app = stmt_app.where(App.deleted_at.is_(None))
     return DeletionTarget(app=(await db.session.scalars(stmt_app)).first())
+
+
+async def load_users(user_ids: list[str]) -> list[OktaUser]:
+    """Load the users with these ids, in the same order, replacing any expired instances in the session."""
+    users = {
+        user.id: user
+        for user in await db.session.scalars(
+            select(OktaUser).where(OktaUser.id.in_(user_ids)).execution_options(populate_existing=True)
+        )
+    }
+    return [users[user_id] for user_id in user_ids if user_id in users]
+
+
+async def active_app_groups(app_id: str) -> list[AppGroup]:
+    """Return the app's active groups, including its owners group, by name."""
+    return list(
+        (
+            await db.session.scalars(
+                select(AppGroup)
+                .where(AppGroup.app_id == app_id)
+                .where(AppGroup.deleted_at.is_(None))
+                .order_by(AppGroup.name)
+            )
+        ).all()
+    )
+
+
+async def lock_active_target(*, group_id: str | None = None, app_id: str | None = None) -> bool:
+    """Lock the group's or app's row until the transaction ends, so deletes of it run one at a time.
+
+    Args:
+        group_id: The group's id. Exactly one of `group_id` and `app_id` is given.
+        app_id: The app's id.
+
+    Returns:
+        Whether the target is still active once the lock is held. A delete that waited on
+        another one finds the target deleted and must not delete it again.
+    """
+    if group_id is not None:
+        stmt = select(OktaGroup.id).where(OktaGroup.id == group_id).where(OktaGroup.deleted_at.is_(None))
+    else:
+        stmt = select(App.id).where(App.id == app_id).where(App.deleted_at.is_(None))
+    return (await db.session.scalars(stmt.with_for_update())).first() is not None
 
 
 async def load_deletable_target(*, group_id: str | None = None, app_id: str | None = None) -> DeletionTarget:

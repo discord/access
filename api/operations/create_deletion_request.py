@@ -8,7 +8,7 @@ from api.extensions import db
 from api.models import AccessRequestStatus, DeletionRequest, OktaUser, ServicePrincipal
 from api.models.request_reviewers import get_assigned_reviewers
 from api.operations._conditional_access import apply_conditional_access, current_status
-from api.operations._deletion_requests import load_deletable_target
+from api.operations._deletion_requests import active_app_groups, load_deletable_target
 from api.operations._fan_out import defer_notification
 from api.operations._requesters import load_active_requester, requester_graph, split_requester
 from api.operations._service_principals import audit_ref
@@ -102,7 +102,7 @@ class CreateDeletionRequest:
             _CREATED_HOOK[target.kind],
             deletion_request=deletion_request,
             requester=requester,
-            **({"group": group} if target.kind == "group" else {"app": app}),
+            **({"group": group} if app is None else {"app": app, "groups": await active_app_groups(app.id)}),
         )
         if await apply_conditional_access(
             responses,

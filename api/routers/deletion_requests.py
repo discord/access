@@ -12,12 +12,12 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi_pagination.ext.sqlalchemy import apaginate
 from sqlalchemy import String, cast, false, or_, select
-from sqlalchemy.orm import joinedload, selectinload
+from sqlalchemy.orm import aliased, joinedload, selectinload
 
 from api.auth.dependencies import CurrentRequester, CurrentUserId
 from api.auth.permissions import can_approve_deletion
 from api.database import DbSession
-from api.models import AccessRequestStatus, DeletionRequest, OktaUser, ServicePrincipal
+from api.models import AccessRequestStatus, App, DeletionRequest, OktaGroup, OktaUser, ServicePrincipal
 from api.models.request_reviewers import is_assigned_reviewer
 from api.operations import ApproveDeletionRequest, CreateDeletionRequest, RejectDeletionRequest
 from api.operations._deletion_requests import load_deletable_target, targets
@@ -94,12 +94,21 @@ async def list_deletion_requests(
     if q_args.q:
         like = f"%{q_args.q}%"
         stmt, requester_clauses = join_requester_for_search(stmt, DeletionRequest, like)
-        stmt = stmt.where(
-            or_(
-                DeletionRequest.id.like(f"{q_args.q}%"),
-                cast(DeletionRequest.status, String).ilike(like),
-                DeletionRequest.request_reason.ilike(like),
-                *requester_clauses,
+        # Not filtered on deleted_at: an approved request's target is deleted and still found by name.
+        target_group = aliased(OktaGroup)
+        target_app = aliased(App)
+        stmt = (
+            stmt.outerjoin(DeletionRequest.group.of_type(target_group))
+            .outerjoin(DeletionRequest.app.of_type(target_app))
+            .where(
+                or_(
+                    DeletionRequest.id.like(f"{q_args.q}%"),
+                    cast(DeletionRequest.status, String).ilike(like),
+                    DeletionRequest.request_reason.ilike(like),
+                    target_group.name.ilike(like),
+                    target_app.name.ilike(like),
+                    *requester_clauses,
+                )
             )
         )
     return await apaginate(db, stmt, transformer=validated(DeletionRequestDetail))

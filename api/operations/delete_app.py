@@ -86,7 +86,7 @@ class DeleteApp:
         # End all tag mappings for this app (OktaGroupTagMaps are ended by the DeleteGroup operation above)
         await db.session.execute(
             update(AppTagMap)
-            .where(AppTagMap.app_id == app.id)
+            .where(AppTagMap.app_id == deleted_app_id)
             .where(
                 or_(
                     AppTagMap.ended_at.is_(None),

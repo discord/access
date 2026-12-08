@@ -485,11 +485,14 @@ async def delete_app(
     app_obj: AppForOwner,
 ) -> DeleteMessage:
     from api.operations import DeleteApp
+    from api.operations._deletion_requests import lock_active_target
 
     # The reserved Access app underpins admin auth — deleting it would brick
     # the app, so refuse outright.
     if app_obj.name == App.ACCESS_APP_RESERVED_NAME:
         raise HTTPException(400, "The Access Application cannot be deleted")
+    if not await lock_active_target(app_id=app_obj.id):
+        raise HTTPException(404, "Not Found")
 
     await DeleteApp(app=app_obj, current_user_id=current_user_id).execute()
     return DeleteMessage(deleted=True)

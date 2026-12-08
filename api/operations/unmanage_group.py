@@ -59,7 +59,7 @@ class UnmanageGroup:
         # Capture assigned reviewers before unmanaging changes ownership; see `snapshot_assigned_reviewers`.
         access_reviewers: dict[str, list[OktaUser]] = {}
         role_reviewers: dict[str, list[OktaUser]] = {}
-        deletion_reviewers: dict[str, list[OktaUser]] = {}
+        deletion_reviewers: dict[str, list[str]] = {}
         if not dry_run:
             access_reviewers, role_reviewers = await snapshot_obsolete_request_reviewers(group.id)
             deletion_reviewers = await snapshot_pending_deletion_requests(group_id=group.id)

@@ -10,6 +10,7 @@ from api.models import AccessRequestStatus, DeletionRequest, OktaUser, ServicePr
 from api.models.request_reviewers import get_assigned_reviewers, snapshot_assigned_reviewers
 from api.operations._deletion_requests import (
     load_deletion_target,
+    load_users,
     lock_deletion_request,
     pending_deletion_requests,
     targets,
@@ -150,20 +151,24 @@ class RejectDeletionRequest:
 
 async def snapshot_pending_deletion_requests(
     *, group_id: str | None = None, app_id: str | None = None
-) -> dict[str, list[OktaUser]]:
-    """Return the assigned reviewers of the pending deletion requests for a group or app.
+) -> dict[str, list[str]]:
+    """Return the ids of the assigned reviewers of the pending deletion requests for a group or app.
 
     Call it before a change that ends the target's ownerships, such as deleting it,
-    so `reject_pending_deletion_requests` notifies who was assigned before.
+    so `reject_pending_deletion_requests` notifies who was assigned before. Ids, not
+    users, since the change may fire a plugin hook whose failure expires loaded users.
 
     Args:
         group_id: The group. Exactly one of `group_id` and `app_id` is given.
         app_id: The app.
 
     Returns:
-        Request id to that request's assigned reviewers.
+        Request id to the ids of that request's assigned reviewers.
     """
-    return await snapshot_assigned_reviewers(await pending_deletion_requests(targets(group_id=group_id, app_id=app_id)))
+    snapshot = await snapshot_assigned_reviewers(
+        await pending_deletion_requests(targets(group_id=group_id, app_id=app_id))
+    )
+    return {request_id: [reviewer.id for reviewer in reviewers] for request_id, reviewers in snapshot.items()}
 
 
 async def reject_pending_deletion_requests(
@@ -173,7 +178,7 @@ async def reject_pending_deletion_requests(
     reason: str,
     closed_by_user_id: str | None = None,
     except_id: str | None = None,
-    assigned_reviewers: dict[str, list[OktaUser]] | None = None,
+    assigned_reviewers: dict[str, list[str]] | None = None,
 ) -> None:
     """Close the pending deletion requests for a group or app that can no longer be deleted as requested.
 
@@ -193,7 +198,9 @@ async def reject_pending_deletion_requests(
                 deletion_request=deletion_request.id,
                 rejection_reason=reason,
                 closed_by_user_id=closed_by_user_id,
-                assigned_reviewers=(assigned_reviewers or {}).get(deletion_request.id),
+                assigned_reviewers=await load_users(assigned_reviewers[deletion_request.id])
+                if assigned_reviewers is not None and deletion_request.id in assigned_reviewers
+                else None,
             ).execute()
         except ConflictError:
             # Resolved since it was listed, so there is nothing left to close, and the

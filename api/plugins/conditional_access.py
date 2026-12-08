@@ -9,6 +9,7 @@ import pluggy
 from api.models import (
     AccessRequest,
     App,
+    AppGroup,
     AppRequest,
     DeletionRequest,
     GroupRequest,
@@ -144,15 +145,24 @@ class ConditionalAccessPluginSpec:
         self,
         deletion_request: DeletionRequest,
         app: App,
+        groups: list[AppGroup],
         requester: OktaUser | ServicePrincipal,
     ) -> ConditionalAccessResponse | None:
         """Automatically approve, deny, or continue a request to delete ``app``.
 
+        Approving the request deletes the app and all of its groups, the same as
+        deleting the app directly. That includes groups created by people or by
+        other services. ``groups`` lists every group that will be deleted: the app's
+        active groups, including its owners group.
+
+        ``created_by_service_principal_id`` on the app and on each group names the
+        service principal whose request created it, and is None otherwise. To let a
+        service delete only what it created, approve only when the app and every
+        group name the requester, and otherwise return None to leave the request
+        for a human approver.
+
         ``requester`` is the user or service principal that filed the request; a
-        service principal has no ``email``. ``app.created_by_service_principal_id``
-        names the service principal whose request created the app, if any. An
-        approval deletes the app and its groups as a direct delete would and is
-        recorded with no resolver.
+        service principal has no ``email``. An approval is recorded with no resolver.
         """
 
 
