@@ -539,6 +539,70 @@ async def test_approval_fires_group_deleted(db: Db, client: AsyncClient, mock_us
     assert hook.call_args.args[0] == AppGroupLifecycleHook.GROUP_DELETED
 
 
+def _expire_all_in_lifecycle_hook(db: Db, mocker: MockerFixture) -> None:
+    """Make group_deleted expire every instance in the session, as a host rollback does."""
+
+    async def roll_back(*args: Any, **kwargs: Any) -> list[BaseException]:
+        db.session.expire_all()
+        return [RuntimeError("plugin failed")]
+
+    mocker.patch("api.operations.delete_group.invoke_app_group_lifecycle_hook", side_effect=roll_back)
+
+
+async def test_approval_survives_a_rollback_in_the_lifecycle_hook(
+    db: Db, client: AsyncClient, mock_user: Any, mocker: MockerFixture, notifications: dict[str, Any]
+) -> None:
+    group_id, owner_id = await _owned_group(db)
+    group_name = (await db.session.get(OktaGroup, group_id)).name  # type: ignore[union-attr]
+    dr = await CreateDeletionRequest(requester=await OktaUserFactory.create_async(), group_id=group_id).execute()
+    dr_id = dr.id
+    _expire_all_in_lifecycle_hook(db, mocker)
+
+    mock_user(owner_id)
+    rep = await client.put(f"{DR_URL}/{dr_id}", json={"approved": True})
+    assert rep.status_code == 200, rep.text
+    assert await _deleted(db, OktaGroup, group_id)
+    kwargs = notifications["completed"].call_args.kwargs
+    assert kwargs["deletion_request"].status == AccessRequestStatus.APPROVED
+    assert kwargs["group"].name == group_name
+    assert [a.id for a in kwargs["approvers"]] == [owner_id]
+    assert kwargs["requester"].email
+
+
+async def test_closing_requests_survives_a_rollback_in_the_lifecycle_hook(
+    db: Db, client: AsyncClient, mocker: MockerFixture, notifications: dict[str, Any]
+) -> None:
+    group_id, owner_id = await _owned_group(db)
+    owner_email = (await db.session.get(OktaUser, owner_id)).email  # type: ignore[union-attr]
+    dr = await CreateDeletionRequest(requester=await OktaUserFactory.create_async(), group_id=group_id).execute()
+    dr_id = dr.id
+    _expire_all_in_lifecycle_hook(db, mocker)
+
+    assert (await client.delete(f"/api/groups/{group_id}")).status_code == 200
+    kwargs = notifications["completed"].call_args.kwargs
+    assert kwargs["deletion_request"].id == dr_id
+    assert kwargs["deletion_request"].status == AccessRequestStatus.REJECTED
+    assert [a.email for a in kwargs["approvers"]] == [owner_email]
+
+
+async def test_plugin_approval_survives_a_rollback_in_the_lifecycle_hook(
+    db: Db, client: AsyncClient, mock_user: Any, mocker: MockerFixture
+) -> None:
+    sp_id, _ = await _principal(db)
+    group_id, _ = await _owned_group(db)
+    mocker.patch(
+        "api.operations.create_deletion_request.evaluate_conditional_access",
+        return_value=[ConditionalAccessResponse(approved=True, reason="created it")],
+    )
+    _expire_all_in_lifecycle_hook(db, mocker)
+
+    mock_user(sp_id)
+    rep = await client.post(DR_URL, json={"group_id": group_id})
+    assert rep.status_code == 201, rep.text
+    assert rep.json()["status"] == AccessRequestStatus.APPROVED
+    assert await _deleted(db, OktaGroup, group_id)
+
+
 async def test_a_reject_during_the_delete_finds_the_request_approved(
     db: Db, client: AsyncClient, mock_user: Any, mocker: MockerFixture
 ) -> None:

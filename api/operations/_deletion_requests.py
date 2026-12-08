@@ -10,7 +10,7 @@ from sqlalchemy.orm import joinedload, with_polymorphic
 
 from api.exceptions import InvalidRequestError, ResourceGoneError
 from api.extensions import db
-from api.models import AccessRequestStatus, App, AppGroup, DeletionRequest, OktaGroup, RoleGroup
+from api.models import AccessRequestStatus, App, AppGroup, DeletionRequest, OktaGroup, OktaUser, RoleGroup
 
 
 @dataclass
@@ -59,6 +59,17 @@ async def load_deletion_target(
     if active_only:
         stmt_app = stmt_app.where(App.deleted_at.is_(None))
     return DeletionTarget(app=(await db.session.scalars(stmt_app)).first())
+
+
+async def load_users(user_ids: list[str]) -> list[OktaUser]:
+    """Load the users with these ids, in the same order, replacing any expired instances in the session."""
+    users = {
+        user.id: user
+        for user in await db.session.scalars(
+            select(OktaUser).where(OktaUser.id.in_(user_ids)).execution_options(populate_existing=True)
+        )
+    }
+    return [users[user_id] for user_id in user_ids if user_id in users]
 
 
 async def active_app_groups(app_id: str) -> list[AppGroup]:

@@ -8,7 +8,13 @@ from api.exceptions import ConflictError, ResourceGoneError
 from api.extensions import db
 from api.models import AccessRequestStatus, DeletionRequest, OktaUser, ServicePrincipal
 from api.models.request_reviewers import get_assigned_reviewers
-from api.operations._deletion_requests import load_deletable_target, lock_active_target, lock_deletion_request
+from api.operations._deletion_requests import (
+    load_deletable_target,
+    load_deletion_target,
+    load_users,
+    lock_active_target,
+    lock_deletion_request,
+)
 from api.operations._fan_out import defer_notification
 from api.operations._requesters import load_active_requester, load_requester, requester_graph, split_requester
 from api.operations._service_principals import audit_ref
@@ -79,7 +85,7 @@ class ApproveDeletionRequest:
         approver_email = approver.email if approver else None
 
         # Who to notify is read before the delete ends the target's ownerships.
-        approvers = await get_assigned_reviewers(deletion_request) if self.notify else []
+        approver_ids = [a.id for a in await get_assigned_reviewers(deletion_request)] if self.notify else []
 
         # Recorded on the locked request before the delete, whose first commit saves both and
         # releases the lock, so a concurrent reject finds the request already approved.
@@ -87,6 +93,27 @@ class ApproveDeletionRequest:
         deletion_request.resolved_at = func.now()
         deletion_request.resolver_user_id = approver_id
         deletion_request.resolution_reason = self.approval_reason
+
+        # Serialized now, since the delete fires a plugin hook whose failure can expire these
+        # instances, and logged once the target is deleted, so a failed delete records no approval.
+        requester_user, requester_service_principal = split_requester(requester)
+        _ctx = get_request_context()
+        audit_entry = AuditLogSchema().dumps(
+            {
+                "event_type": EventType.deletion_request_approve,
+                "user_agent": _ctx.user_agent if _ctx else None,
+                "ip": _ctx.ip if _ctx else None,
+                "current_user_id": approver_id,
+                "current_user_email": approver_email,
+                "deletion_request": deletion_request,
+                "group": target.group,
+                "app": target.app,
+                "requester": requester_user,
+                "requester_service_principal": audit_ref(requester_service_principal),
+            }
+        )
+        group_id, app_id = deletion_request.group_id, deletion_request.app_id
+        requester_id = requester.id
 
         if target.group is not None:
             await DeleteGroup(
@@ -98,35 +125,18 @@ class ApproveDeletionRequest:
                 app=target.app, current_user_id=approver_id, deletion_request_id=deletion_request_id
             ).execute()
 
-        deletion_request = await db.session.get(DeletionRequest, deletion_request_id)
-        assert deletion_request is not None
+        logging.getLogger("access.audit").info(audit_entry)
 
-        # Logged once the target is deleted, so a failed delete records no approval.
-        requester_user, requester_service_principal = split_requester(
-            await load_active_requester(deletion_request.requester_id)
-        )
-        _ctx = get_request_context()
-        logging.getLogger("access.audit").info(
-            AuditLogSchema().dumps(
-                {
-                    "event_type": EventType.deletion_request_approve,
-                    "user_agent": _ctx.user_agent if _ctx else None,
-                    "ip": _ctx.ip if _ctx else None,
-                    "current_user_id": approver_id,
-                    "current_user_email": approver_email,
-                    "deletion_request": deletion_request,
-                    "group": target.group,
-                    "app": target.app,
-                    "requester": requester_user,
-                    "requester_service_principal": audit_ref(requester_service_principal),
-                }
-            )
-        )
+        # Reloaded rather than reused, for the same reason the audit entry was serialized early.
+        deletion_request = await db.session.get(DeletionRequest, deletion_request_id, populate_existing=True)
+        assert deletion_request is not None
 
         # Approvers are always told the request closed. A service principal requester
         # reads the outcome from the request, so it isn't notified.
         if self.notify:
-            requester = await load_requester(deletion_request.requester_id)
+            target = await load_deletion_target(group_id=group_id, app_id=app_id, active_only=False)
+            requester = await load_requester(requester_id)
+            approvers = await load_users(approver_ids)
             await defer_notification(
                 db.session,
                 NotificationHook.ACCESS_DELETION_REQUEST_COMPLETED,
