@@ -41,6 +41,7 @@ from api.operations import (
     ModifyGroupType,
     ModifyGroupUsers,
 )
+from api.operations._deletion_requests import lock_active_target
 from api.operations._service_principals import require_role_owns_no_service_principal
 from api.operations.constraints import CheckForReason, CheckForSelfAdd
 from api.pagination import Page, validated
@@ -589,6 +590,8 @@ async def delete_group(group_id: str, db: DbSession, current_user_id: CurrentUse
         raise HTTPException(400, "Groups not managed by Access cannot be modified")
     if type(group) is AppGroup and group.is_owner:
         raise HTTPException(400, "Application owner groups cannot be deleted without first deleting the application")
+    if not await lock_active_target(group_id=group.id):
+        raise HTTPException(404, "Not Found")
     await DeleteGroup(group=group, current_user_id=current_user_id).execute()
     return DeleteMessage(deleted=True)
 

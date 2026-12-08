@@ -61,6 +61,24 @@ async def load_deletion_target(
     return DeletionTarget(app=(await db.session.scalars(stmt_app)).first())
 
 
+async def lock_active_target(*, group_id: str | None = None, app_id: str | None = None) -> bool:
+    """Lock the group's or app's row until the transaction ends, so deletes of it run one at a time.
+
+    Args:
+        group_id: The group's id. Exactly one of `group_id` and `app_id` is given.
+        app_id: The app's id.
+
+    Returns:
+        Whether the target is still active once the lock is held. A delete that waited on
+        another one finds the target deleted and must not delete it again.
+    """
+    if group_id is not None:
+        stmt = select(OktaGroup.id).where(OktaGroup.id == group_id).where(OktaGroup.deleted_at.is_(None))
+    else:
+        stmt = select(App.id).where(App.id == app_id).where(App.deleted_at.is_(None))
+    return (await db.session.scalars(stmt.with_for_update())).first() is not None
+
+
 async def load_deletable_target(*, group_id: str | None = None, app_id: str | None = None) -> DeletionTarget:
     """Load the active group or app a deletion request targets and check it may be deleted.
 

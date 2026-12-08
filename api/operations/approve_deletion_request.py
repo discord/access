@@ -8,7 +8,7 @@ from api.exceptions import ConflictError, ResourceGoneError
 from api.extensions import db
 from api.models import AccessRequestStatus, DeletionRequest, OktaUser, ServicePrincipal
 from api.models.request_reviewers import get_assigned_reviewers
-from api.operations._deletion_requests import load_deletable_target, lock_deletion_request
+from api.operations._deletion_requests import load_deletable_target, lock_active_target, lock_deletion_request
 from api.operations._fan_out import defer_notification
 from api.operations._requesters import load_active_requester, load_requester, requester_graph, split_requester
 from api.operations._service_principals import audit_ref
@@ -60,6 +60,8 @@ class ApproveDeletionRequest:
         if requester is None:
             raise ConflictError("The requester is no longer active")
 
+        if not await lock_active_target(group_id=deletion_request.group_id, app_id=deletion_request.app_id):
+            raise ResourceGoneError("The target was already deleted")
         target = await load_deletable_target(group_id=deletion_request.group_id, app_id=deletion_request.app_id)
 
         approver: OktaUser | None = None
