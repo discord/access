@@ -74,6 +74,37 @@ const openNavSection = async (page: Page) => {
   await expect(section).toHaveAttribute('aria-expanded', 'true');
 };
 
+/** A member's row in a group page's member list, the layout below `md`. */
+const memberRow = (page: Page, name: string) =>
+  page.getByRole('list', {name: 'members'}).getByRole('button', {name: new RegExp(name)});
+
+/** Expands Jamie Martinez's member row and waits for it to finish opening. */
+const expandMember = async (page: Page) => {
+  const row = memberRow(page, 'Jamie Martinez');
+  await row.click();
+  await expect(row).toHaveAttribute('aria-expanded', 'true');
+  const body = page.locator(`[id="${await row.getAttribute('aria-controls')}"]`);
+  await expect(body).toHaveClass(/MuiCollapse-entered/);
+};
+
+/**
+ * Asks to remove Jamie Martinez's direct membership: from the expanded row below `md`, from the
+ * table's Direct chip above it.
+ */
+const askToRemoveDirect = async (page: Page) => {
+  const list = page.getByRole('list', {name: 'members'});
+  if (await list.isVisible()) {
+    await expandMember(page);
+    await list.getByRole('button', {name: 'Remove', exact: true}).first().click();
+  } else {
+    const row = page.getByRole('row', {name: /Jamie Martinez/});
+    await row.locator('.MuiChip-root', {hasText: 'Direct'}).locator('.MuiChip-deleteIcon').click();
+  }
+  const question = page.getByRole('group', {name: /direct membership/});
+  await expect(question).toBeVisible();
+  await question.scrollIntoViewIfNeeded();
+};
+
 /** One case per seeded request, keyed by state in fixtures.json, for a request detail route. */
 const requestCases = (route: string, ids: Record<string, string>): PageCase[] =>
   Object.entries(ids).map(([state, id]) => ({
@@ -97,6 +128,20 @@ const PAGES: PageCase[] = [
     url: `/groups/${groups.platformSecurity}`,
     name: 'groups-id-add-members',
     open: openDialog('Add Members'),
+  },
+  {
+    route: '/groups/:id',
+    url: `/groups/${groups.platformSecurity}`,
+    name: 'groups-id-member-expanded',
+    open: expandMember,
+    fullPage: true,
+    widths: PHONE_AND_TABLET,
+  },
+  {
+    route: '/groups/:id',
+    url: `/groups/${groups.platformSecurity}`,
+    name: 'groups-id-remove-confirm',
+    open: askToRemoveDirect,
   },
   {route: '/groups/:id', url: `/groups/${groups.kubecostViewers}`, name: 'groups-id-app-group'},
   {route: '/groups/:id/audit', url: `/groups/${groups.platformSecurity}/audit`},

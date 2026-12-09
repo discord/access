@@ -17,12 +17,21 @@ function selectLastTime(a: MembershipLike, b: MembershipLike): MembershipLike {
   }
 }
 
+export function latestMembership(memberships: Array<MembershipLike>): MembershipLike {
+  return memberships.reduce(selectLastTime);
+}
+
+// Reads within a sentence: "never ends" or "ends in 3 months".
+export function endingPhrase(endedAt: string | null | undefined): string {
+  return endedAt == null ? 'never ends' : `ends ${dayjs(endedAt).startOf('second').fromNow()}`;
+}
+
 interface EndingProps {
   memberships: Array<MembershipLike>;
 }
 
 export default function Ending(props: EndingProps) {
-  const lastMembership = props.memberships.reduce(selectLastTime);
+  const lastMembership = latestMembership(props.memberships);
 
   return lastMembership.ended_at == null ? (
     <span>Never</span>
