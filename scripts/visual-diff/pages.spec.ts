@@ -57,6 +57,23 @@ const openDialog = (button: string) => async (page: Page) => {
   await expect(page.getByRole('dialog')).toBeVisible();
 };
 
+/** The widths below `md`, where the navigation is a drawer opened from the app bar. */
+const PHONE_AND_TABLET: Width[] = ['375', '768'];
+
+/** Opens the navigation drawer from the app bar and waits for it to slide in. */
+const openNav = async (page: Page) => {
+  await page.getByRole('button', {name: 'open drawer'}).click();
+  await expect(page.locator('.MuiDrawer-modal .MuiDrawer-paper')).toBeInViewport({ratio: 1});
+};
+
+/** Opens the navigation drawer and, in it, the Access Requests section. */
+const openNavSection = async (page: Page) => {
+  await openNav(page);
+  const section = page.getByRole('button').filter({hasText: /^Access Requests$/});
+  await section.click();
+  await expect(section).toHaveAttribute('aria-expanded', 'true');
+};
+
 /** One case per seeded request, keyed by state in fixtures.json, for a request detail route. */
 const requestCases = (route: string, ids: Record<string, string>): PageCase[] =>
   Object.entries(ids).map(([state, id]) => ({
@@ -67,6 +84,8 @@ const requestCases = (route: string, ids: Record<string, string>): PageCase[] =>
 
 const PAGES: PageCase[] = [
   {route: '/', url: '/', name: 'home'},
+  {route: '/', url: '/', name: 'home-nav-drawer', open: openNav, widths: PHONE_AND_TABLET},
+  {route: '/', url: '/', name: 'home-nav-drawer-section', open: openNavSection, widths: PHONE_AND_TABLET},
   {route: '/users', url: '/users'},
   {route: '/users/:id', url: '/users/@me', name: 'users-me'},
   {route: '/users/:id', url: `/users/${users.priya}`},

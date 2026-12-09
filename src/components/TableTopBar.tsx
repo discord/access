@@ -1,5 +1,15 @@
 import {Launch} from '@mui/icons-material';
-import {Autocomplete, AutocompleteProps, Box, Grid, IconButton, Stack, TextField, Typography} from '@mui/material';
+import {
+  Autocomplete,
+  AutocompleteProps,
+  Box,
+  Grid,
+  IconButton,
+  Stack,
+  TextField,
+  Typography,
+  useMediaQuery,
+} from '@mui/material';
 
 import * as React from 'react';
 import {useNavigate} from 'react-router-dom';
@@ -39,15 +49,17 @@ export function TableTopBarAutocomplete({
   filterOptions = (x) => x,
   ...restProps
 }: Omit<AutocompleteProps<string, false, false, true>, 'renderInput'>) {
+  // Focusing on load would raise the on-screen keyboard over the table.
+  const touch = useMediaQuery('(pointer: coarse)', {noSsr: true});
   return (
     <Autocomplete
       key={defaultValue}
       defaultValue={defaultValue}
       size="small"
-      sx={{width: TABLE_SEARCH_WIDTH}}
+      sx={{width: {xs: '100%', sm: TABLE_SEARCH_WIDTH}}}
       freeSolo
       filterOptions={filterOptions}
-      renderInput={(params) => <TextField {...params} label="Search" autoFocus />}
+      renderInput={(params) => <TextField {...params} label="Search" autoFocus={!touch} />}
       {...restProps}
     />
   );
@@ -99,6 +111,7 @@ export default function TableTopBar({title, link, children}: TableTopBarProps) {
           flexWrap: 'wrap',
           gap: 1,
           alignItems: 'center',
+          width: {xs: '100%', sm: 'auto'},
         }}>
         {children}
       </Stack>
