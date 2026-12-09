@@ -45,6 +45,13 @@ export function ExpiringPhrase({endedAt, reviewed}: {endedAt: string | null | un
   );
 }
 
+// Stands alone, with the date: "Never ends" or "Ends in 3 months · Feb 18, 2027".
+export function endingDetail(endedAt: string | null | undefined): string {
+  if (endedAt == null) return 'Never ends';
+  const phrase = endingPhrase(endedAt);
+  return `${phrase.charAt(0).toUpperCase()}${phrase.slice(1)} · ${dayjs(endedAt).format('MMM D, YYYY')}`;
+}
+
 interface EndingProps {
   memberships: Array<MembershipLike>;
 }
