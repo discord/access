@@ -151,7 +151,6 @@ export default function ReadRequest() {
       <Container maxWidth="lg" sx={{mt: 4, mb: 4}}>
         <Grid container spacing={3}>
           <RequestHeader
-            summarySx={{position: 'relative'}}
             status={accessRequest.status}
             subject={
               <UserLink user={accessRequest.requester} sx={{fontWeight: 500}}>

@@ -58,7 +58,10 @@ interface ResolveButtonsProps {
 
 export function ResolveButtons({canApprove = true, approveDisabled, submitting, setApproved}: ResolveButtonsProps) {
   return (
-    <FormControl margin="normal" style={{flexDirection: 'row'}}>
+    // On phones the buttons fill the width, one above the other.
+    <FormControl
+      margin="normal"
+      sx={{flexDirection: {xs: 'column', sm: 'row'}, width: {xs: '100%', sm: 'auto'}, gap: {xs: 1, sm: 0}}}>
       {canApprove && (
         <Button
           variant="contained"
@@ -66,7 +69,7 @@ export function ResolveButtons({canApprove = true, approveDisabled, submitting, 
           size="large"
           type="submit"
           startIcon={<ApprovedIcon />}
-          sx={{mx: 2}}
+          sx={{mx: {xs: 0, sm: 2}}}
           disabled={submitting || approveDisabled}
           onClick={() => setApproved(true)}>
           Approve
@@ -78,12 +81,12 @@ export function ResolveButtons({canApprove = true, approveDisabled, submitting, 
         size="large"
         type="submit"
         startIcon={<RejectedIcon />}
-        sx={{mx: 2}}
+        sx={{mx: {xs: 0, sm: 2}}}
         disabled={submitting}
         onClick={() => setApproved(false)}>
         Reject
       </Button>
-      {submitting ? <CircularProgress sx={{mx: 2}} size={40} /> : null}
+      {submitting ? <CircularProgress sx={{mx: 2, alignSelf: {xs: 'center', sm: 'auto'}}} size={40} /> : null}
     </FormControl>
   );
 }
@@ -252,7 +255,7 @@ export default function ResolveRequestForm({
                       : null}
                   </Typography>
                 </Grid>
-                <Grid size={8}>
+                <Grid size={{xs: 12, sm: 8}}>
                   <SelectElement
                     fullWidth
                     label="For how long?"
@@ -262,8 +265,8 @@ export default function ResolveRequestForm({
                     required
                   />
                 </Grid>
-                <Grid size={1} />
-                <Grid size={2}>
+                <Grid size={1} sx={{display: {xs: 'none', sm: 'block'}}} />
+                <Grid size={{xs: 12, sm: 2}} sx={{mt: {xs: 2, sm: 0}}}>
                   <ToggleButtonGroupElement
                     name="ownerOrMember"
                     enforceAtLeastOneSelected
@@ -275,7 +278,7 @@ export default function ResolveRequestForm({
                     ]}
                   />
                 </Grid>
-                <Grid size={1} />
+                <Grid size={1} sx={{display: {xs: 'none', sm: 'block'}}} />
               </Grid>
             </FormControl>
           ) : null}
