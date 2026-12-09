@@ -1,3 +1,5 @@
+import type {SxProps, Theme} from '@mui/material/styles';
+
 import {
   OktaUserDetail,
   OktaUserSummary,
@@ -246,4 +248,26 @@ export function groupMemberships(
   memberships: Array<OktaUserGroupMemberDetail> | undefined,
 ): Record<string, Array<OktaUserGroupMemberDetail>> {
   return groupBy(memberships ?? [], (membership) => membership.active_user?.id ?? '');
+}
+
+/** The array form of an `sx` prop. */
+type SxArray = Extract<SxProps<Theme>, ReadonlyArray<unknown>>;
+
+function isSxArray(sx: SxProps<Theme>): sx is SxArray {
+  return Array.isArray(sx);
+}
+
+/**
+ * An `sx` prop as a list of entries, so a component can put its own styles first and let a
+ * caller's `sx` override them: `sx={[{p: 2}, ...sxEntries(sx)]}`.
+ *
+ * MUI's idiom for this, `Array.isArray(sx) ? sx : [sx]`, spreads `any`: `Array.isArray` narrows a
+ * readonly array to `any[]`.
+ *
+ * @param sx - a caller's `sx` prop: a style object, a theme callback, an array of those, or nothing.
+ * @returns the entries to spread into the component's own `sx` array; none when `sx` is unset.
+ */
+export function sxEntries(sx: SxProps<Theme> | undefined): ReadonlyArray<SxArray[number]> {
+  if (sx == null) return [];
+  return isSxArray(sx) ? sx : [sx];
 }

@@ -1,40 +1,18 @@
 import React from 'react';
-import {Link as RouterLink, useParams, useNavigate} from 'react-router-dom';
+import {useParams, useNavigate} from 'react-router-dom';
 
-import Link from '@mui/material/Link';
 import Container from '@mui/material/Container';
 import Grid from '@mui/material/Grid';
 import Box from '@mui/material/Box';
 import Paper from '@mui/material/Paper';
-import Button from '@mui/material/Button';
-import Avatar from '@mui/material/Avatar';
 import Typography from '@mui/material/Typography';
-import Divider from '@mui/material/Divider';
 import AccessRequestIcon from '../../components/icons/MoreTime';
-import PendingIcon from '@mui/icons-material/HelpOutlineOutlined';
-import ApprovedIcon from '@mui/icons-material/CheckCircleOutlineOutlined';
-import RejectedIcon from '@mui/icons-material/HighlightOff';
-import Alert from '@mui/material/Alert';
-import FormControl from '@mui/material/FormControl';
-import Timeline from '@mui/lab/Timeline';
-import TimelineItem from '@mui/lab/TimelineItem';
-import TimelineSeparator from '@mui/lab/TimelineSeparator';
-import TimelineConnector from '@mui/lab/TimelineConnector';
-import TimelineContent from '@mui/lab/TimelineContent';
-import CircularProgress from '@mui/material/CircularProgress';
-import TimelineOppositeContent, {timelineOppositeContentClasses} from '@mui/lab/TimelineOppositeContent';
-import TimelineDot from '@mui/lab/TimelineDot';
-import {FormContainer, SelectElement, TextFieldElement, ToggleButtonGroupElement} from 'react-hook-form-mui';
-import {DatePickerElement} from 'react-hook-form-mui/date-pickers';
-import {useForm} from 'react-hook-form';
 
-import dayjs, {Dayjs} from 'dayjs';
+import dayjs from 'dayjs';
 import RelativeTime from 'dayjs/plugin/relativeTime';
-import IsSameOrBefore from 'dayjs/plugin/isSameOrBefore';
 
 import {displayUserName, requestErrorMessage} from '../../helpers';
-import {approvalUntilDefault, timeLimitLabel, useConstraintsForGroups} from '../../constraints';
-import ConstraintsUnavailableAlert from '../../components/ConstraintsUnavailableAlert';
+import {useConstraintsForGroups} from '../../constraints';
 import {useCurrentUser} from '../../authentication';
 import {canManageGroup} from '../../authorization';
 import {
@@ -48,9 +26,8 @@ import {
 import {
   AccessRequestDetail,
   AccessRequestSummary,
-  ResolveAccessRequestBody,
-  GroupDetail,
   AppGroupDetail,
+  GroupDetail,
   AuditUserGroupRow,
 } from '../../api/apiSchemas';
 
@@ -60,21 +37,13 @@ import Loading from '../../components/Loading';
 import accessConfig from '../../config/accessConfig';
 import AccessHistory from '../../components/AccessHistory';
 import RequestReviewers from '../../components/RequestReviewers';
+import RequestHeader from '../../components/requests/RequestHeader';
+import RequestTimeline from '../../components/requests/RequestTimeline';
+import RequestResolution, {RequestReason} from '../../components/requests/RequestResolution';
+import ResolveRequestForm, {useApprovalForm} from '../../components/requests/ResolveRequestForm';
+import {GroupLink, UserLink} from '../../components/requests/RequestLinks';
 
 dayjs.extend(RelativeTime);
-dayjs.extend(IsSameOrBefore);
-
-interface ResolveRequestForm {
-  until?: string;
-  customUntil?: string;
-  reason?: string;
-}
-
-const UNTIL_ID_TO_LABELS: Record<string, string> = accessConfig.ACCESS_TIME_LABELS;
-const UNTIL_JUST_NUMERIC_ID_TO_LABELS: Record<string, string> = Object.fromEntries(
-  Object.entries(UNTIL_ID_TO_LABELS).filter(([key]) => !isNaN(Number(key))),
-);
-const UNTIL_OPTIONS = Object.entries(UNTIL_ID_TO_LABELS).map(([id, label]) => ({id: id, label: label}));
 
 // Which constraints apply to the requested group, resolved by the API rather
 // than re-derived here. A requested role's applicable constraints cannot be
@@ -90,9 +59,7 @@ export default function ReadRequest() {
 
   const currentUser = useCurrentUser();
 
-  const [until, setUntil] = React.useState<string | null>(null);
   const [requestError, setRequestError] = React.useState('');
-  const [approved, setApproved] = React.useState<boolean | null>(null);
   const [submitting, setSubmitting] = React.useState(false);
 
   const {data, isError, isLoading} = useAccessRequestById({
@@ -102,19 +69,6 @@ export default function ReadRequest() {
   const accessRequest = data ?? ({} as AccessRequestDetail);
 
   const ownRequest = accessRequest.requester?.id == currentUser.id;
-
-  const requestEndingAt = dayjs(accessRequest.request_ending_at);
-  // round the delta to adjust based on partial seconds
-  const requestedUntilDelta =
-    accessRequest.request_ending_at == null
-      ? null
-      : Math.round(requestEndingAt.diff(dayjs(accessRequest.created_at), 'second') / 100) * 100;
-  const requestedUntil =
-    requestedUntilDelta == null
-      ? 'indefinite'
-      : requestedUntilDelta in UNTIL_ID_TO_LABELS
-        ? requestedUntilDelta.toString()
-        : 'custom';
 
   const requestedGroupManager = canManageGroup(currentUser, accessRequest.requested_group as GroupDetail | undefined);
 
@@ -135,65 +89,14 @@ export default function ReadRequest() {
   });
 
   const constraints = useRequestConstraints(accessRequest);
-  const owner = !!accessRequest.request_ownership;
-  // `isReasonRequired` reports true until the answer lands, and approval stays
-  // disabled while `blocked`, so nothing offers a duration or waives a
-  // justification on the strength of an answer that has not arrived.
-  const timeLimit = constraints.timeLimit(owner);
-  const reason = constraints.isReasonRequired(owner);
-
-  let autofill_until = false;
-  if (requestedUntilDelta && timeLimit && requestedUntilDelta <= timeLimit) {
-    autofill_until = true;
-  }
-
-  let labels = null;
-  let requestedUntilAdjusted: string | undefined = undefined;
-  if (!(timeLimit == null)) {
-    const filteredUntil = Object.keys(UNTIL_JUST_NUMERIC_ID_TO_LABELS)
-      .filter((key) => Number(key) <= timeLimit)
-      .reduce(
-        (obj, key) => {
-          obj[key] = UNTIL_JUST_NUMERIC_ID_TO_LABELS[key];
-          return obj;
-        },
-        {} as Record<string, string>,
-      );
-
-    requestedUntilAdjusted = Object.keys(filteredUntil).at(-1);
-
-    labels = Object.entries(Object.assign({}, filteredUntil, {custom: 'Custom'})).map(([id, label]) => ({
-      id: id,
-      label: label,
-    }));
-  }
-
-  // Owned here rather than by `FormContainer` so the effect below can move the
-  // `until` field once the request and its constraints arrive: React Hook Form
-  // snapshots `defaultValues` on the mounting render, where both queries are
-  // still in flight.
-  const resolveForm = useForm<ResolveRequestForm>({
-    defaultValues: {until: requestedUntil, customUntil: (requestEndingAt as unknown as string) ?? ''},
+  const ownership = !!accessRequest.request_ownership;
+  const approval = useApprovalForm({
+    createdAt: accessRequest.created_at,
+    endingAt: accessRequest.request_ending_at,
+    ownership,
+    constraints,
+    untilLabels: accessConfig.ACCESS_TIME_LABELS,
   });
-
-  React.useEffect(() => {
-    // The field's starting value, not just an adjustment to it -- both inputs
-    // land after the mounting render. `approvalUntilDefault` carries the
-    // reasoning and what each branch protects against.
-    const until = approvalUntilDefault({
-      requestedUntil,
-      requestedUntilAdjusted,
-      timeLimit,
-      autofillUntil: autofill_until,
-    });
-    if (until !== null) {
-      resolveForm.setValue('until', until);
-    }
-    resolveForm.setValue('customUntil', (requestEndingAt as unknown as string) ?? '');
-    // `requestEndingAt` is a fresh dayjs every render; it changes only when
-    // `requestedUntil` does, which is a dependency.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [timeLimit, autofill_until, requestedUntil, requestedUntilAdjusted]);
 
   const {data: reviewers} = useAccessRequestReviewers(
     {pathParams: {accessRequestId: accessRequest.id}},
@@ -227,38 +130,6 @@ export default function ReadRequest() {
     return <Loading />;
   }
 
-  const submit = (responseForm: ResolveRequestForm) => {
-    if (reason && approved && responseForm.reason && responseForm.reason.trim() == '') {
-      setRequestError('This group requires that the reason field is filled.');
-      return;
-    }
-
-    setSubmitting(true);
-
-    const resolveRequest = {
-      approved: approved ?? false,
-      reason: responseForm.reason ?? '',
-    } as ResolveAccessRequestBody;
-
-    switch (responseForm.until) {
-      case 'indefinite':
-        break;
-      case 'custom':
-        resolveRequest.ending_at = (responseForm.customUntil as unknown as Dayjs).toISOString();
-        break;
-      default:
-        resolveRequest.ending_at = dayjs()
-          .add(parseInt(responseForm.until ?? '0', 10), 'seconds')
-          .toISOString();
-        break;
-    }
-
-    putResolveRequest.mutate({
-      body: resolveRequest,
-      pathParams: {accessRequestId: accessRequest.id},
-    });
-  };
-
   // Filter audit data for the specific group and user
   const userGroupHistory =
     userGroupAudits?.items?.filter(
@@ -269,443 +140,131 @@ export default function ReadRequest() {
   // Get alternative role mappings for this group
   const alternativeRoleMappings = groupRoleAudits?.items ?? [];
 
+  const pending = accessRequest.status == 'PENDING';
+  const group = accessRequest.requested_group;
+
   return (
     <React.Fragment>
       <ChangeTitle
-        title={`Request: ${displayUserName(accessRequest.requester)} ${accessRequest.request_ownership ? 'ownership of' : 'membership to'} ${accessRequest.requested_group!.name}`}
+        title={`Request: ${displayUserName(accessRequest.requester)} ${accessRequest.request_ownership ? 'ownership of' : 'membership to'} ${group!.name}`}
       />
       <Container maxWidth="lg" sx={{mt: 4, mb: 4}}>
         <Grid container spacing={3}>
-          <Grid
-            size={{
-              xs: 12,
-              md: 5,
-              lg: 3,
-            }}>
-            <Paper
-              sx={{
-                p: 2,
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                justifyContent: 'center',
-                height: 240,
-              }}>
-              <Avatar
-                alt={accessRequest.status}
-                sx={{
-                  bgcolor:
-                    accessRequest.status == 'PENDING'
-                      ? 'primary.main'
-                      : accessRequest.status == 'APPROVED'
-                        ? 'success.main'
-                        : 'error.main',
-                  width: 220,
-                  height: 220,
-                }}
-                variant="rounded">
-                {accessRequest.status == 'PENDING' ? (
-                  <PendingIcon
-                    sx={{
-                      width: 220,
-                      height: 220,
-                    }}
-                  />
-                ) : accessRequest.status == 'APPROVED' ? (
-                  <ApprovedIcon
-                    sx={{
-                      width: 220,
-                      height: 220,
-                    }}
-                  />
+          <RequestHeader
+            summarySx={{position: 'relative'}}
+            status={accessRequest.status}
+            subject={
+              <UserLink user={accessRequest.requester} sx={{fontWeight: 500}}>
+                {displayUserName(accessRequest.requester)}
+              </UserLink>
+            }
+            action={
+              <>
+                {pending ? 'is requesting' : 'requested'}{' '}
+                {accessRequest.request_ownership ? (
+                  <>
+                    <Box component="span" sx={{color: 'primary.main', fontWeight: 'bold'}}>
+                      ownership
+                    </Box>{' '}
+                    of
+                  </>
                 ) : (
-                  <RejectedIcon
-                    sx={{
-                      width: 220,
-                      height: 220,
-                    }}
-                  />
+                  'membership to'
                 )}
-              </Avatar>
-            </Paper>
-          </Grid>
-          <Grid
-            size={{
-              xs: 12,
-              md: 7,
-              lg: 9,
-            }}>
-            <Paper
-              sx={{
-                p: 2,
-                height: 240,
-                display: 'flex',
-                flexDirection: 'column',
-                justifyContent: 'center',
-                position: 'relative',
-              }}>
-              <Grid container>
-                <Grid
-                  sx={{
-                    textAlign: 'center',
-                    wordBreak: 'break-word',
-                  }}
-                  size={8}>
-                  <Typography variant="h4">
-                    {(accessRequest.requester?.deleted_at ?? null) != null ? (
-                      <Link
-                        to={`/users/${accessRequest.requester?.id ?? ''}`}
-                        sx={{textDecoration: 'line-through', color: 'inherit', fontWeight: 500}}
-                        component={RouterLink}>
-                        {displayUserName(accessRequest.requester)}
-                      </Link>
-                    ) : (
-                      <Link
-                        to={`/users/${accessRequest.requester?.email.toLowerCase() ?? ''}`}
-                        sx={{textDecoration: 'none', color: 'inherit', fontWeight: 500}}
-                        component={RouterLink}>
-                        {displayUserName(accessRequest.requester)}
-                      </Link>
-                    )}
-                  </Typography>
-                  <Typography variant="h5">
-                    {accessRequest.status == 'PENDING' ? 'is requesting' : 'requested'}{' '}
-                    {accessRequest.request_ownership ? (
-                      <>
-                        <Box component="span" sx={{color: 'primary.main', fontWeight: 'bold'}}>
-                          ownership
-                        </Box>{' '}
-                        of
-                      </>
-                    ) : (
-                      'membership to'
-                    )}
-                  </Typography>
-                  <Typography variant="h4">
-                    {(accessRequest.requested_group?.deleted_at ?? null) != null ? (
-                      <Link
-                        to={`/groups/${accessRequest.requested_group?.id ?? ''}`}
-                        sx={{textDecoration: 'line-through', color: 'inherit', fontWeight: 500}}
-                        component={RouterLink}>
-                        {accessRequest.requested_group?.name ?? ''}
-                      </Link>
-                    ) : (
-                      <Link
-                        to={`/groups/${accessRequest.requested_group?.name ?? ''}`}
-                        sx={{textDecoration: 'none', color: 'inherit', fontWeight: 500}}
-                        component={RouterLink}>
-                        {accessRequest.requested_group?.name ?? ''}
-                      </Link>
-                    )}
-                  </Typography>
-                </Grid>
-                <Divider orientation="vertical" flexItem sx={{mr: '-1px'}} />
-                <Grid
-                  sx={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    justifyContent: 'center',
-                    textAlign: 'center',
-                  }}
-                  size={4}>
-                  <Typography variant="h6">Status</Typography>
-                  <Typography variant="h4">
-                    <b>{accessRequest.status}</b>
-                  </Typography>
-                </Grid>
-              </Grid>
-            </Paper>
-          </Grid>
+              </>
+            }
+            target={
+              <GroupLink group={group} sx={{fontWeight: 500}}>
+                {group?.name ?? ''}
+              </GroupLink>
+            }
+          />
 
           {/* Historical Access Information Section */}
           <Grid size={12}>
             <AccessHistory
               subjectType="user"
               subjectName={displayUserName(accessRequest.requester)}
-              groupName={accessRequest.requested_group?.name ?? ''}
+              groupName={group?.name ?? ''}
               auditHistory={userGroupHistory}
               alternativeRoleMappings={alternativeRoleMappings}
             />
           </Grid>
 
           <Grid size={12}>
-            <Timeline
-              sx={{
-                [`& .${timelineOppositeContentClasses.root}`]: {
-                  flex: 0.1,
-                },
-              }}>
-              <TimelineItem>
-                <TimelineOppositeContent sx={{m: 'auto 0'}} align="right">
-                  <span title={accessRequest.created_at ?? undefined}>
-                    {dayjs(accessRequest.created_at).startOf('second').fromNow()}
-                  </span>
-                </TimelineOppositeContent>
-                <TimelineSeparator>
-                  <TimelineConnector />
-                  <TimelineDot color="primary">
-                    <AccessRequestIcon />
-                  </TimelineDot>
-                  <TimelineConnector />
-                </TimelineSeparator>
-                <TimelineContent>
-                  <Paper sx={{p: 2, my: 2}}>
-                    <Typography variant="body1">
-                      {(accessRequest.requester?.deleted_at ?? null) != null ? (
-                        <Link
-                          to={`/users/${accessRequest.requester?.id}`}
-                          sx={{
-                            textDecoration: 'line-through',
-                            color: 'inherit',
-                          }}
-                          component={RouterLink}>
-                          <b>{accessRequest.requester?.email.toLowerCase()}</b>
-                        </Link>
+            <RequestTimeline
+              status={accessRequest.status}
+              createdAt={accessRequest.created_at}
+              resolvedAt={accessRequest.resolved_at}
+              icon={<AccessRequestIcon />}
+              request={
+                <Paper sx={{p: 2, my: 2}}>
+                  <Typography variant="body1">
+                    <UserLink user={accessRequest.requester}>
+                      <b>{accessRequest.requester?.email.toLowerCase()}</b>
+                    </UserLink>
+                    {pending ? ' is requesting ' : ' requested '}
+                    {accessRequest.request_ownership ? 'ownership of ' : 'membership to '}
+                    <GroupLink group={group}>
+                      <b>{group?.name}</b>
+                    </GroupLink>{' '}
+                    ending{' '}
+                    <b>
+                      {accessRequest.request_ending_at == null
+                        ? 'never'
+                        : dayjs(accessRequest.request_ending_at).startOf('second').fromNow()}
+                    </b>
+                  </Typography>
+                  <RequestReason reason={accessRequest.request_reason} />
+                </Paper>
+              }
+              resolution={
+                pending ? (
+                  <>
+                    {requestedGroupManager || ownRequest ? (
+                      <ResolveRequestForm
+                        approval={approval}
+                        ownRequest={ownRequest}
+                        error={requestError}
+                        submitting={submitting}
+                        onError={setRequestError}
+                        onSubmit={(body) => {
+                          setSubmitting(true);
+                          putResolveRequest.mutate({body, pathParams: {accessRequestId: accessRequest.id}});
+                        }}
+                        sx={{my: 2}}
+                      />
+                    ) : null}{' '}
+                    {!requestedGroupManager || ownRequest ? (
+                      <RequestReviewers
+                        reviewers={reviewers}
+                        groupName={group?.name}
+                        appName={((group ?? {}) as AppGroupDetail).app?.name}
+                      />
+                    ) : null}
+                  </>
+                ) : (
+                  <RequestResolution
+                    resolver={accessRequest.resolver}
+                    outcome={
+                      accessRequest.status == 'APPROVED' ? (
+                        <>
+                          {' approved the request ending '}
+                          <b>
+                            {accessRequest.approval_ending_at == null
+                              ? 'never'
+                              : dayjs(accessRequest.approval_ending_at).startOf('second').fromNow()}
+                          </b>
+                        </>
                       ) : (
-                        <Link
-                          to={`/users/${accessRequest.requester?.email.toLowerCase()}`}
-                          sx={{
-                            textDecoration: 'none',
-                            color: 'inherit',
-                          }}
-                          component={RouterLink}>
-                          <b>{accessRequest.requester?.email.toLowerCase()}</b>
-                        </Link>
-                      )}
-                      {accessRequest.status == 'PENDING' ? ' is requesting ' : ' requested '}
-                      {accessRequest.request_ownership ? 'ownership of ' : 'membership to '}
-                      {(accessRequest.requested_group?.deleted_at ?? null) != null ? (
-                        <Link
-                          to={`/groups/${accessRequest.requested_group?.id}`}
-                          sx={{
-                            textDecoration: 'line-through',
-                            color: 'inherit',
-                          }}
-                          component={RouterLink}>
-                          <b>{accessRequest.requested_group?.name}</b>
-                        </Link>
-                      ) : (
-                        <Link
-                          to={`/groups/${accessRequest.requested_group?.name}`}
-                          sx={{
-                            textDecoration: 'none',
-                            color: 'inherit',
-                          }}
-                          component={RouterLink}>
-                          <b>{accessRequest.requested_group?.name}</b>
-                        </Link>
-                      )}{' '}
-                      ending{' '}
-                      <b>
-                        {accessRequest.request_ending_at == null
-                          ? 'never'
-                          : dayjs(accessRequest.request_ending_at).startOf('second').fromNow()}
-                      </b>
-                    </Typography>
-                    <Typography variant="body2">
-                      <b>Reason:</b> {accessRequest.request_reason ? accessRequest.request_reason : 'No reason given'}
-                    </Typography>
-                  </Paper>
-                </TimelineContent>
-              </TimelineItem>
-              <TimelineItem>
-                <TimelineOppositeContent sx={{m: 'auto 0'}} align="right">
-                  {accessRequest.resolved_at != null ? (
-                    <span title={accessRequest.resolved_at}>
-                      {dayjs(accessRequest.resolved_at).startOf('second').fromNow()}
-                    </span>
-                  ) : null}
-                </TimelineOppositeContent>
-                <TimelineSeparator>
-                  <TimelineConnector />
-                  {accessRequest.status == 'PENDING' ? (
-                    <TimelineDot color="primary">
-                      <PendingIcon />
-                    </TimelineDot>
-                  ) : accessRequest.status == 'APPROVED' ? (
-                    <TimelineDot color="success">
-                      <ApprovedIcon />
-                    </TimelineDot>
-                  ) : (
-                    <TimelineDot color="error">
-                      <RejectedIcon />
-                    </TimelineDot>
-                  )}
-                  <TimelineConnector />
-                </TimelineSeparator>
-                <TimelineContent>
-                  {accessRequest.status == 'PENDING' ? (
-                    <>
-                      {requestedGroupManager || ownRequest ? (
-                        <Box sx={{my: 2}}>
-                          <Paper sx={{p: 2}}>
-                            <Typography variant="body1">
-                              Request is <b>pending</b>,
-                              {ownRequest ? ' you can reject your own request' : ' please add a review'}
-                            </Typography>
-                          </Paper>
-                          <Paper sx={{p: 2, mt: 1}}>
-                            <FormContainer<ResolveRequestForm>
-                              formContext={resolveForm}
-                              onSuccess={(formData) => submit(formData)}>
-                              {requestError != '' ? <Alert severity="error">{requestError}</Alert> : null}
-                              {!ownRequest ? (
-                                <FormControl fullWidth>
-                                  <Grid container>
-                                    <Grid size={12}>
-                                      <Typography
-                                        variant="subtitle1"
-                                        sx={{
-                                          color: 'text.accent',
-                                        }}>
-                                        {timeLimit
-                                          ? (accessRequest.request_ownership ? 'Ownership of ' : 'Membership to ') +
-                                            'this group is limited to ' +
-                                            timeLimitLabel(timeLimit) +
-                                            '.'
-                                          : null}
-                                      </Typography>
-                                    </Grid>
-                                    <Grid size={8}>
-                                      <SelectElement
-                                        fullWidth
-                                        label="For how long?"
-                                        name="until"
-                                        options={labels ?? UNTIL_OPTIONS}
-                                        onChange={(value: string) => setUntil(value)}
-                                        required
-                                      />
-                                    </Grid>
-                                    <Grid size={1} />
-                                    <Grid size={2}>
-                                      <ToggleButtonGroupElement
-                                        name="ownerOrMember"
-                                        enforceAtLeastOneSelected
-                                        exclusive
-                                        disabled
-                                        options={[
-                                          {
-                                            id: 'owner',
-                                            label: 'Owner',
-                                            selected: accessRequest.request_ownership,
-                                          },
-                                          {
-                                            id: 'member',
-                                            label: 'Member',
-                                            selected: !accessRequest.request_ownership,
-                                          },
-                                        ]}
-                                      />
-                                    </Grid>
-                                    <Grid size={1} />
-                                  </Grid>
-                                </FormControl>
-                              ) : null}
-                              {!ownRequest && ((until == null && requestedUntil == 'custom') || until == 'custom') ? (
-                                <FormControl margin="normal" fullWidth required>
-                                  <DatePickerElement
-                                    label="Custom End Date"
-                                    name="customUntil"
-                                    shouldDisableDate={(date: Dayjs) => date.isSameOrBefore(dayjs(), 'day')}
-                                    maxDate={timeLimit ? dayjs().add(timeLimit, 'second') : undefined}
-                                    required
-                                  />
-                                </FormControl>
-                              ) : null}
-                              <FormControl margin="normal" fullWidth>
-                                <TextFieldElement
-                                  label="Why? (provide a reason)"
-                                  name="reason"
-                                  multiline
-                                  rows={4}
-                                  rules={{maxLength: 1024}}
-                                  parseError={(error) => {
-                                    if (error?.message != '') {
-                                      return error?.message ?? '';
-                                    }
-                                    if (error.type == 'maxLength') {
-                                      return 'Reason can be at most 1024 characters in length';
-                                    }
-                                    return '';
-                                  }}
-                                />
-                              </FormControl>
-                              <ConstraintsUnavailableAlert constraints={constraints} action="approval" />
-                              <FormControl margin="normal" style={{flexDirection: 'row'}}>
-                                <Button
-                                  variant="contained"
-                                  color="success"
-                                  size="large"
-                                  type="submit"
-                                  startIcon={<ApprovedIcon />}
-                                  sx={{mx: 2}}
-                                  disabled={submitting || ownRequest || constraints.blocked}
-                                  onClick={() => setApproved(true)}>
-                                  Approve
-                                </Button>
-                                <Button
-                                  variant="contained"
-                                  color="error"
-                                  size="large"
-                                  type="submit"
-                                  startIcon={<RejectedIcon />}
-                                  sx={{mx: 2}}
-                                  disabled={submitting}
-                                  onClick={() => setApproved(false)}>
-                                  Reject
-                                </Button>
-                                {submitting ? <CircularProgress sx={{mx: 2}} size={40} /> : null}
-                              </FormControl>
-                            </FormContainer>
-                          </Paper>
-                        </Box>
-                      ) : null}{' '}
-                      {!requestedGroupManager || ownRequest ? (
-                        <RequestReviewers
-                          reviewers={reviewers}
-                          groupName={accessRequest.requested_group?.name}
-                          appName={((accessRequest.requested_group ?? {}) as AppGroupDetail).app?.name}
-                        />
-                      ) : null}
-                    </>
-                  ) : (
-                    <Paper sx={{p: 2, my: 2}}>
-                      <Typography variant="body1">
-                        {accessRequest.resolver == null ? (
-                          <b>Access</b>
-                        ) : (
-                          <Link
-                            to={`/users/${accessRequest.resolver?.email.toLowerCase()}`}
-                            sx={{
-                              textDecoration: 'none',
-                              color: 'inherit',
-                            }}
-                            component={RouterLink}>
-                            <b>{accessRequest.resolver?.email.toLowerCase()}</b>
-                          </Link>
-                        )}
-                        {accessRequest.status == 'APPROVED' ? (
-                          <>
-                            {' approved the request ending '}
-                            <b>
-                              {accessRequest.approval_ending_at == null
-                                ? 'never'
-                                : dayjs(accessRequest.approval_ending_at).startOf('second').fromNow()}
-                            </b>
-                          </>
-                        ) : (
-                          ' rejected the request '
-                        )}
-                      </Typography>
-                      <Typography variant="body2">
-                        <b>Reason:</b>{' '}
-                        {accessRequest.resolution_reason ? accessRequest.resolution_reason : 'No reason given'}
-                      </Typography>
-                    </Paper>
-                  )}
-                </TimelineContent>
-              </TimelineItem>
-            </Timeline>
+                        ' rejected the request '
+                      )
+                    }
+                    reason={accessRequest.resolution_reason}
+                  />
+                )
+              }
+            />
           </Grid>
         </Grid>
       </Container>
