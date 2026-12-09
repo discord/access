@@ -74,6 +74,18 @@ const openNavSection = async (page: Page) => {
   await expect(section).toHaveAttribute('aria-expanded', 'true');
 };
 
+/** Searches from the app bar and waits for every category's results to load. */
+const searchFor = (query: string) => async (page: Page) => {
+  await page
+    .getByRole('button', {name: /^Search/})
+    .filter({visible: true})
+    .click();
+  const dialog = page.getByRole('dialog', {name: 'Search'});
+  await dialog.getByRole('textbox').fill(query);
+  await expect(dialog.getByText('Groups', {exact: true})).toBeVisible();
+  await expect(dialog.getByRole('progressbar')).toHaveCount(0);
+};
+
 /** A member's row in a group page's member list, the layout below `md`. */
 const memberRow = (page: Page, name: string) =>
   page.getByRole('list', {name: 'members'}).getByRole('button', {name: new RegExp(name)});
@@ -117,6 +129,7 @@ const PAGES: PageCase[] = [
   {route: '/', url: '/', name: 'home'},
   {route: '/', url: '/', name: 'home-nav-drawer', open: openNav, widths: PHONE_AND_TABLET},
   {route: '/', url: '/', name: 'home-nav-drawer-section', open: openNavSection, widths: PHONE_AND_TABLET},
+  {route: '/', url: '/', name: 'home-quick-switcher', open: searchFor('eng')},
   {route: '/users', url: '/users'},
   {route: '/users/:id', url: '/users/@me', name: 'users-me'},
   {route: '/users/:id', url: `/users/${users.priya}`},

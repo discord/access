@@ -61,6 +61,16 @@ describe('AccessRow', () => {
     expect(document.getElementById(row.getAttribute('aria-controls')!)).toContainElement(body);
   });
 
+  it('runs its action when it opens something other than a page', async () => {
+    const onClick = vi.fn();
+    renderRows(<AccessRow primary="Request individual access" onClick={onClick} selected />);
+    const row = screen.getByRole('button', {name: /Request individual access/});
+    expect(row).toHaveClass('Mui-selected');
+    expect(row).not.toHaveAttribute('aria-expanded');
+    await userEvent.click(row);
+    expect(onClick).toHaveBeenCalledOnce();
+  });
+
   it('prefers the link when given both a page and a body', () => {
     renderRows(
       <AccessRow primary="Role-SRE" to="/roles/Role-SRE">

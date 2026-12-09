@@ -323,7 +323,7 @@ function Dashboard({setThemeMode}: {setThemeMode: (theme: PaletteMode) => void})
                 color="inherit"
                 aria-label="Search"
                 onClick={() => setQuickSwitcherOpen(true)}
-                sx={{display: {xs: 'inline-flex', sm: 'none'}}}>
+                sx={{display: {xs: 'inline-flex', sm: 'none'}, width: 44, height: 44}}>
                 <SearchIcon />
               </IconButton>
             </Tooltip>
