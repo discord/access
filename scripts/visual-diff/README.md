@@ -9,9 +9,9 @@ hand. Use it for:
 - layout, theme, or shared-component changes that touch many pages at once, and
 - responsive changes, by rendering at phone and tablet widths as well as desktop.
 
-It is opt-in and local, not a CI check. Nothing it produces is checked in: both sides render on
-your machine in the same run, so there are no stored baselines and operating-system font
-differences don't matter.
+The diff is opt-in and local, not a CI check; CI runs only the capture, at phone and tablet widths
+(see [In CI](#in-ci)). Nothing it produces is checked in: both sides render on your machine in the
+same run, so there are no stored baselines and operating-system font differences don't matter.
 
 ```bash
 npm run visual-diff                        # diff against the merge base with origin/main
@@ -25,7 +25,8 @@ npm run visual-diff -- --serve             # browse this branch on the seeded da
 It prints the pages whose screenshots changed, the pages that are new on the branch, and the
 errors that appear only on the branch: uncaught exceptions, `console.error` output (React and MUI
 warnings included; the frontend is built in development mode so they aren't stripped), failed
-`/api/*` requests, and pages that render the not-found or error page. It exits 1 only when the
+`/api/*` requests, pages that render the not-found or error page, and layout problems (see
+[Layout checks](#layout-checks)). It exits 1 only when the
 branch has new errors. A screenshot diff alone exits 0, since it may be the point of the change.
 The Playwright HTML report under `.visual-diff/report/` shows the expected, actual, and diff
 images for each changed page; `.visual-diff/summary.json` has the full error text and
@@ -41,12 +42,38 @@ is a Playwright project, and records and screenshots are named `<width>/<page>`.
 `.visual-diff/screenshots/<width>/<page>.png`, for attaching to a pull request or reviewing a
 layout at a glance. With no base to compare against, console errors and failed API calls (main
 already logs some on most pages) are counted and listed in `summary.json` without failing the run;
-it exits 1 when a page fails to render: an uncaught exception, the error or not-found page, a page
-still loading after 20 seconds, a case whose interaction failed, or a route with no case.
+it exits 1 when a page fails to render (an uncaught exception, the error or not-found page, a page
+still loading after 20 seconds, a case whose interaction failed, or a route with no case) or has a
+layout problem.
 
 `--serve` seeds and serves the current branch the same way and leaves it running until Ctrl-C, so
 you can click through it, or open it in a browser's device toolbar, signed in as the seeded Access
 admin.
+
+## Layout checks
+
+After each screenshot, `layout.ts` measures the page for what makes it hard to use at its width
+and records each problem as a `layout:` error:
+
+- the page, the main column, or a dialog is wider than the viewport;
+- below the `md` breakpoint (900px), a table scrolls sideways; and
+- on a touch screen (375 and 768), an icon button, button, toggle button, or list row is under
+  44px, the size the theme gives those controls there. The Autocomplete's clear and open buttons
+  are exempt, since they sit inside the field. Other controls, such as checkboxes, chip delete
+  icons, pagination buttons, and the rows-per-page select, aren't measured.
+
+As with other errors, a diff fails only on problems the base doesn't have, and a capture fails on
+any. Only what a case shows is measured: a folded section's contents aren't, until a case opens
+it.
+
+## In CI
+
+The Screenshots workflow (`.github/workflows/screenshots.yml`) runs
+`npm run visual-diff -- --capture --widths 375,768` on every pull request and push to `main`, and
+uploads the screenshots and `summary.json` as the `screenshots` artifact for 14 days. It fails as
+the capture does: on a page that doesn't render or has a layout problem. Both the seed and the
+cases come from the branch, so a new route with no case, or a model change that `seed.py` doesn't
+keep up with, fails it too.
 
 ## How it works
 

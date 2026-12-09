@@ -1,10 +1,10 @@
 /*
- * Visits every route in src/App.tsx, records what went wrong while it rendered, and takes a
- * screenshot, once per width `run.js` asks for (see WIDTHS in playwright.config.ts). `run.js` runs
- * this one spec against the merge base (writing the screenshots) and then against the current
- * branch (comparing against them), so a route or state the branch adds shows up as a new page
- * rather than a failure. With `--capture` it runs once, against the current branch, and saves the
- * screenshots instead of comparing them.
+ * Visits every route in src/App.tsx, takes a screenshot, and records what went wrong while it
+ * rendered and what makes it hard to use at its width (see layout.ts), once per width `run.js`
+ * asks for (see WIDTHS in playwright.config.ts). `run.js` runs this one spec against the merge
+ * base (writing the screenshots) and then against the current branch (comparing against them), so
+ * a route or state the branch adds shows up as a new page rather than a failure. With `--capture`
+ * it runs once, against the current branch, and saves the screenshots instead of comparing them.
  *
  * Each test writes a JSON record to VISUAL_DIFF_RESULTS_DIR; `run.js` diffs the two sides'
  * records to find errors that only the current branch has.
@@ -12,6 +12,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {expect, test, type Page} from '@playwright/test';
+
+import {layoutProblems} from './layout';
 
 const fixtures = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'fixtures.json'), 'utf8'));
 const {users, apps, groups, tags} = fixtures;
@@ -174,6 +176,13 @@ const renewConstrainedRow = async (page: Page) => {
   }
 };
 
+/** Opens every app group from the app page's Expand button and waits for them to finish opening. */
+const expandAppGroups = async (page: Page) => {
+  await page.getByRole('button', {name: 'Expand', exact: true}).click();
+  await expect(page.getByRole('button', {name: 'Collapse', exact: true})).toBeVisible();
+  await expect(page.locator('.MuiAccordion-root .MuiCollapse-root:not(.MuiCollapse-entered)')).toHaveCount(0);
+};
+
 /** One case per seeded request, keyed by state in fixtures.json, for a request detail route. */
 const requestCases = (route: string, ids: Record<string, string>): PageCase[] =>
   Object.entries(ids).map(([state, id]) => ({
@@ -256,6 +265,16 @@ const PAGES: PageCase[] = [
   {route: '/roles/:id/audit', url: `/roles/${groups.sre}/audit`},
   {route: '/apps', url: '/apps'},
   {route: '/apps/:id', url: `/apps/${apps.kubecost}`},
+  {
+    route: '/apps/:id',
+    url: `/apps/${apps.kubecost}`,
+    name: 'apps-id-expanded',
+    open: expandAppGroups,
+    fullPage: true,
+    // Not at 375: there the groups' member tables are still wider than the screen, which the layout
+    // check reports.
+    widths: ['768', '1440'],
+  },
   {route: '/requests', url: '/requests'},
   ...requestCases('requests', fixtures.accessRequests),
   {route: '/expiring-groups', url: '/expiring-groups'},
@@ -434,6 +453,12 @@ for (const c of PAGES) {
         else if (failures.some((e) => /snapshot doesn't exist/.test(e.message ?? ''))) screenshot = 'new';
         else screenshot = 'changed';
       }
+    }
+
+    // Measured after the screenshot, so a page with a problem is still captured for a look. A state
+    // the base can't reach isn't measured: its case may have timed out, closing the page.
+    if (screenshot !== 'skipped') {
+      for (const problem of await layoutProblems(page)) errors.push(`layout: ${problem}`);
     }
 
     writeRecord({name: `${width}/${name}`, url: c.url, errors, screenshot});
