@@ -29,7 +29,9 @@ in step with the app: when you add or rename a route, add a case for it in the s
 seed any rows the page needs to render something other than an empty state. When you change a
 model column the seed sets, update the seed too. Run the visual diff before opening a PR that
 upgrades a frontend dependency (MUI, MUI X, React, React Router, Emotion) or changes layout,
-theming, or a shared component.
+theming, or a shared component, and with `--widths all` for a change that affects phone or tablet
+layouts. A dialog, expanded row, or menu only appears in a screenshot if a case opens it, so add
+one for any such state the change affects.
 `scripts/visual-diff/README.md` has the details.
 
 ## Layout and design principles

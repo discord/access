@@ -1,8 +1,10 @@
 /*
  * Visits every route in src/App.tsx, records what went wrong while it rendered, and takes a
- * full-page screenshot. `run.js` runs this one spec against the merge base (writing the
- * screenshots) and then against the current branch (comparing against them), so a route the
- * branch adds shows up as a new page rather than a failure.
+ * screenshot, once per width `run.js` asks for (see WIDTHS in playwright.config.ts). `run.js` runs
+ * this one spec against the merge base (writing the screenshots) and then against the current
+ * branch (comparing against them), so a route or state the branch adds shows up as a new page
+ * rather than a failure. With `--capture` it runs once, against the current branch, and saves the
+ * screenshots instead of comparing them.
  *
  * Each test writes a JSON record to VISUAL_DIFF_RESULTS_DIR; `run.js` diffs the two sides'
  * records to find errors that only the current branch has.
@@ -12,16 +14,22 @@ import path from 'node:path';
 import {expect, test, type Page} from '@playwright/test';
 
 const fixtures = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'fixtures.json'), 'utf8'));
-const {users, apps, groups, tags, requests} = fixtures;
+const {users, apps, groups, tags} = fixtures;
 
 const side = process.env.VISUAL_DIFF_SIDE ?? 'head';
 const resultsDir =
   process.env.VISUAL_DIFF_RESULTS_DIR ?? path.join(import.meta.dirname, '../../.visual-diff/results', side);
+// Set by `run.js --capture`: save each screenshot here, under its width, instead of comparing it.
+const captureDir = process.env.VISUAL_DIFF_CAPTURE_DIR;
 // The seed's timestamps are offsets from the anchor; freezing the browser clock at a fixed offset
-// from the same anchor makes every relative date ("3 days ago") identical on both sides.
+// from the same anchor makes every relative date ("3 days ago") identical on both sides. seed.py's
+// CLOCK_OFFSET matches the 12 hours here.
 const frozenNow = new Date(
   new Date(process.env.VISUAL_DIFF_ANCHOR ?? '2026-01-01T00:00:00Z').getTime() + 12 * 3600_000,
 );
+
+/** A project name in playwright.config.ts: the viewport width in CSS pixels. */
+type Width = '375' | '768' | '1440';
 
 interface PageCase {
   /** The `<Route path>` this case renders; used to check that every route is covered. */
@@ -31,33 +39,69 @@ interface PageCase {
   name?: string;
   /** The catch-all route, where the not-found page is the expected render. */
   expectNotFound?: boolean;
+  /** Brings the loaded page into the state to capture: opens a dialog or expands a row, say. */
+  open?: (page: Page) => Promise<void>;
+  /**
+   * Whether to capture the whole page rather than the viewport. Defaults to true unless `open` is
+   * set, since a dialog or drawer is fixed to the viewport; set it for a state that lives in the
+   * page, such as an expanded row.
+   */
+  fullPage?: boolean;
+  /** The widths the state exists at, when not all of them. */
+  widths?: Width[];
 }
+
+/** Opens the dialog behind a button and waits for it. */
+const openDialog = (button: string) => async (page: Page) => {
+  await page.getByRole('button', {name: button, exact: true}).first().click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+};
+
+/** One case per seeded request, keyed by state in fixtures.json, for a request detail route. */
+const requestCases = (route: string, ids: Record<string, string>): PageCase[] =>
+  Object.entries(ids).map(([state, id]) => ({
+    route: `/${route}/:id`,
+    url: `/${route}/${id}`,
+    name: `${route}-id-${state}`,
+  }));
 
 const PAGES: PageCase[] = [
   {route: '/', url: '/', name: 'home'},
   {route: '/users', url: '/users'},
   {route: '/users/:id', url: '/users/@me', name: 'users-me'},
-  {route: '/users/:id', url: `/users/${users.owner}`},
-  {route: '/users/:id/audit', url: `/users/${users.owner}/audit`},
+  {route: '/users/:id', url: `/users/${users.priya}`},
+  {route: '/users/:id/audit', url: `/users/${users.priya}/audit`},
   {route: '/groups', url: '/groups'},
-  {route: '/groups/:id', url: `/groups/${groups.engineering}`},
-  {route: '/groups/:id', url: `/groups/${groups.wikiEditors}`, name: 'groups-id-app-group'},
-  {route: '/groups/:id/audit', url: `/groups/${groups.engineering}/audit`},
+  {route: '/groups/:id', url: `/groups/${groups.platformSecurity}`},
+  {
+    route: '/groups/:id',
+    url: `/groups/${groups.platformSecurity}`,
+    name: 'groups-id-add-members',
+    open: openDialog('Add Members'),
+  },
+  {route: '/groups/:id', url: `/groups/${groups.kubecostViewers}`, name: 'groups-id-app-group'},
+  {route: '/groups/:id/audit', url: `/groups/${groups.platformSecurity}/audit`},
   {route: '/roles', url: '/roles'},
-  {route: '/roles/:id', url: `/roles/${groups.role}`},
-  {route: '/roles/:id/audit', url: `/roles/${groups.role}/audit`},
+  {route: '/roles/:id', url: `/roles/${groups.sre}`},
+  {route: '/roles/:id/audit', url: `/roles/${groups.sre}/audit`},
   {route: '/apps', url: '/apps'},
-  {route: '/apps/:id', url: `/apps/${apps.wiki}`},
+  {route: '/apps/:id', url: `/apps/${apps.kubecost}`},
   {route: '/requests', url: '/requests'},
-  {route: '/requests/:id', url: `/requests/${requests.access}`},
+  ...requestCases('requests', fixtures.accessRequests),
   {route: '/expiring-groups', url: '/expiring-groups'},
+  {
+    route: '/expiring-groups',
+    url: '/expiring-groups?owner_id=@me',
+    name: 'expiring-groups-bulk-renewal',
+    open: openDialog('Bulk Review'),
+  },
   {route: '/expiring-roles', url: '/expiring-roles'},
   {route: '/tags', url: '/tags'},
-  {route: '/tags/:id', url: `/tags/${tags.sox}`},
+  {route: '/tags/:id', url: `/tags/${tags.prodAccess}`},
   {route: '/role-requests', url: '/role-requests'},
-  {route: '/role-requests/:id', url: `/role-requests/${requests.role}`},
+  ...requestCases('role-requests', fixtures.roleRequests),
   {route: '/group-requests', url: '/group-requests'},
-  {route: '/group-requests/:id', url: `/group-requests/${requests.group}`},
+  ...requestCases('group-requests', fixtures.groupRequests),
   {route: '*', url: '/visual-diff-unknown-page', name: 'not-found', expectNotFound: true},
 ];
 
@@ -68,9 +112,10 @@ function caseName(c: PageCase): string {
 
 const MAX_SCREENSHOT_HEIGHT = 10_000;
 
-type ScreenshotOutcome = 'same' | 'changed' | 'new' | 'skipped';
+type ScreenshotOutcome = 'same' | 'changed' | 'new' | 'captured' | 'skipped';
 
 interface PageRecord {
+  /** `<width>/<case name>`, or a name of its own for a check that isn't a page. */
   name: string;
   url: string;
   errors: string[];
@@ -78,8 +123,9 @@ interface PageRecord {
 }
 
 function writeRecord(record: PageRecord): void {
-  fs.mkdirSync(resultsDir, {recursive: true});
-  fs.writeFileSync(path.join(resultsDir, `${record.name}.json`), JSON.stringify(record, null, 2));
+  const file = path.join(resultsDir, `${record.name}.json`);
+  fs.mkdirSync(path.dirname(file), {recursive: true});
+  fs.writeFileSync(file, JSON.stringify(record, null, 2));
 }
 
 /** Collects uncaught errors, console.error output, and failed API calls for one page. */
@@ -143,10 +189,17 @@ async function waitForData(page: Page): Promise<void> {
   await page.evaluate(() => document.fonts.ready);
 }
 
+/** The first line of a thrown error's message, which for a Playwright error names the step that failed. */
+function firstLine(error: unknown): string {
+  return (error instanceof Error ? error.message : String(error)).split('\n')[0];
+}
+
 for (const c of PAGES) {
   const name = caseName(c);
 
   test(name, async ({page}, testInfo) => {
+    const width = testInfo.project.name as Width;
+    test.skip(c.widths != null && !c.widths.includes(width), `not shown at ${width}px`);
     const errors = watchForErrors(page);
     await page.clock.setFixedTime(frozenNow);
     await page.addInitScript(disableMotion);
@@ -162,29 +215,55 @@ for (const c of PAGES) {
     if (notFound && !c.expectNotFound) errors.push('rendered the not-found page');
     if (errorPage) errors.push('rendered the error page');
 
-    let screenshot: ScreenshotOutcome;
-    if (side === 'base' && notFound && !c.expectNotFound) {
-      // The route does not exist on the base yet. Writing no expectation makes the current
-      // branch's render of it report as a new page.
-      screenshot = 'skipped';
-    } else {
-      await fitViewportToContent(page);
-      const before = testInfo.errors.length;
-      await expect.soft(page).toHaveScreenshot(`${name}.png`, {fullPage: true});
-      const failures = testInfo.errors.slice(before);
-      if (failures.length === 0) screenshot = 'same';
-      else if (failures.some((e) => /snapshot doesn't exist/.test(e.message ?? ''))) screenshot = 'new';
-      else screenshot = 'changed';
+    let opened = !notFound && !errorPage;
+    if (c.open && opened) {
+      try {
+        await c.open(page);
+        await waitForData(page);
+      } catch (error) {
+        opened = false;
+        errors.push(`open: ${firstLine(error)}`);
+      }
     }
 
-    writeRecord({name, url: c.url, errors, screenshot});
+    const fullPage = c.fullPage ?? c.open == null;
+    let screenshot: ScreenshotOutcome;
+    if (side === 'base' && ((notFound && !c.expectNotFound) || (c.open && !opened))) {
+      // The route or state does not exist on the base yet. Writing no expectation makes the
+      // current branch's render of it report as a new page.
+      screenshot = 'skipped';
+    } else {
+      if (fullPage) await fitViewportToContent(page);
+      if (captureDir) {
+        await page.screenshot({
+          path: path.join(captureDir, width, `${name}.png`),
+          fullPage,
+          animations: 'disabled',
+          caret: 'hide',
+          scale: 'css',
+        });
+        screenshot = 'captured';
+      } else {
+        const before = testInfo.errors.length;
+        await expect.soft(page).toHaveScreenshot(`${name}.png`, {fullPage});
+        const failures = testInfo.errors.slice(before);
+        if (failures.length === 0) screenshot = 'same';
+        else if (failures.some((e) => /snapshot doesn't exist/.test(e.message ?? ''))) screenshot = 'new';
+        else screenshot = 'changed';
+      }
+    }
+
+    writeRecord({name: `${width}/${name}`, url: c.url, errors, screenshot});
   });
 }
 
 // Fails the current branch's run when a <Route> in src/App.tsx has no case above, so a new page
-// can't silently go unrendered. Skipped on the base, which is checked against the same table.
+// can't silently go unrendered. Skipped on the base, which is checked against the same table, and
+// run at one width only, since the answer doesn't depend on it.
 test('route coverage', async () => {
+  const {project, config} = test.info();
   test.skip(side !== 'head', 'checked against the current branch only');
+  test.skip(project.name !== config.projects[0].name, 'checked at one width only');
   const appSource = fs.readFileSync(path.join(import.meta.dirname, '../../src/App.tsx'), 'utf8');
   const routes = [...appSource.matchAll(/<Route\s+path="([^"]+)"/g)].map((m) => m[1]);
   const covered = new Set(PAGES.map((c) => c.route));
