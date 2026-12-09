@@ -10,6 +10,8 @@ import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import TablePagination from '@mui/material/TablePagination';
 import Typography from '@mui/material/Typography';
+import {useTheme} from '@mui/material/styles';
+import useMediaQuery from '@mui/material/useMediaQuery';
 
 import {AuditGroupRoleRow, AuditUserGroupRow} from '../api/apiSchemas';
 import {displayUserName} from '../helpers';
@@ -18,6 +20,9 @@ import Ending from './Ending';
 import InlineReason from './InlineReason';
 import AccessMethodChip from './AccessMethodChip';
 import TablePaginationActions from './actions/TablePaginationActions';
+import {AccessRow, AccessRowList} from './rows/AccessRow';
+import {AuditActor, AuditDetails, auditDate, auditSpan} from './rows/AuditRows';
+import {AccessPathChip} from './rows/RowChips';
 
 // Rows from the user-group and group-role audit endpoints
 type AccessAuditEntry = AuditUserGroupRow | AuditGroupRoleRow;
@@ -35,6 +40,8 @@ export default function AccessHistoryTable({
   showEndedBy,
   emptyMessage,
 }: AccessHistoryTableProps) {
+  // Below `md` the six columns become rows that expand to the details.
+  const compact = useMediaQuery(useTheme().breakpoints.down('md'), {noSsr: true});
   const [page, setPage] = React.useState(0);
   const rowsPerPage = 20;
   const handleChangePage = (event: unknown, newPage: number) => {
@@ -64,6 +71,58 @@ export default function AccessHistoryTable({
     );
   }
 
+  const pageEntries = accessEntries.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage);
+  const roleName = (access: AccessAuditEntry) =>
+    'role_group_mapping' in access ? access.role_group_mapping?.role_group?.name : undefined;
+
+  const pagination = (
+    <TablePagination
+      component="div"
+      count={accessEntries.length}
+      page={page}
+      onPageChange={handleChangePage}
+      ActionsComponent={TablePaginationActions}
+      rowsPerPage={rowsPerPage}
+      rowsPerPageOptions={[]}
+    />
+  );
+
+  if (compact) {
+    return (
+      <>
+        <AccessRowList aria-label="access history" sx={{mx: -2}}>
+          {pageEntries.map((access) => (
+            <AccessRow
+              key={access.id}
+              tint={highlightColor}
+              primary={access.is_owner ? 'Owner' : 'Member'}
+              secondary={
+                <>
+                  <AccessPathChip roleName={roleName(access)} />
+                  <span>· {auditSpan(access.created_at, access.ended_at)}</span>
+                </>
+              }>
+              <AuditDetails
+                details={[
+                  ['Started', auditDate(access.created_at, 'Unknown')],
+                  ['Ending', auditDate(access.ended_at)],
+                  showEndedBy
+                    ? ['Removed by', access.ended_actor ? <AuditActor key="by" actor={access.ended_actor} /> : 'System']
+                    : [
+                        'Added by',
+                        access.created_actor ? <AuditActor key="by" actor={access.created_actor} /> : 'System',
+                      ],
+                  ['Access reason', access.created_reason || 'No reason given'],
+                ]}
+              />
+            </AccessRow>
+          ))}
+        </AccessRowList>
+        {pagination}
+      </>
+    );
+  }
+
   return (
     <>
       <TableContainer>
@@ -76,7 +135,7 @@ export default function AccessHistoryTable({
             </TableRow>
           </TableHead>
           <TableBody>
-            {accessEntries.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage).map((access) => (
+            {pageEntries.map((access) => (
               <TableRow
                 key={access.id}
                 sx={{
@@ -125,15 +184,7 @@ export default function AccessHistoryTable({
           </TableBody>
         </Table>
       </TableContainer>
-      <TablePagination
-        component="div"
-        count={accessEntries.length}
-        page={page}
-        onPageChange={handleChangePage}
-        ActionsComponent={TablePaginationActions}
-        rowsPerPage={rowsPerPage}
-        rowsPerPageOptions={[]}
-      />
+      {pagination}
     </>
   );
 }
