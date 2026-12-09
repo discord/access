@@ -19,7 +19,7 @@ from api.models import (
     ServicePrincipal,
     ServicePrincipalOwner,
 )
-from api.operations import CreateDeletionRequest, RejectDeletionRequest
+from api.operations import ApproveDeletionRequest, CreateDeletionRequest, DeleteApp, RejectDeletionRequest
 from api.plugins import ConditionalAccessResponse, get_notification_hook
 from api.services import okta
 from tests.factories import (
@@ -634,6 +634,39 @@ async def test_a_reject_during_the_delete_finds_the_request_approved(
     assert rep.json()["status"] == AccessRequestStatus.APPROVED
     assert rep.json()["resolution_reason"] == "cleanup"
     assert await _deleted(db, OktaGroup, group_id)
+
+
+async def test_deleting_an_app_skips_a_group_an_approval_deleted_meanwhile(db: Db, mocker: MockerFixture) -> None:
+    app_id, _, owner_id = await _app_with_owner(db)
+    group_ids = [(await AppGroupFactory.create_async(app_id=app_id, is_owner=False)).id for _ in range(2)]
+    requester = await OktaUserFactory.create_async()
+    pending = {
+        group_id: (await CreateDeletionRequest(requester=requester, group_id=group_id).execute()).id
+        for group_id in group_ids
+    }
+    approved: list[str] = []
+
+    async def approve_the_other_group(*args: Any, group: OktaGroup, **kwargs: Any) -> None:
+        # The app's first group is deleted; meanwhile a request to delete its second is approved.
+        if approved or group.id not in pending:
+            return
+        (other_id,) = [group_id for group_id in group_ids if group_id != group.id]
+        approved.append(other_id)
+        await ApproveDeletionRequest(deletion_request=pending[other_id], notify=False).execute()
+
+    mocker.patch("api.operations.delete_group.invoke_app_group_lifecycle_hook", side_effect=approve_the_other_group)
+
+    okta_delete = mocker.patch.object(okta, "delete_group")
+
+    await DeleteApp(app=app_id, current_user_id=owner_id).execute()
+
+    deleted = [call.args[0] for call in okta_delete.call_args_list]
+    assert len(deleted) == len(set(deleted)), "a group was deleted twice"
+    assert set(group_ids) <= set(deleted)
+    assert await _deleted(db, App, app_id)
+    db.session.expire_all()
+    request = await db.session.get(DeletionRequest, pending[approved[0]])
+    assert request is not None and request.status == AccessRequestStatus.APPROVED
 
 
 async def test_principal_files_and_retries_through_the_api(

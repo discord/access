@@ -5,6 +5,7 @@ from sqlalchemy import func, or_, select, update
 from api.context import get_request_context
 from api.extensions import db
 from api.models import App, AppGroup, AppTagMap, OktaUser
+from api.operations._deletion_requests import lock_active_target
 from api.operations.delete_group import DeleteGroup
 from api.operations.reject_deletion_request import (
     reject_pending_deletion_requests,
@@ -81,6 +82,9 @@ class DeleteApp:
         ).all()
         app_group_ids = [ag.id for ag in app_groups]
         for app_group_id in app_group_ids:
+            # An approved request to delete the group may have deleted it since it was listed.
+            if not await lock_active_target(group_id=app_group_id):
+                continue
             await DeleteGroup(group=app_group_id, current_user_id=current_user_id).execute()
 
         # End all tag mappings for this app (OktaGroupTagMaps are ended by the DeleteGroup operation above)
