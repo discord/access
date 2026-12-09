@@ -70,8 +70,10 @@ it.
 
 The Screenshots workflow (`.github/workflows/screenshots.yml`) runs
 `npm run visual-diff -- --capture --widths 375,768` on every pull request and push to `main`, and
-uploads the screenshots and `summary.json` as the `screenshots` artifact for 14 days. It fails as
-the capture does: on a page that doesn't render or has a layout problem. Both the seed and the
+uploads the screenshots, `summary.json` and the logs as the `screenshots` artifact for 14 days. It
+fails as the capture does: on a page that doesn't render or has a layout problem. When Playwright
+itself fails, as when a page runs past its 60-second timeout and leaves no record,
+`logs/head-playwright.log` in the artifact names the page and the error. Both the seed and the
 cases come from the branch, so a new route with no case, or a model change that `seed.py` doesn't
 keep up with, fails it too.
 
