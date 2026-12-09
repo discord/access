@@ -636,6 +636,24 @@ async def test_a_reject_during_the_delete_finds_the_request_approved(
     assert await _deleted(db, OktaGroup, group_id)
 
 
+@pytest.mark.parametrize("approved", [True, False])
+async def test_resolving_is_forbidden_when_permission_ends_before_the_lock(
+    db: Db, client: AsyncClient, mock_user: Any, mocker: MockerFixture, approved: bool
+) -> None:
+    group_id, owner_id = await _owned_group(db)
+    requester = await OktaUserFactory.create_async()
+    dr_id = (await CreateDeletionRequest(requester=requester, group_id=group_id).execute()).id
+    # The route's check passes; the owner loses the right before the operation checks again.
+    operation = "approve_deletion_request" if approved else "reject_deletion_request"
+    mocker.patch(f"api.operations.{operation}.can_approve_deletion", return_value=False)
+
+    mock_user(owner_id)
+    rep = await client.put(f"{DR_URL}/{dr_id}", json={"approved": approved})
+    assert rep.status_code == 403, rep.text
+    assert (await client.get(f"{DR_URL}/{dr_id}")).json()["status"] == AccessRequestStatus.PENDING
+    assert not await _deleted(db, OktaGroup, group_id)
+
+
 async def test_deleting_an_app_skips_a_group_an_approval_deleted_meanwhile(db: Db, mocker: MockerFixture) -> None:
     app_id, _, owner_id = await _app_with_owner(db)
     group_ids = [(await AppGroupFactory.create_async(app_id=app_id, is_owner=False)).id for _ in range(2)]
