@@ -132,6 +132,26 @@ const askToRemoveDirect = async (page: Page) => {
   await question.scrollIntoViewIfNeeded();
 };
 
+/**
+ * Asks to take the tag off Prod-Kubernetes-Admins: from its expanded row below `md`, from the
+ * groups table's remove button above it.
+ */
+const askToRemoveTag = async (page: Page) => {
+  const list = page.getByRole('list', {name: 'groups with tag'});
+  if (await list.isVisible()) {
+    await expandRow('groups with tag', 'Prod-Kubernetes-Admins')(page);
+    await list.getByRole('button', {name: 'Remove tag'}).click();
+  } else {
+    await page
+      .getByRole('row', {name: /Prod-Kubernetes-Admins/})
+      .getByRole('button', {name: 'remove tag'})
+      .click();
+  }
+  const question = page.getByRole('group', {name: /Remove tag prod-access/});
+  await expect(question).toBeVisible();
+  await question.scrollIntoViewIfNeeded();
+};
+
 /** One case per seeded request, keyed by state in fixtures.json, for a request detail route. */
 const requestCases = (route: string, ids: Record<string, string>): PageCase[] =>
   Object.entries(ids).map(([state, id]) => ({
@@ -224,6 +244,7 @@ const PAGES: PageCase[] = [
   },
   {route: '/tags', url: '/tags'},
   {route: '/tags/:id', url: `/tags/${tags.prodAccess}`},
+  {route: '/tags/:id', url: `/tags/${tags.prodAccess}`, name: 'tags-id-remove-confirm', open: askToRemoveTag},
   {route: '/role-requests', url: '/role-requests'},
   ...requestCases('role-requests', fixtures.roleRequests),
   {route: '/group-requests', url: '/group-requests'},
