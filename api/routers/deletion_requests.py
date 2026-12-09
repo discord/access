@@ -187,14 +187,17 @@ async def put_deletion_request(
         raise HTTPException(409, "Deletion request is not pending")
 
     if body.approved:
-        await ApproveDeletionRequest(
+        resolved = await ApproveDeletionRequest(
             deletion_request=deletion_request_id, approver_user=current_user_id, approval_reason=body.reason or ""
         ).execute()
     else:
-        await RejectDeletionRequest(
+        resolved = await RejectDeletionRequest(
             deletion_request=deletion_request_id,
             rejection_reason=body.reason or "",
             notify_requester=not is_requester,
             current_user_id=current_user_id,
         ).execute()
+    # The operation checks permission again under the request's lock, and leaves the request pending if it fails.
+    if resolved.status == AccessRequestStatus.PENDING:
+        raise HTTPException(403, "Current user is not allowed to perform this action")
     return await _detail(db, deletion_request_id)
