@@ -173,6 +173,12 @@ const PAGES: PageCase[] = [
     open: openDialog('Bulk Review'),
   },
   {route: '/expiring-roles', url: '/expiring-roles'},
+  {
+    route: '/expiring-roles',
+    url: '/expiring-roles?role_owner_id=@me',
+    name: 'expiring-roles-role-owner',
+    widths: PHONE_AND_TABLET,
+  },
   {route: '/tags', url: '/tags'},
   {route: '/tags/:id', url: `/tags/${tags.prodAccess}`},
   {route: '/role-requests', url: '/role-requests'},

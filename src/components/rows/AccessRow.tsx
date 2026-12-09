@@ -100,7 +100,12 @@ export function AccessRow({primary, badge, secondary, tint, to, onClick, selecte
             {text}
           </Stack>
         )}
-        {action != null && <Box sx={{pr: 1, flexShrink: 0}}>{action}</Box>}
+        {action != null && (
+          <Box
+            sx={{pr: 1, flexShrink: 0, '& .MuiButton-root': {minWidth: 0}, '& .MuiButton-endIcon': {display: 'none'}}}>
+            {action}
+          </Box>
+        )}
       </Stack>
       {expandable && (
         <Collapse in={expanded} id={bodyId} unmountOnExit>
