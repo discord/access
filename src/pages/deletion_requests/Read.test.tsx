@@ -43,8 +43,15 @@ const REVIEWERS = {
   reviewers_by_level: [{owner_level: 'group_owners', reviewers: [OWNER]}],
 } as unknown as RequestReviewers;
 
+const APP_GROUPS = [
+  {id: 'owners-group-0000000', name: 'App-Wiki-Owners', is_owner: true, member_count: 0, owner_count: 2},
+  {id: 'group-00000000000000', name: 'App-Wiki-Editors', is_owner: false, member_count: 12, owner_count: 1},
+];
+
 let deletionRequest: DeletionRequestDetail = GROUP_REQUEST;
+let appGroupsTotal = APP_GROUPS.length;
 const reviewersQuery = vi.fn();
+const appGroupsQuery = vi.fn();
 
 vi.mock('react-router-dom', () => {
   return {
@@ -92,6 +99,10 @@ vi.mock('../../api/apiComponents', () => ({
     reviewersQuery(options);
     return {data: options.enabled ? REVIEWERS : undefined};
   },
+  useAppGroupsById: (variables: unknown) => {
+    appGroupsQuery(variables);
+    return {data: {items: APP_GROUPS, total: appGroupsTotal, page: 1}};
+  },
 }));
 
 import ReadDeletionRequest from './Read';
@@ -106,8 +117,10 @@ const renderPage = () =>
 beforeEach(() => {
   resolveMutate.mockClear();
   reviewersQuery.mockClear();
+  appGroupsQuery.mockClear();
   currentUser = ADMIN;
   deletionRequest = GROUP_REQUEST;
+  appGroupsTotal = APP_GROUPS.length;
 });
 
 describe('an approver viewing a pending request', () => {
@@ -148,13 +161,33 @@ describe('an approver viewing a pending request', () => {
     expect(screen.getByRole('button', {name: /Approve/})).toBeInTheDocument();
   });
 
-  it('warns that deleting an app deletes its groups', () => {
+  it('warns that deleting an app deletes its groups, naming each', () => {
     deletionRequest = APP_REQUEST;
     currentUser = APP_OWNER;
     renderPage();
 
-    expect(screen.getByText(/deletes this app and all of its groups/)).toBeInTheDocument();
+    expect(screen.getByText(/deletes this app and all 2 of its groups/)).toBeInTheDocument();
+    expect(screen.getByText(/App-Wiki-Owners/)).toBeInTheDocument();
+    expect(screen.getByText(/0 members, 2 owners/)).toBeInTheDocument();
+    expect(screen.getByText(/12 members, 1 owner\)/)).toBeInTheDocument();
+    expect(screen.queryByText(/more on the/)).not.toBeInTheDocument();
+    expect(appGroupsQuery).toHaveBeenCalledWith({pathParams: {appId: APP.id}, queryParams: {size: 10}});
     expect(screen.getByText('The company wiki')).toBeInTheDocument();
+  });
+
+  it("points to the app's page for the groups it doesn't list", () => {
+    deletionRequest = APP_REQUEST;
+    appGroupsTotal = 14;
+    renderPage();
+
+    expect(screen.getByText(/deletes this app and all 14 of its groups/)).toBeInTheDocument();
+    expect(screen.getByText(/and 12 more on the app's page/)).toBeInTheDocument();
+  });
+
+  it("doesn't list groups for a group's deletion", () => {
+    renderPage();
+
+    expect(appGroupsQuery).not.toHaveBeenCalled();
   });
 
   it("doesn't fetch the reviewers", () => {

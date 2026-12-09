@@ -1,5 +1,5 @@
 import React from 'react';
-import {useNavigate, useParams} from 'react-router-dom';
+import {Link as RouterLink, useNavigate, useParams} from 'react-router-dom';
 
 import ApprovedIcon from '@mui/icons-material/CheckCircleOutlineOutlined';
 import DeletionRequestIcon from '@mui/icons-material/DeleteSweep';
@@ -21,6 +21,7 @@ import Container from '@mui/material/Container';
 import Divider from '@mui/material/Divider';
 import FormControl from '@mui/material/FormControl';
 import Grid from '@mui/material/Grid';
+import Link from '@mui/material/Link';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
@@ -31,11 +32,12 @@ import RelativeTime from 'dayjs/plugin/relativeTime';
 
 import {
   DeletionRequestByIdPutError,
+  useAppGroupsById,
   useDeletionRequestById,
   useDeletionRequestByIdPut,
   useDeletionRequestReviewers,
 } from '../../api/apiComponents';
-import {AppGroupRef, DeletionRequestDetail} from '../../api/apiSchemas';
+import {AppGroupRef, AppSummary, DeletionRequestDetail} from '../../api/apiSchemas';
 import {useCurrentUser} from '../../authentication';
 import {canApproveDeletionRequest} from '../../authorization';
 import Loading from '../../components/Loading';
@@ -53,12 +55,58 @@ interface ResolveRequestForm {
   reason?: string;
 }
 
-// What approving deletes, spelled out before the approver commits to it.
-function approvalWarning(deletionRequest: DeletionRequestDetail): string {
-  if (deletionRequest.group == null) {
-    return 'Approving deletes this app and all of its groups right away, ending every membership and ownership in them.';
+// The most groups the endpoint returns in one page.
+const APP_GROUPS_LISTED = 10;
+
+function counted(count: number, noun: string): string {
+  return `${count} ${noun}${count == 1 ? '' : 's'}`;
+}
+
+// Approving an app's deletion deletes every group in it, including groups people added after a
+// service created the app, so the approver sees which ones before committing to it.
+function AppApprovalWarning({app}: {app: AppSummary}) {
+  const {data} = useAppGroupsById({pathParams: {appId: app.id}, queryParams: {size: APP_GROUPS_LISTED}});
+  if (data == null) {
+    return (
+      <>Approving deletes this app and all of its groups right away, ending every membership and ownership in them.</>
+    );
   }
-  return `Approving deletes this ${targetKind(deletionRequest)} right away, ending every membership and ownership in it.`;
+  const unlisted = data.total - data.items.length;
+  return (
+    <>
+      Approving deletes this app and {data.total == 1 ? 'its one group' : `all ${data.total} of its groups`} right away,
+      ending every membership and ownership in them:
+      <Box component="ul" sx={{my: 0.5, pl: 2.5}}>
+        {data.items.map((group) => (
+          <li key={group.id}>
+            <Link to={`/groups/${group.name}`} component={RouterLink}>
+              {group.name}
+            </Link>{' '}
+            ({counted(group.member_count ?? 0, 'member')}, {counted(group.owner_count ?? 0, 'owner')})
+          </li>
+        ))}
+      </Box>
+      {unlisted > 0 ? (
+        <>
+          and {unlisted} more on the{' '}
+          <Link to={`/apps/${app.name}`} component={RouterLink}>
+            app's page
+          </Link>
+          .
+        </>
+      ) : null}
+    </>
+  );
+}
+
+// What approving deletes, spelled out before the approver commits to it.
+function ApprovalWarning({deletionRequest}: {deletionRequest: DeletionRequestDetail}) {
+  if (deletionRequest.group == null && deletionRequest.app != null) {
+    return <AppApprovalWarning app={deletionRequest.app} />;
+  }
+  return (
+    <>Approving deletes this {targetKind(deletionRequest)} right away, ending every membership and ownership in it.</>
+  );
 }
 
 export default function ReadDeletionRequest() {
@@ -317,7 +365,7 @@ export default function ReadDeletionRequest() {
                               ) : null}
                               {canApprove ? (
                                 <Alert severity="warning" sx={{my: 1}}>
-                                  {approvalWarning(deletionRequest)}
+                                  <ApprovalWarning deletionRequest={deletionRequest} />
                                 </Alert>
                               ) : null}
                               <FormControl margin="normal" fullWidth>

@@ -28,6 +28,7 @@
     "role": "rrvdrole000000000001",
     "group": "grvdgroup00000000001",
     "app": "aqvdapp0000000000001",
-    "deletion": "drvddeletion00000001"
+    "deletion": "drvddeletion00000001",
+    "appDeletion": "drvdappdeletion00001"
   }
 }

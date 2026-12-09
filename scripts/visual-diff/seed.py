@@ -267,7 +267,15 @@ def _rows(anchor: datetime) -> list[Any]:
                     group_id=groups["wikiEditors"],
                     request_reason="The wiki editors moved to role-based access",
                     **stamps(anchor - 1 * DAY),
-                )
+                ),
+                DeletionRequest(
+                    id=requests["appDeletion"],
+                    status=AccessRequestStatus.PENDING,
+                    requester_service_principal_id=service_principals["deploy"],
+                    app_id=apps["wiki"],
+                    request_reason="The wiki moved to the new docs site",
+                    **stamps(anchor - 1 * DAY),
+                ),
             ]
             if DeletionRequest is not None and ServicePrincipal is not None
             else []

@@ -64,6 +64,11 @@ const PAGES: PageCase[] = [
   {route: '/app-requests/:id', url: `/app-requests/${requests.app}`},
   {route: '/deletion-requests', url: '/deletion-requests'},
   {route: '/deletion-requests/:id', url: `/deletion-requests/${requests.deletion}`},
+  {
+    route: '/deletion-requests/:id',
+    url: `/deletion-requests/${requests.appDeletion}`,
+    name: 'deletion-requests-id-app',
+  },
   {route: '*', url: '/visual-diff-unknown-page', name: 'not-found', expectNotFound: true},
 ];
 
