@@ -1,5 +1,4 @@
 import React from 'react';
-import ActionTooltip from '../../components/ActionTooltip';
 import {Link as RouterLink, useParams, useNavigate} from 'react-router-dom';
 
 import Box from '@mui/material/Box';
@@ -19,7 +18,6 @@ import TableContainer from '@mui/material/TableContainer';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import TableFooter from '@mui/material/TableFooter';
-import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import useMediaQuery from '@mui/material/useMediaQuery';
 import {useTheme} from '@mui/material/styles';
@@ -81,6 +79,7 @@ import {ConfirmIconButton} from '../../components/rows/InlineConfirm';
 import AppGroupLifecyclePluginData from '../../components/AppGroupLifecyclePluginData';
 import EffectiveConstraints from '../../components/EffectiveConstraints';
 import DebouncedSearchField from '../../components/DebouncedSearchField';
+import {HeaderAction, HeaderActionBar} from '../../components/HeaderActions';
 import {MemberRemovalHandlers, MemberRows, MemberSection} from './MemberRows';
 
 function sortGroupMembers(
@@ -358,8 +357,6 @@ export default function ReadGroup() {
     onRemoveDirect: (userId) => removeDirectUserFromGroup(userId, owner),
   });
 
-  const moveTooltip = {modifiers: [{name: 'offset', options: {offset: [0, -10]}}]};
-
   return (
     <React.Fragment>
       <ChangeTitle title={group.name} />
@@ -433,41 +430,25 @@ export default function ReadGroup() {
                   </Stack>
                 </Stack>
                 <Divider />
-                <Stack
-                  direction="row"
-                  sx={{
-                    justifyContent: 'center',
-                  }}>
-                  <ActionTooltip title="Edit">
-                    <CreateUpdateGroup currentUser={currentUser} group={group} />
-                  </ActionTooltip>
-                  <ActionTooltip title="Delete">
-                    <DeleteGroup currentUser={currentUser} group={group} />
-                  </ActionTooltip>
-                  <Tooltip
-                    title={group.type == 'role_group' ? 'Users audit' : 'Audit'}
-                    placement="top"
-                    slotProps={{
-                      popper: moveTooltip,
-                    }}>
-                    <IconButton aria-label="audit" to={`/groups/${id}/audit`} component={RouterLink}>
-                      <AuditGroupIcon />
-                    </IconButton>
-                  </Tooltip>
+                <HeaderActionBar>
+                  <CreateUpdateGroup currentUser={currentUser} group={group} />
+                  <DeleteGroup currentUser={currentUser} group={group} />
+                  <HeaderAction
+                    label={group.type == 'role_group' ? 'Users audit' : 'Audit'}
+                    aria-label="audit"
+                    icon={<AuditGroupIcon />}
+                    to={`/groups/${id}/audit`}
+                  />
                   {group.type == 'role_group' ? (
-                    <Tooltip
-                      title="Role audit"
-                      placement="top"
-                      slotProps={{
-                        popper: moveTooltip,
-                      }}>
-                      <IconButton aria-label="audit" to={`/roles/${id}/audit`} component={RouterLink}>
-                        <AuditRoleIcon />
-                      </IconButton>
-                    </Tooltip>
+                    <HeaderAction
+                      label="Role audit"
+                      aria-label="audit"
+                      icon={<AuditRoleIcon />}
+                      to={`/roles/${id}/audit`}
+                    />
                   ) : null}
                   {isAccessAdmin(currentUser) && <IdpLinkButton url={idpGroupUrl(group.id)} />}
-                </Stack>
+                </HeaderActionBar>
               </Stack>
             </Paper>
           </Grid>

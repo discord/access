@@ -18,7 +18,6 @@ import CardContent from '@mui/material/CardContent';
 import Container from '@mui/material/Container';
 import Divider from '@mui/material/Divider';
 import Grid from '@mui/material/Grid';
-import IconButton from '@mui/material/IconButton';
 import Link from '@mui/material/Link';
 import List from '@mui/material/List';
 import ListItem from '@mui/material/ListItem';
@@ -34,7 +33,6 @@ import TableFooter from '@mui/material/TableFooter';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import TextField from '@mui/material/TextField';
-import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 
 import {useCurrentUser} from '../../authentication';
@@ -57,6 +55,7 @@ import {groupBy, displayUserName} from '../../helpers';
 import {isAccessAdmin} from '../../authorization';
 import {EmptyListEntry} from '../../components/EmptyListEntry';
 import MembershipChip from '../../components/MembershipChip';
+import {HeaderAction} from '../../components/HeaderActions';
 
 function sortUserGroups(
   [, aGroups]: [string, Array<OktaUserGroupMemberDetail>],
@@ -586,8 +585,6 @@ export default function ReadUser() {
     setUserToggleMap({});
   };
 
-  const moveTooltip = {modifiers: [{name: 'offset', options: {offset: [0, -10]}}]};
-
   return (
     <React.Fragment>
       <ChangeTitle title={displayUserName(user)} />
@@ -669,27 +666,20 @@ export default function ReadUser() {
                       </Button>
                     </>
                   )}
-                  <Tooltip
-                    title="Audit"
-                    placement="top"
-                    slotProps={{
-                      popper: moveTooltip,
-                    }}>
-                    <IconButton
-                      aria-label="audit"
-                      to={`/users/${id}/audit`}
-                      component={RouterLink}
-                      sx={{
-                        marginLeft: 'auto',
-                        flexShrink: 0,
-                        '&:hover': {
-                          backgroundColor: 'primary.main',
-                          color: 'primary.contrastText',
-                        },
-                      }}>
-                      <AuditIcon />
-                    </IconButton>
-                  </Tooltip>
+                  <HeaderAction
+                    label="Audit"
+                    aria-label="audit"
+                    icon={<AuditIcon />}
+                    to={`/users/${id}/audit`}
+                    iconSx={{
+                      marginLeft: 'auto',
+                      flexShrink: 0,
+                      '&:hover': {
+                        backgroundColor: 'primary.main',
+                        color: 'primary.contrastText',
+                      },
+                    }}
+                  />
                   {isAccessAdmin(currentUser) && <IdpLinkButton url={idpUserUrl(user.id)} />}
                 </Box>
               </Stack>
