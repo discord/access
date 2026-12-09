@@ -34,6 +34,8 @@ import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
+import useMediaQuery from '@mui/material/useMediaQuery';
+import {useTheme} from '@mui/material/styles';
 
 import {useCurrentUser} from '../../authentication';
 import ChangeTitle from '../../tab-title';
@@ -56,6 +58,8 @@ import {isAccessAdmin} from '../../authorization';
 import {EmptyListEntry} from '../../components/EmptyListEntry';
 import MembershipChip from '../../components/MembershipChip';
 import {HeaderAction} from '../../components/HeaderActions';
+import {RowSection} from '../../components/rows/DetailRows';
+import {UserGroupEntry, UserGroupRows, UserProfileCard, userGroupEntries} from './UserRows';
 
 function sortUserGroups(
   [, aGroups]: [string, Array<OktaUserGroupMemberDetail>],
@@ -216,14 +220,13 @@ function GroupTable({
   });
 
   const removeUserFromGroup = React.useCallback(
-    (groupId: string) => {
-      putGroupUsers.mutate({
+    (groupId: string) =>
+      putGroupUsers.mutateAsync({
         body: owner
           ? {owners_to_remove: [user.id], members_to_add: [], members_to_remove: [], owners_to_add: []}
           : {members_to_remove: [user.id], members_to_add: [], owners_to_remove: [], owners_to_add: []},
         pathParams: {groupId},
-      });
-    },
+      }),
     [putGroupUsers, owner, user.id],
   );
 
@@ -307,9 +310,7 @@ function GroupTable({
                             removeDirectAccessAsUser={() => {
                               onClickRemoveDirectAccess(user.id, group.active_group! as unknown as GroupDetail, owner);
                             }}
-                            removeDirectAccessAsGroupManager={() => {
-                              removeUserFromGroup(group.active_group!.id ?? '');
-                            }}
+                            removeDirectAccessAsGroupManager={() => removeUserFromGroup(group.active_group!.id ?? '')}
                           />
                         ) : null,
                       )}
@@ -491,6 +492,9 @@ export default function ReadUser() {
     pathParams: {userId: id ?? ''},
   });
 
+  // Below `md` the profile is one card and the groups are rows, without the side-by-side tables.
+  const compact = useMediaQuery(useTheme().breakpoints.down('md'), {noSsr: true});
+
   if (isError) {
     return <NotFound />;
   }
@@ -585,259 +589,341 @@ export default function ReadUser() {
     setUserToggleMap({});
   };
 
+  const auditAction = (
+    <HeaderAction
+      label="Audit"
+      aria-label="audit"
+      icon={<AuditIcon />}
+      to={`/users/${id}/audit`}
+      iconSx={{
+        marginLeft: 'auto',
+        flexShrink: 0,
+        '&:hover': {
+          backgroundColor: 'primary.main',
+          color: 'primary.contrastText',
+        },
+      }}
+    />
+  );
+  const idpAction = isAccessAdmin(currentUser) && <IdpLinkButton url={idpUserUrl(user.id)} />;
+
+  const sectionRows = (label: string, entries: UserGroupEntry[]) => (
+    <UserGroupRows
+      user={user}
+      label={label}
+      entries={entries}
+      onRemoveRole={showRemoveGroupFromRoleDialog}
+      onRemoveOwnDirect={removeOwnDirectAccess}
+    />
+  );
+  const roleEntries = userGroupEntries(ownerPartitions.roles, memberPartitions.roles, searchSelection);
+  const standardGroupEntries = userGroupEntries(
+    ownerPartitions.standardGroups,
+    memberPartitions.standardGroups,
+    searchSelection,
+  );
+
   return (
     <React.Fragment>
       <ChangeTitle title={displayUserName(user)} />
       <Container maxWidth="xl" sx={{my: 4}}>
-        <Grid container spacing={3}>
-          <Grid
-            size={12}
-            sx={{
-              alignItems: 'center',
-            }}>
-            <Paper sx={{p: 2}}>
-              <Stack
-                direction="column"
-                sx={{
-                  gap: 2,
-                }}>
+        {compact ? (
+          <Stack sx={{gap: 2}}>
+            <UserProfileCard
+              user={user}
+              actions={
+                <>
+                  {auditAction}
+                  {idpAction}
+                </>
+              }
+            />
+            {(hasRoles || hasAppGroups || hasStandardGroups) && (
+              <Autocomplete
+                freeSolo
+                fullWidth
+                renderInput={(params) => <TextField {...params} label="Search Roles, Groups, and App Groups" />}
+                options={allGroupNames}
+                value={searchSelection}
+                onChange={handleSearchChange}
+                clearOnEscape
+                sx={{bgcolor: 'background.paper'}}
+              />
+            )}
+            {hasRoles && rolesHasMatch && (
+              <RowSection title="Roles" count={roleEntries.length}>
+                {sectionRows('roles', roleEntries)}
+              </RowSection>
+            )}
+            {hasStandardGroups && standardGroupsHasMatch && (
+              <RowSection title="Groups" count={standardGroupEntries.length}>
+                {sectionRows('groups', standardGroupEntries)}
+              </RowSection>
+            )}
+            {filteredAppEntries.map((appEntry) => {
+              const entries = userGroupEntries(appEntry.ownerships, appEntry.memberships, searchSelection);
+              return (
+                <RowSection
+                  key={appEntry.appId}
+                  aria-label={`App ${appEntry.appName}`}
+                  title={
+                    <>
+                      App ·{' '}
+                      <Link
+                        component={RouterLink}
+                        to={`/apps/${appEntry.appName}`}
+                        underline="hover"
+                        sx={{color: 'inherit'}}>
+                        {appEntry.appName}
+                      </Link>
+                    </>
+                  }
+                  count={entries.length}>
+                  {sectionRows(`${appEntry.appName} groups`, entries)}
+                </RowSection>
+              );
+            })}
+          </Stack>
+        ) : (
+          <Grid container spacing={3}>
+            <Grid
+              size={12}
+              sx={{
+                alignItems: 'center',
+              }}>
+              <Paper sx={{p: 2}}>
                 <Stack
                   direction="column"
                   sx={{
-                    alignItems: 'center',
-                    gap: 1,
-                    wordBreak: 'break-word',
-                  }}>
-                  <UserAvatar name={displayUserName(user)} size={100} variant={'h3'} />
-                  <Typography
-                    variant="h3"
-                    sx={{
-                      textAlign: 'center',
-                    }}>
-                    {user.deleted_at != null ? (
-                      <>
-                        <s>{displayUserName(user)}</s> is Deleted
-                      </>
-                    ) : (
-                      displayUserName(user)
-                    )}
-                  </Typography>
-                  <Typography
-                    variant="h5"
-                    sx={{
-                      textAlign: 'center',
-                    }}>
-                    {user.email?.toLowerCase()}
-                  </Typography>
-                  <Typography>
-                    {user.profile?.Pronouns}
-                    {user.profile?.Pronouns && user.profile?.['Name Pronunciation'] && <> • </>}
-                    {user.profile?.['Name Pronunciation']}
-                  </Typography>
-                </Stack>
-                <Divider />
-                <Box
-                  sx={{
-                    display: 'flex',
-                    flexWrap: 'wrap',
-                    alignItems: 'center',
                     gap: 2,
                   }}>
-                  {(hasRoles || hasAppGroups || hasStandardGroups) && (
-                    <>
-                      <Autocomplete
-                        size="small"
-                        freeSolo
-                        sx={{flex: '1 1 220px', minWidth: 0, maxWidth: 360}}
-                        renderInput={(params) => <TextField {...params} label="Search Roles, Groups, and App Groups" />}
-                        options={allGroupNames}
-                        value={searchSelection}
-                        onChange={handleSearchChange}
-                        clearOnEscape
-                      />
-                      <Button
-                        variant="contained"
-                        color="primary"
-                        size="small"
-                        startIcon={isExpandedAll ? <UnfoldLessIcon /> : <UnfoldMoreIcon />}
-                        onClick={handleToggleExpandAll}
-                        sx={{flexShrink: 0}}>
-                        {isExpandedAll ? 'Collapse' : 'Expand'}
-                      </Button>
-                    </>
-                  )}
-                  <HeaderAction
-                    label="Audit"
-                    aria-label="audit"
-                    icon={<AuditIcon />}
-                    to={`/users/${id}/audit`}
-                    iconSx={{
-                      marginLeft: 'auto',
-                      flexShrink: 0,
-                      '&:hover': {
-                        backgroundColor: 'primary.main',
-                        color: 'primary.contrastText',
-                      },
-                    }}
-                  />
-                  {isAccessAdmin(currentUser) && <IdpLinkButton url={idpUserUrl(user.id)} />}
-                </Box>
-              </Stack>
-            </Paper>
-          </Grid>
-          <Grid
-            container
-            spacing={3}
-            size={{
-              xs: 12,
-              lg: 3,
-            }}
-            sx={{
-              alignContent: 'flex-start',
-              order: {xs: 2, lg: 3},
-            }}>
-            <Grid
-              size={{
-                xs: 12,
-                sm: 6,
-                lg: 12,
-              }}>
-              <ProfileToCard user={user} />
-            </Grid>
-            <Grid
-              size={{
-                xs: 12,
-                sm: 6,
-                lg: 12,
-              }}>
-              <ReportingToCard user={user} />
-            </Grid>
-          </Grid>
-          <Grid
-            container
-            rowSpacing={3}
-            size={{
-              xs: 12,
-              lg: 9,
-            }}
-            sx={{
-              order: {xs: 3, lg: 2},
-            }}>
-            {hasRoles && rolesHasMatch && (
-              <Grid size={12}>
-                <Typography variant="h5" sx={{mb: 2}}>
-                  Roles
-                </Typography>
-                <CollapsibleSection
-                  summaryLeft={
+                  <Stack
+                    direction="column"
+                    sx={{
+                      alignItems: 'center',
+                      gap: 1,
+                      wordBreak: 'break-word',
+                    }}>
+                    <UserAvatar name={displayUserName(user)} size={100} variant={'h3'} />
                     <Typography
-                      variant="h6"
+                      variant="h3"
                       sx={{
-                        color: 'text.accent',
+                        textAlign: 'center',
                       }}>
-                      All Roles
+                      {user.deleted_at != null ? (
+                        <>
+                          <s>{displayUserName(user)}</s> is Deleted
+                        </>
+                      ) : (
+                        displayUserName(user)
+                      )}
                     </Typography>
-                  }
-                  ownerships={ownerPartitions.roles}
-                  memberships={memberPartitions.roles}
-                  user={user}
-                  filterGroupName={searchSelection}
-                  expanded={accordionExpanded(
-                    'roles',
-                    sectionContainsGroupName(ownerPartitions.roles, memberPartitions.roles, searchSelection),
-                  )}
-                  onToggle={handleAccordionToggle('roles')}
-                  onClickRemoveGroupFromRole={showRemoveGroupFromRoleDialog}
-                  onClickRemoveDirectAccess={removeOwnDirectAccess}
-                />
-              </Grid>
-            )}
-            {hasStandardGroups && standardGroupsHasMatch && (
-              <Grid size={12}>
-                <Typography variant="h5" sx={{mb: 2}}>
-                  Groups
-                </Typography>
-                <CollapsibleSection
-                  summaryLeft={
                     <Typography
-                      variant="h6"
+                      variant="h5"
                       sx={{
-                        color: 'text.accent',
+                        textAlign: 'center',
                       }}>
-                      All Groups
+                      {user.email?.toLowerCase()}
                     </Typography>
-                  }
-                  ownerships={ownerPartitions.standardGroups}
-                  memberships={memberPartitions.standardGroups}
-                  user={user}
-                  filterGroupName={searchSelection}
-                  expanded={accordionExpanded(
-                    'groups',
-                    sectionContainsGroupName(
-                      ownerPartitions.standardGroups,
-                      memberPartitions.standardGroups,
-                      searchSelection,
-                    ),
-                  )}
-                  onToggle={handleAccordionToggle('groups')}
-                  onClickRemoveGroupFromRole={showRemoveGroupFromRoleDialog}
-                  onClickRemoveDirectAccess={removeOwnDirectAccess}
-                />
-              </Grid>
-            )}
-            {hasAppGroups && filteredAppEntries.length > 0 && (
-              <Grid size={12}>
-                <Typography variant="h5" sx={{mb: 2}}>
-                  Apps
-                </Typography>
-                <Stack spacing={2}>
-                  {filteredAppEntries.map((appEntry) => {
-                    const id = `app-${appEntry.appId}`;
-                    const hasMatch = sectionContainsGroupName(
-                      appEntry.ownerships,
-                      appEntry.memberships,
-                      searchSelection,
-                    );
-                    return (
-                      <CollapsibleSection
-                        key={appEntry.appId}
-                        summaryLeft={
-                          <Typography
-                            variant="h6"
-                            sx={{
-                              color: 'text.accent',
-                            }}>
-                            <Link
-                              to={`/apps/${appEntry.appName}`}
-                              sx={{
-                                textDecoration: 'none',
-                                color: 'inherit',
-                                '&:hover': {
-                                  color: (theme) => theme.palette.primary.main,
-                                },
-                              }}
-                              component={RouterLink}
-                              onClick={(e) => e.stopPropagation()}>
-                              {appEntry.appName}
-                            </Link>
-                          </Typography>
-                        }
-                        ownerships={appEntry.ownerships}
-                        memberships={appEntry.memberships}
-                        user={user}
-                        filterGroupName={searchSelection}
-                        expanded={accordionExpanded(id, hasMatch)}
-                        onToggle={handleAccordionToggle(id)}
-                        onClickRemoveGroupFromRole={showRemoveGroupFromRoleDialog}
-                        onClickRemoveDirectAccess={removeOwnDirectAccess}
-                      />
-                    );
-                  })}
+                    <Typography>
+                      {user.profile?.Pronouns}
+                      {user.profile?.Pronouns && user.profile?.['Name Pronunciation'] && <> • </>}
+                      {user.profile?.['Name Pronunciation']}
+                    </Typography>
+                  </Stack>
+                  <Divider />
+                  <Box
+                    sx={{
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      alignItems: 'center',
+                      gap: 2,
+                    }}>
+                    {(hasRoles || hasAppGroups || hasStandardGroups) && (
+                      <>
+                        <Autocomplete
+                          size="small"
+                          freeSolo
+                          sx={{flex: '1 1 220px', minWidth: 0, maxWidth: 360}}
+                          renderInput={(params) => (
+                            <TextField {...params} label="Search Roles, Groups, and App Groups" />
+                          )}
+                          options={allGroupNames}
+                          value={searchSelection}
+                          onChange={handleSearchChange}
+                          clearOnEscape
+                        />
+                        <Button
+                          variant="contained"
+                          color="primary"
+                          size="small"
+                          startIcon={isExpandedAll ? <UnfoldLessIcon /> : <UnfoldMoreIcon />}
+                          onClick={handleToggleExpandAll}
+                          sx={{flexShrink: 0}}>
+                          {isExpandedAll ? 'Collapse' : 'Expand'}
+                        </Button>
+                      </>
+                    )}
+                    {auditAction}
+                    {idpAction}
+                  </Box>
                 </Stack>
+              </Paper>
+            </Grid>
+            <Grid
+              container
+              spacing={3}
+              size={{
+                xs: 12,
+                lg: 3,
+              }}
+              sx={{
+                alignContent: 'flex-start',
+                order: {xs: 2, lg: 3},
+              }}>
+              <Grid
+                size={{
+                  xs: 12,
+                  sm: 6,
+                  lg: 12,
+                }}>
+                <ProfileToCard user={user} />
               </Grid>
-            )}
+              <Grid
+                size={{
+                  xs: 12,
+                  sm: 6,
+                  lg: 12,
+                }}>
+                <ReportingToCard user={user} />
+              </Grid>
+            </Grid>
+            <Grid
+              container
+              rowSpacing={3}
+              size={{
+                xs: 12,
+                lg: 9,
+              }}
+              sx={{
+                order: {xs: 3, lg: 2},
+              }}>
+              {hasRoles && rolesHasMatch && (
+                <Grid size={12}>
+                  <Typography variant="h5" sx={{mb: 2}}>
+                    Roles
+                  </Typography>
+                  <CollapsibleSection
+                    summaryLeft={
+                      <Typography
+                        variant="h6"
+                        sx={{
+                          color: 'text.accent',
+                        }}>
+                        All Roles
+                      </Typography>
+                    }
+                    ownerships={ownerPartitions.roles}
+                    memberships={memberPartitions.roles}
+                    user={user}
+                    filterGroupName={searchSelection}
+                    expanded={accordionExpanded(
+                      'roles',
+                      sectionContainsGroupName(ownerPartitions.roles, memberPartitions.roles, searchSelection),
+                    )}
+                    onToggle={handleAccordionToggle('roles')}
+                    onClickRemoveGroupFromRole={showRemoveGroupFromRoleDialog}
+                    onClickRemoveDirectAccess={removeOwnDirectAccess}
+                  />
+                </Grid>
+              )}
+              {hasStandardGroups && standardGroupsHasMatch && (
+                <Grid size={12}>
+                  <Typography variant="h5" sx={{mb: 2}}>
+                    Groups
+                  </Typography>
+                  <CollapsibleSection
+                    summaryLeft={
+                      <Typography
+                        variant="h6"
+                        sx={{
+                          color: 'text.accent',
+                        }}>
+                        All Groups
+                      </Typography>
+                    }
+                    ownerships={ownerPartitions.standardGroups}
+                    memberships={memberPartitions.standardGroups}
+                    user={user}
+                    filterGroupName={searchSelection}
+                    expanded={accordionExpanded(
+                      'groups',
+                      sectionContainsGroupName(
+                        ownerPartitions.standardGroups,
+                        memberPartitions.standardGroups,
+                        searchSelection,
+                      ),
+                    )}
+                    onToggle={handleAccordionToggle('groups')}
+                    onClickRemoveGroupFromRole={showRemoveGroupFromRoleDialog}
+                    onClickRemoveDirectAccess={removeOwnDirectAccess}
+                  />
+                </Grid>
+              )}
+              {hasAppGroups && filteredAppEntries.length > 0 && (
+                <Grid size={12}>
+                  <Typography variant="h5" sx={{mb: 2}}>
+                    Apps
+                  </Typography>
+                  <Stack spacing={2}>
+                    {filteredAppEntries.map((appEntry) => {
+                      const id = `app-${appEntry.appId}`;
+                      const hasMatch = sectionContainsGroupName(
+                        appEntry.ownerships,
+                        appEntry.memberships,
+                        searchSelection,
+                      );
+                      return (
+                        <CollapsibleSection
+                          key={appEntry.appId}
+                          summaryLeft={
+                            <Typography
+                              variant="h6"
+                              sx={{
+                                color: 'text.accent',
+                              }}>
+                              <Link
+                                to={`/apps/${appEntry.appName}`}
+                                sx={{
+                                  textDecoration: 'none',
+                                  color: 'inherit',
+                                  '&:hover': {
+                                    color: (theme) => theme.palette.primary.main,
+                                  },
+                                }}
+                                component={RouterLink}
+                                onClick={(e) => e.stopPropagation()}>
+                                {appEntry.appName}
+                              </Link>
+                            </Typography>
+                          }
+                          ownerships={appEntry.ownerships}
+                          memberships={appEntry.memberships}
+                          user={user}
+                          filterGroupName={searchSelection}
+                          expanded={accordionExpanded(id, hasMatch)}
+                          onToggle={handleAccordionToggle(id)}
+                          onClickRemoveGroupFromRole={showRemoveGroupFromRoleDialog}
+                          onClickRemoveDirectAccess={removeOwnDirectAccess}
+                        />
+                      );
+                    })}
+                  </Stack>
+                </Grid>
+              )}
+            </Grid>
           </Grid>
-        </Grid>
+        )}
       </Container>
       {removeGroupsFromRoleDialogOpen ? (
         <RemoveGroupsDialog setOpen={setRemoveGroupsFromRoleDialogOpen} {...removeGroupsFromRoleDialogParameters} />
