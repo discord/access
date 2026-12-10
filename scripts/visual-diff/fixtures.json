@@ -1,31 +1,43 @@
 {
-  "adminEmail": "ada.admin@example.com",
+  "adminEmail": "avery.admin@example.com",
   "users": {
-    "admin": "00uvdadmin0000000001",
-    "owner": "00uvdowner0000000002",
-    "member": "00uvdmember000000003",
-    "requester": "00uvdrequester000004"
+    "priya": "user-priya-natarajan"
   },
   "apps": {
-    "access": "appvdaccess000000001",
-    "wiki": "appvdwiki00000000002"
+    "kubecost": "app-kubecost"
   },
   "groups": {
-    "accessOwners": "00gvdaccessowners001",
-    "wikiOwners": "00gvdwikiowners00002",
-    "wikiEditors": "00gvdwikieditors0003",
-    "engineering": "00gvdengineering0004",
-    "role": "00gvdrole00000000005"
+    "platformSecurity": "group-engineering-platform-security",
+    "kubecostViewers": "group-app-kubecost-viewers",
+    "sre": "group-role-sre"
   },
   "tags": {
-    "sox": "tagvdsox000000000001"
+    "prodAccess": "tag-prod-access"
   },
   "servicePrincipals": {
-    "deploy": "sp_vddeploy0000000001"
+    "deploy": "sp-deploy-bot"
   },
-  "requests": {
-    "access": "arvdaccess0000000001",
-    "role": "rrvdrole000000000001",
-    "group": "grvdgroup00000000001"
+  "accessRequests": {
+    "pending": "ar-pending",
+    "pending-owner": "ar-pending-owner",
+    "pending-limited": "ar-pending-limited",
+    "pending-own": "ar-pending-own",
+    "pending-own-app": "ar-pending-own-app",
+    "pending-own-none": "ar-pending-own-none",
+    "approved": "ar-approved",
+    "rejected": "ar-rejected"
+  },
+  "roleRequests": {
+    "pending": "rr-pending",
+    "pending-own": "rr-pending-own",
+    "approved": "rr-approved",
+    "rejected": "rr-rejected"
+  },
+  "groupRequests": {
+    "pending": "gr-pending",
+    "pending-app": "gr-pending-app",
+    "pending-own": "gr-pending-own",
+    "approved": "gr-approved",
+    "rejected": "gr-rejected"
   }
 }

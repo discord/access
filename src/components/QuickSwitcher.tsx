@@ -6,6 +6,7 @@ import Box from '@mui/material/Box';
 import CircularProgress from '@mui/material/CircularProgress';
 import Dialog from '@mui/material/Dialog';
 import Divider from '@mui/material/Divider';
+import IconButton from '@mui/material/IconButton';
 import InputAdornment from '@mui/material/InputAdornment';
 import List from '@mui/material/List';
 import ListItemButton from '@mui/material/ListItemButton';
@@ -14,8 +15,12 @@ import ListItemText from '@mui/material/ListItemText';
 import ListSubheader from '@mui/material/ListSubheader';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
+import useMediaQuery from '@mui/material/useMediaQuery';
+import {useTheme} from '@mui/material/styles';
 
 import SearchIcon from '@mui/icons-material/Search';
+import BackIcon from '@mui/icons-material/ArrowBack';
+import ClearIcon from '@mui/icons-material/Close';
 import UserIcon from '@mui/icons-material/Person';
 import GroupIcon from '@mui/icons-material/People';
 import RoleIcon from '@mui/icons-material/Diversity3';
@@ -80,6 +85,9 @@ interface QuickSwitcherProps {
 
 export default function QuickSwitcher({open, onClose}: QuickSwitcherProps) {
   const navigate = useNavigate();
+  // Phones get the whole screen, with a way back in place of the Esc key.
+  const fullScreen = useMediaQuery(useTheme().breakpoints.down('sm'), {noSsr: true});
+  const touch = useMediaQuery('(pointer: coarse)', {noSsr: true});
 
   const [query, setQuery] = React.useState('');
   const [highlightedIndex, setHighlightedIndex] = React.useState(0);
@@ -244,38 +252,59 @@ export default function QuickSwitcher({open, onClose}: QuickSwitcherProps) {
       open={open}
       onClose={onClose}
       fullWidth
+      fullScreen={fullScreen}
       maxWidth="sm"
       sx={{'& .MuiDialog-container': {alignItems: 'flex-start'}}}
       slotProps={{
         transition: {onEntered: focusInput},
-        paper: {sx: {mt: '12vh', borderRadius: 2}},
+        paper: {'aria-label': 'Search', sx: fullScreen ? {} : {mt: '12vh', borderRadius: 2}},
       }}>
-      <Box onKeyDown={handleKeyDown}>
-        <TextField
-          autoFocus
-          inputRef={inputRef}
-          fullWidth
-          variant="standard"
-          placeholder="Search users, groups, roles, and apps…"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          slotProps={{
-            input: {
-              disableUnderline: true,
-              sx: {fontSize: '1.1rem', px: 2, py: 1.5},
-              startAdornment: (
-                <InputAdornment position="start">
-                  <SearchIcon color="action" />
-                </InputAdornment>
-              ),
-              endAdornment: isFetching ? (
-                <InputAdornment position="end">
-                  <CircularProgress size={18} />
-                </InputAdornment>
-              ) : null,
-            },
-          }}
-        />
+      <Box sx={fullScreen ? {display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0} : undefined}>
+        <Box sx={{display: 'flex', alignItems: 'center', pl: fullScreen ? 0.5 : 0, pr: fullScreen ? 0.5 : 0}}>
+          {fullScreen && (
+            <IconButton aria-label="Close search" onClick={onClose} sx={{width: 44, height: 44}}>
+              <BackIcon />
+            </IconButton>
+          )}
+          <TextField
+            autoFocus
+            inputRef={inputRef}
+            fullWidth
+            variant="standard"
+            placeholder={fullScreen ? 'Search users, groups, roles, apps' : 'Search users, groups, roles, and apps…'}
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            // On the field only, so Enter on the Close or Clear button does what the button says.
+            onKeyDown={handleKeyDown}
+            slotProps={{
+              input: {
+                disableUnderline: true,
+                sx: {fontSize: '1.1rem', px: fullScreen ? 1 : 2, py: 1.5},
+                startAdornment: fullScreen ? null : (
+                  <InputAdornment position="start">
+                    <SearchIcon color="action" />
+                  </InputAdornment>
+                ),
+                endAdornment: isFetching ? (
+                  <InputAdornment position="end">
+                    <CircularProgress size={18} />
+                  </InputAdornment>
+                ) : null,
+              },
+            }}
+          />
+          {fullScreen && query !== '' && (
+            <IconButton
+              aria-label="Clear search"
+              onClick={() => {
+                setQuery('');
+                focusInput();
+              }}
+              sx={{width: 44, height: 44}}>
+              <ClearIcon />
+            </IconButton>
+          )}
+        </Box>
         <Divider />
         {trimmedQuery.length === 0 ? (
           <Box sx={{px: 3, py: 4, textAlign: 'center'}}>
@@ -298,7 +327,9 @@ export default function QuickSwitcher({open, onClose}: QuickSwitcherProps) {
             </Typography>
           </Box>
         ) : (
-          <List dense sx={{maxHeight: '50vh', overflowY: 'auto', py: 0}}>
+          <List
+            dense={!fullScreen}
+            sx={fullScreen ? {flex: 1, overflowY: 'auto', py: 0} : {maxHeight: '50vh', overflowY: 'auto', py: 0}}>
             {results.map((result, index) => {
               const showHeader = index === 0 || results[index - 1].category !== result.category;
               return (
@@ -308,7 +339,8 @@ export default function QuickSwitcher({open, onClose}: QuickSwitcherProps) {
                     ref={index === highlightedIndex ? selectedRef : undefined}
                     selected={index === highlightedIndex}
                     onMouseMove={() => setHighlightedIndex(index)}
-                    onClick={() => goTo(result)}>
+                    onClick={() => goTo(result)}
+                    sx={fullScreen ? {minHeight: 56} : undefined}>
                     <ListItemIcon sx={{minWidth: 36}}>{result.icon}</ListItemIcon>
                     <ListItemText
                       primary={result.primary}
@@ -324,8 +356,8 @@ export default function QuickSwitcher({open, onClose}: QuickSwitcherProps) {
             })}
           </List>
         )}
-        <Divider />
-        <Box sx={{display: 'flex', gap: 2, px: 2, py: 1}}>
+        <Divider sx={touch ? {display: 'none'} : undefined} />
+        <Box sx={{display: touch ? 'none' : 'flex', gap: 2, px: 2, py: 1}}>
           <Typography
             variant="caption"
             sx={{

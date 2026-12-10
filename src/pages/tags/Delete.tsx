@@ -1,7 +1,6 @@
 import * as React from 'react';
 import {useNavigate} from 'react-router-dom';
 import Button from '@mui/material/Button';
-import IconButton from '@mui/material/IconButton';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
@@ -15,6 +14,7 @@ import {useTagByIdDelete, TagByIdDeleteError} from '../../api/apiComponents';
 import {TagDetail, DeleteMessage, OktaUserDetail} from '../../api/apiSchemas';
 import {isAccessAdmin} from '../../authorization';
 import {requestErrorMessage} from '../../helpers';
+import {HeaderAction} from '../../components/HeaderActions';
 
 interface TagDialogProps {
   setOpen(open: boolean): void;
@@ -81,9 +81,13 @@ export default function DeleteTag(props: DeleteTagProps) {
 
   return (
     <>
-      <IconButton aria-label="delete" onClick={() => setOpen(true)}>
-        <DeleteIcon />
-      </IconButton>
+      <HeaderAction
+        label="Delete"
+        aria-label="delete"
+        icon={<DeleteIcon />}
+        onClick={() => setOpen(true)}
+        opensDialog
+      />
       {open ? <TagDialog setOpen={setOpen} tag={props.tag}></TagDialog> : null}
     </>
   );

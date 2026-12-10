@@ -12,7 +12,6 @@ import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
 import EditIcon from '@mui/icons-material/Edit';
 import FormControl from '@mui/material/FormControl';
-import IconButton from '@mui/material/IconButton';
 import TextField from '@mui/material/TextField';
 
 import {FormContainer, TextFieldElement} from 'react-hook-form-mui';
@@ -30,6 +29,7 @@ import {isAccessAdmin, isAppOwnerGroupOwner, ACCESS_APP_RESERVED_NAME} from '../
 import accessConfig, {requireDescriptions} from '../../config/accessConfig';
 import AppGroupLifecyclePluginConfigurationForm from '../../components/AppGroupLifecyclePluginConfigurationForm';
 import {requestErrorMessage, pluginDataEntry} from '../../helpers';
+import {HeaderAction} from '../../components/HeaderActions';
 
 interface AppButtonProps {
   setOpen(open: boolean): void;
@@ -45,9 +45,13 @@ function AppButton(props: AppButtonProps) {
     );
   } else {
     return (
-      <IconButton aria-label="edit" onClick={() => props.setOpen(true)}>
-        <EditIcon />
-      </IconButton>
+      <HeaderAction
+        label="Edit"
+        aria-label="edit"
+        icon={<EditIcon />}
+        onClick={() => props.setOpen(true)}
+        opensDialog
+      />
     );
   }
 }

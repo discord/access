@@ -31,7 +31,8 @@ import {useCurrentUser} from '../authentication';
 import {isAccessAdmin} from '../authorization';
 
 interface ListItemLinkProps extends ListItemProps {
-  to: string;
+  // Leave out to make the item only open and close its section.
+  to?: string;
   displayText: string;
   displayIcon?: React.JSX.Element;
   open?: boolean;
@@ -49,15 +50,16 @@ function ListItemLink(props: ListItemLinkProps) {
   other.sx = Object.assign({textDecoration: 'none', color: 'inherit', p: 0}, other.sx ?? {});
 
   const button = (
-    <ListItemButton>
+    <ListItemButton aria-expanded={to == null ? open : undefined}>
       <ListItemIcon>{displayIcon}</ListItemIcon>
       <ListItemText primary={displayText} />
       {icon}
     </ListItemButton>
   );
 
+  const linkProps = to == null ? {} : {component: RouterLink, to};
   return (
-    <ListItem component={RouterLink} to={to} {...other}>
+    <ListItem {...linkProps} {...other}>
       {tooltip ? (
         <Tooltip title={tooltip} placement="right" enterDelay={400}>
           {button}
@@ -81,6 +83,9 @@ const subheaderSx = {
 
 interface NavItemsProps {
   open: boolean;
+  // Section headings only open and close their sections, for a drawer that closes on navigation.
+  // Each section ends with an "All" item linking where the heading would.
+  togglingSections?: boolean;
 }
 
 // Integration MUI Link with React Router Link
@@ -90,6 +95,7 @@ export default function NavItems(props: NavItemsProps) {
   const [openGroupRequests, setOpenGroupRequests] = React.useState(false);
   const [openExpiringAccess, setOpenExpiringAccess] = React.useState(false);
   const currentUser = useCurrentUser();
+  const sectionLink = (to: string) => (props.togglingSections ? undefined : to);
 
   return (
     <List>
@@ -115,7 +121,7 @@ export default function NavItems(props: NavItemsProps) {
       />
       <Divider />
       <ListItemLink
-        to="/requests"
+        to={sectionLink('/requests')}
         displayText="Access Requests"
         displayIcon={<AccessRequestIcon />}
         open={openAccessRequests}
@@ -176,7 +182,7 @@ export default function NavItems(props: NavItemsProps) {
         </List>
       </Collapse>
       <ListItemLink
-        to="/group-requests"
+        to={sectionLink('/group-requests')}
         displayText="Group Requests"
         displayIcon={<GroupRequestIcon />}
         open={openGroupRequests}
@@ -211,7 +217,7 @@ export default function NavItems(props: NavItemsProps) {
       </Collapse>
       <Divider />
       <ListItemLink
-        to="/expiring-groups"
+        to={sectionLink('/expiring-groups')}
         displayText="Expiring Access"
         displayIcon={<ExpiringGroupsIcon />}
         open={openExpiringAccess}

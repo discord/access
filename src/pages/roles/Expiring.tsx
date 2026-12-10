@@ -28,19 +28,29 @@ import ChangeTitle from '../../tab-title';
 import {useCurrentUser} from '../../authentication';
 import {canManageGroup} from '../../authorization';
 import DateRangePicker from '../../components/DateRange';
-import Ending from '../../components/Ending';
+import Ending, {ExpiringPhrase} from '../../components/Ending';
 import Loading from '../../components/Loading';
 import Started from '../../components/Started';
 import TablePaginationActions from '../../components/actions/TablePaginationActions';
 import {emptyTableRows, displayUserName, perPage} from '../../helpers';
 import TableTopBar, {TableTopBarAutocomplete} from '../../components/TableTopBar';
 import {useSearchInput} from '../../useSearchInput';
+import useMediaQuery from '@mui/material/useMediaQuery';
+import {useTheme} from '@mui/material/styles';
+import Stack from '@mui/material/Stack';
+import {AccessRow, AccessRowList} from '../../components/rows/AccessRow';
+import {Deletable, RowBadge} from '../../components/rows/RowChips';
+import {RowsPagination} from '../../components/rows/RowsPagination';
+import {EmptyRows} from '../../components/rows/EmptyRows';
+import {expiringTint, tintBackground} from '../../components/rows/tints';
 
 type OrderBy = 'moniker' | 'ended_at';
 type OrderDirection = 'asc' | 'desc';
 
 export default function ExpiringRoless() {
   const currentUser = useCurrentUser();
+  // Below `md` the table, at least 650px wide, becomes rows.
+  const compact = useMediaQuery(useTheme().breakpoints.down('md'), {noSsr: true});
 
   const [orderBy, setOrderBy] = React.useState<OrderBy>('ended_at');
   const [orderDirection, setOrderDirection] = React.useState<OrderDirection>('asc');
@@ -214,68 +224,155 @@ export default function ExpiringRoless() {
     });
   };
 
+  // The rows the current user may renew, which the bulk dialog and each row's renewal offer.
+  const renewableRows = rows.filter((row: AuditGroupRoleRow) =>
+    canManageGroup(currentUser, row.group as GroupDetail | undefined),
+  ) as unknown as Array<RoleGroupMapDetail>;
+
+  const bulk = <BulkRenewal rows={renewableRows} />;
+
+  const filters = (
+    <>
+      <Tooltip title="Show access that still needs review or all expiring access.">
+        <ToggleButtonGroup size="small" exclusive value={filterNeedsReview} onChange={handleNeedsReviewOrAll}>
+          <ToggleButton value={true}>Pending</ToggleButton>
+          <ToggleButton value={false}>All</ToggleButton>
+        </ToggleButtonGroup>
+      </Tooltip>
+      <ToggleButtonGroup
+        size="small"
+        exclusive
+        value={filterActive}
+        onChange={handleActiveOrInactive}
+        defaultValue={'true'}>
+        <ToggleButton value={true}>Active</ToggleButton>
+        <ToggleButton value={false}>Inactive</ToggleButton>
+      </ToggleButtonGroup>
+      {ownerId ? (
+        <ToggleButtonGroup
+          size="small"
+          exclusive
+          value={filterAppOwnership}
+          onChange={handleDirectOrViaAppOwnership}
+          defaultValue={'false'}>
+          <ToggleButton value={false}>
+            <Tooltip title="Includes all groups directly owned and owned via app ownership where there are no direct group owners">
+              <span>Default Owner</span>
+            </Tooltip>
+          </ToggleButton>
+          <ToggleButton value={true}>
+            <Tooltip title="All groups owned directly and via app ownership">
+              <span>All Owned</span>
+            </Tooltip>
+          </ToggleButton>
+        </ToggleButtonGroup>
+      ) : null}
+      <DateRangePicker
+        startDate={startDate}
+        endDate={endDate}
+        setDateRange={handleSetDateRange}
+        datesPicked={datesPicked}
+        setDatesPicked={setDatesPicked}
+        slots={{
+          textField: (textFieldProps) => <TextField {...textFieldProps} />,
+        }}
+      />
+    </>
+  );
+
+  const search = (
+    <TableTopBarAutocomplete
+      options={searchRows.map((row: GroupSummary) => row.name)}
+      onChange={handleSearchSubmit}
+      onInputChange={(event, newInputValue) => setSearchInput(newInputValue)}
+      defaultValue={searchQuery}
+    />
+  );
+
+  const rowAction = (row: AuditGroupRoleRow) =>
+    ownerId == '@me' || canManageGroup(currentUser, row.group as GroupDetail | undefined) ? (
+      <BulkRenewal rows={renewableRows} select={row.id} rereview={row.should_expire ?? undefined} />
+    ) : roleOwnerId || canManageGroup(currentUser, row.role_group as GroupDetail | undefined) ? (
+      <CreateRoleRequest
+        currentUser={currentUser}
+        enabled
+        role={row.role_group as RoleGroupDetail | undefined}
+        group={row.group as GroupDetail | undefined}
+        owner={row.is_owner}
+        renew></CreateRoleRequest>
+    ) : null;
+
+  // The roles you own (`role_owner_id`) are the ones losing access, so their rows lead with the
+  // group each loses and open its page.
+  const byGroup = roleOwnerId != null;
+
+  if (compact) {
+    return (
+      <>
+        <ChangeTitle title="Expiring Role-Based Access" />
+        <Paper>
+          <TableTopBar title="Expiring Role-Based Access" search={search}>
+            {bulk}
+          </TableTopBar>
+          <Stack direction="row" useFlexGap sx={{gap: 1, flexWrap: 'wrap', alignItems: 'center', px: 2, pb: 1}}>
+            {filters}
+          </Stack>
+          <AccessRowList aria-label="expiring role access">
+            {rows.map((row: AuditGroupRoleRow) => {
+              const role = <Deletable name={row.role_group?.name ?? ''} deleted={row.role_group?.deleted_at != null} />;
+              const group = (
+                <Deletable
+                  name={(row.group?.name as string | undefined) ?? ''}
+                  deleted={row.group?.deleted_at != null}
+                />
+              );
+              const ending = <ExpiringPhrase endedAt={row.ended_at} reviewed={row.should_expire} />;
+              return (
+                <AccessRow
+                  key={row.id}
+                  to={
+                    byGroup
+                      ? row.group?.deleted_at != null
+                        ? `/groups/${row.group?.id ?? ''}`
+                        : `/groups/${row.group?.name ?? ''}`
+                      : row.role_group?.deleted_at != null
+                        ? `/roles/${row.role_group?.id ?? ''}`
+                        : `/roles/${row.role_group?.name ?? ''}`
+                  }
+                  tint={expiringTint(row.ended_at, row.should_expire)}
+                  primary={byGroup ? group : role}
+                  badge={<RowBadge label={row.is_owner ? 'Owner' : 'Member'} />}
+                  secondary={
+                    <>
+                      {byGroup ? role : group} · {ending}
+                    </>
+                  }
+                  action={rowAction(row)}
+                />
+              );
+            })}
+          </AccessRowList>
+          {rows.length === 0 && <EmptyRows />}
+          <RowsPagination
+            count={totalRows}
+            rowsPerPage={rowsPerPage}
+            page={page}
+            onPageChange={handleChangePage}
+            onRowsPerPageChange={handleChangeRowsPerPage}
+          />
+        </Paper>
+      </>
+    );
+  }
+
   return (
     <>
       <ChangeTitle title="Expiring Role-Based Access" />
       <TableContainer component={Paper}>
         <TableTopBar title="Expiring Role-Based Access">
-          <BulkRenewal
-            rows={
-              rows.filter((row: AuditGroupRoleRow) =>
-                canManageGroup(currentUser, row.group as GroupDetail | undefined),
-              ) as unknown as Array<RoleGroupMapDetail>
-            }
-          />
-          <Tooltip title="Show access that still needs review or all expiring access.">
-            <ToggleButtonGroup size="small" exclusive value={filterNeedsReview} onChange={handleNeedsReviewOrAll}>
-              <ToggleButton value={true}>Pending</ToggleButton>
-              <ToggleButton value={false}>All</ToggleButton>
-            </ToggleButtonGroup>
-          </Tooltip>
-          <ToggleButtonGroup
-            size="small"
-            exclusive
-            value={filterActive}
-            onChange={handleActiveOrInactive}
-            defaultValue={'true'}>
-            <ToggleButton value={true}>Active</ToggleButton>
-            <ToggleButton value={false}>Inactive</ToggleButton>
-          </ToggleButtonGroup>
-          {ownerId ? (
-            <ToggleButtonGroup
-              size="small"
-              exclusive
-              value={filterAppOwnership}
-              onChange={handleDirectOrViaAppOwnership}
-              defaultValue={'false'}>
-              <ToggleButton value={false}>
-                <Tooltip title="Includes all groups directly owned and owned via app ownership where there are no direct group owners">
-                  <span>Default Owner</span>
-                </Tooltip>
-              </ToggleButton>
-              <ToggleButton value={true}>
-                <Tooltip title="All groups owned directly and via app ownership">
-                  <span>All Owned</span>
-                </Tooltip>
-              </ToggleButton>
-            </ToggleButtonGroup>
-          ) : null}
-          <DateRangePicker
-            startDate={startDate}
-            endDate={endDate}
-            setDateRange={handleSetDateRange}
-            datesPicked={datesPicked}
-            setDatesPicked={setDatesPicked}
-            slots={{
-              textField: (textFieldProps) => <TextField {...textFieldProps} />,
-            }}
-          />
-          <TableTopBarAutocomplete
-            options={searchRows.map((row: GroupSummary) => row.name)}
-            onChange={handleSearchSubmit}
-            onInputChange={(event, newInputValue) => setSearchInput(newInputValue)}
-            defaultValue={searchQuery}
-          />
+          {bulk}
+          {filters}
+          {search}
         </TableTopBar>
         <Table sx={{minWidth: 650}} size="small" aria-label="roles">
           <TableHead>
@@ -309,18 +406,7 @@ export default function ExpiringRoless() {
           </TableHead>
           <TableBody>
             {rows.map((row: AuditGroupRoleRow) => (
-              <TableRow
-                key={row.id}
-                sx={{
-                  bgcolor: ({palette: {highlight}}) =>
-                    dayjs(row.ended_at).isBefore(dayjs())
-                      ? highlight.danger.main
-                      : row.should_expire
-                        ? highlight.info.main
-                        : dayjs(row.ended_at).isAfter(dayjs()) && dayjs(row.ended_at).isBefore(dayjs().add(7, 'day'))
-                          ? highlight.warning.main
-                          : null,
-                }}>
+              <TableRow key={row.id} sx={{bgcolor: tintBackground(expiringTint(row.ended_at, row.should_expire))}}>
                 <TableCell>
                   {(row.group?.deleted_at ?? null) != null ? (
                     <Link
@@ -387,31 +473,7 @@ export default function ExpiringRoless() {
                   <Ending memberships={[row]} />
                 </TableCell>
                 <TableCell>{row.should_expire && 'Reviewed, not renewed'}</TableCell>
-                {ownerId == '@me' || canManageGroup(currentUser, row.group as GroupDetail | undefined) ? (
-                  <TableCell align="center">
-                    <BulkRenewal
-                      rows={
-                        rows.filter((row: AuditGroupRoleRow) =>
-                          canManageGroup(currentUser, row.group as GroupDetail | undefined),
-                        ) as unknown as Array<RoleGroupMapDetail>
-                      }
-                      select={row.id}
-                      rereview={row.should_expire ?? undefined}
-                    />
-                  </TableCell>
-                ) : roleOwnerId || canManageGroup(currentUser, row.role_group as GroupDetail | undefined) ? (
-                  <TableCell align="center">
-                    <CreateRoleRequest
-                      currentUser={currentUser}
-                      enabled
-                      role={row.role_group as RoleGroupDetail | undefined}
-                      group={row.group as GroupDetail | undefined}
-                      owner={row.is_owner}
-                      renew></CreateRoleRequest>
-                  </TableCell>
-                ) : (
-                  <TableCell></TableCell>
-                )}
+                <TableCell align="center">{rowAction(row)}</TableCell>
               </TableRow>
             ))}
             {emptyRows > 0 && (

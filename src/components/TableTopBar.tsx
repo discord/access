@@ -1,5 +1,16 @@
 import {Launch} from '@mui/icons-material';
-import {Autocomplete, AutocompleteProps, Box, Grid, IconButton, Stack, TextField, Typography} from '@mui/material';
+import {
+  Autocomplete,
+  AutocompleteProps,
+  Box,
+  Grid,
+  IconButton,
+  Stack,
+  TextField,
+  Typography,
+  useMediaQuery,
+} from '@mui/material';
+import {CSSObject, useTheme} from '@mui/material/styles';
 
 import * as React from 'react';
 import {useNavigate} from 'react-router-dom';
@@ -39,15 +50,20 @@ export function TableTopBarAutocomplete({
   filterOptions = (x) => x,
   ...restProps
 }: Omit<AutocompleteProps<string, false, false, true>, 'renderInput'>) {
+  // Focusing on load would raise the on-screen keyboard over the table.
+  const touch = useMediaQuery('(pointer: coarse)', {noSsr: true});
   return (
     <Autocomplete
       key={defaultValue}
       defaultValue={defaultValue}
       size="small"
-      sx={{width: TABLE_SEARCH_WIDTH}}
+      sx={(theme) => ({
+        width: {xs: '100%', sm: TABLE_SEARCH_WIDTH},
+        [theme.breakpoints.down('md')]: {'& .MuiInputBase-root': {minHeight: 44}},
+      })}
       freeSolo
       filterOptions={filterOptions}
-      renderInput={(params) => <TextField {...params} label="Search" autoFocus />}
+      renderInput={(params) => <TextField {...params} label="Search" autoFocus={!touch} />}
       {...restProps}
     />
   );
@@ -57,10 +73,67 @@ interface TableTopBarProps {
   title: string;
   link?: string;
   children?: React.ReactNode;
+  // The list's search field. Wide screens show it after the other controls; narrower ones pin it
+  // full width under the app bar while the list scrolls, as long as no ancestor below `<main>` clips overflow.
+  search?: React.ReactNode;
 }
 
-export default function TableTopBar({title, link, children}: TableTopBarProps) {
+// Where content stops sliding under the fixed app bar: the toolbar's `minHeight` as `top`, under
+// the same media queries, nested ones included (phones in landscape have a shorter app bar).
+function belowAppBar(toolbar: Record<string, unknown>): CSSObject {
+  return Object.fromEntries(
+    Object.entries(toolbar).flatMap(([key, value]): Array<[string, unknown]> => {
+      if (key === 'minHeight') return [['top', value]];
+      if (key.startsWith('@media') && value != null && typeof value === 'object') {
+        return [[key, belowAppBar(value as Record<string, unknown>)]];
+      }
+      return [];
+    }),
+  );
+}
+
+export default function TableTopBar({title, link, children, search}: TableTopBarProps) {
   const navigate = useNavigate();
+  const pinSearch = useMediaQuery(useTheme().breakpoints.down('md'), {noSsr: true});
+  return (
+    <>
+      <TopBar
+        title={title}
+        link={link}
+        onLink={() => {
+          if (link != null) void navigate(link);
+        }}>
+        {children}
+        {!pinSearch && search}
+      </TopBar>
+      {pinSearch && search != null && (
+        <Box
+          sx={(theme) => ({
+            position: 'sticky',
+            ...belowAppBar(theme.mixins.toolbar),
+            // Above anything positioned in the list it scrolls over, below the app bar.
+            zIndex: theme.zIndex.appBar - 1,
+            bgcolor: 'background.paper',
+            backgroundImage: 'inherit',
+            px: TABLE_TOP_BAR_PADDING_X,
+            py: 1,
+            '& .MuiAutocomplete-root': {width: '100%'},
+          })}>
+          {search}
+        </Box>
+      )}
+    </>
+  );
+}
+
+interface TopBarProps {
+  title: string;
+  link?: string;
+  onLink: () => void;
+  children?: React.ReactNode;
+}
+
+function TopBar({title, link, onLink, children}: TopBarProps) {
   return (
     <Stack
       direction="row"
@@ -88,7 +161,7 @@ export default function TableTopBar({title, link, children}: TableTopBarProps) {
           {title}
         </Typography>
         {link != null && (
-          <IconButton size="small" onClick={() => void navigate(link)}>
+          <IconButton size="small" onClick={onLink}>
             <Launch />
           </IconButton>
         )}
@@ -99,6 +172,7 @@ export default function TableTopBar({title, link, children}: TableTopBarProps) {
           flexWrap: 'wrap',
           gap: 1,
           alignItems: 'center',
+          width: {xs: '100%', sm: 'auto'},
         }}>
         {children}
       </Stack>
