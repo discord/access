@@ -9,7 +9,9 @@ import pluggy
 from api.models import (
     AccessRequest,
     App,
+    AppGroup,
     AppRequest,
+    DeletionRequest,
     GroupRequest,
     OktaGroup,
     OktaUser,
@@ -36,6 +38,8 @@ class ConditionalAccessHook(StrEnum):
     ROLE_REQUEST_CREATED = "role_request_created"
     GROUP_REQUEST_CREATED = "group_request_created"
     APP_REQUEST_CREATED = "app_request_created"
+    GROUP_DELETION_REQUEST_CREATED = "group_deletion_request_created"
+    APP_DELETION_REQUEST_CREATED = "app_deletion_request_created"
 
 
 @dataclass
@@ -117,6 +121,48 @@ class ConditionalAccessPluginSpec:
         the request asked for, and tag limits still apply. When the app can't be
         created as requested (for example, its name is taken), the request stays
         pending for Access admins.
+        """
+
+    @hookspec
+    async def group_deletion_request_created(
+        self,
+        deletion_request: DeletionRequest,
+        group: OktaGroup,
+        requester: OktaUser | ServicePrincipal,
+    ) -> ConditionalAccessResponse | None:
+        """Automatically approve, deny, or continue a request to delete ``group``.
+
+        ``requester`` is the user or service principal that filed the request; a
+        service principal has no ``email``. ``group.created_by_service_principal_id``
+        names the service principal whose request created the group, if any
+        (including the groups created with an app it requested), so a rule can
+        limit a service to deleting what it created. An approval deletes
+        the group as a direct delete would and is recorded with no resolver.
+        """
+
+    @hookspec
+    async def app_deletion_request_created(
+        self,
+        deletion_request: DeletionRequest,
+        app: App,
+        groups: list[AppGroup],
+        requester: OktaUser | ServicePrincipal,
+    ) -> ConditionalAccessResponse | None:
+        """Automatically approve, deny, or continue a request to delete ``app``.
+
+        Approving the request deletes the app and all of its groups, the same as
+        deleting the app directly. That includes groups created by people or by
+        other services. ``groups`` lists every group that will be deleted: the app's
+        active groups, including its owners group.
+
+        ``created_by_service_principal_id`` on the app and on each group names the
+        service principal whose request created it, and is None otherwise. To let a
+        service delete only what it created, approve only when the app and every
+        group name the requester, and otherwise return None to leave the request
+        for a human approver.
+
+        ``requester`` is the user or service principal that filed the request; a
+        service principal has no ``email``. An approval is recorded with no resolver.
         """
 
 

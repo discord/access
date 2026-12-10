@@ -23,6 +23,10 @@ from api.operations._obsolete_requests import (
     snapshot_obsolete_request_reviewers,
 )
 from api.operations.reject_access_request import RejectAccessRequest
+from api.operations.reject_deletion_request import (
+    reject_pending_deletion_requests,
+    snapshot_pending_deletion_requests,
+)
 from api.operations.reject_role_request import RejectRoleRequest
 from api.plugins.app_group_lifecycle import (
     AppGroupLifecycleHook,
@@ -34,8 +38,17 @@ from api.services import okta
 
 
 class DeleteGroup:
-    def __init__(self, *, group: OktaGroup | str, sync_to_okta: bool = True, current_user_id: str | None = None):
+    def __init__(
+        self,
+        *,
+        group: OktaGroup | str,
+        sync_to_okta: bool = True,
+        current_user_id: str | None = None,
+        deletion_request_id: str | None = None,
+    ):
         self.group_id = group if isinstance(group, str) else group.id
+        # The deletion request this delete carries out, which its approval resolves.
+        self.deletion_request_id = deletion_request_id
 
         self.sync_to_okta = sync_to_okta
 
@@ -94,6 +107,8 @@ class DeleteGroup:
 
         # Capture assigned reviewers before deleting changes ownership; see `snapshot_assigned_reviewers`.
         access_reviewers, role_reviewers = await snapshot_obsolete_request_reviewers(group.id)
+        deleted_group_id = group.id
+        deletion_reviewers = await snapshot_pending_deletion_requests(group_id=deleted_group_id)
 
         if self.sync_to_okta:
             okta_tasks.append(asyncio.create_task(okta.delete_group(group.id)))
@@ -321,6 +336,15 @@ class DeleteGroup:
             session=db.session,
             group=group,
             members=lifecycle_hook_members,
+        )
+
+        # Any other request to delete this group can no longer be carried out.
+        await reject_pending_deletion_requests(
+            group_id=deleted_group_id,
+            reason="Closed because the group was deleted",
+            closed_by_user_id=current_user_id,
+            except_id=self.deletion_request_id,
+            assigned_reviewers=deletion_reviewers,
         )
 
         await defer_or_drain_fan_out(okta_tasks, f"DeleteGroup for group {self.group_id}")

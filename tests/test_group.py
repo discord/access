@@ -782,6 +782,23 @@ async def test_delete_group(
     assert await db_count(db.session, select(AppTagMap).where(AppTagMap.ended_at.is_(None))) == 1
 
 
+async def test_deleting_a_deleted_group_is_not_found(
+    client: AsyncClient, db: Db, mocker: MockerFixture, okta_group: OktaGroup, url_for: Any
+) -> None:
+    """A delete that waited on another delete of the same group doesn't delete it again."""
+    okta_group.deleted_at = func.now()
+    db.session.add(okta_group)
+    await db.session.commit()
+    group_id = okta_group.id
+    delete_group_spy = mocker.patch.object(okta, "delete_group")
+    hook = mocker.patch("api.operations.delete_group.invoke_app_group_lifecycle_hook")
+
+    rep = await client.delete(url_for("api-groups.group_by_id", group_id=group_id))
+    assert rep.status_code == 404
+    assert delete_group_spy.call_count == 0
+    assert hook.call_count == 0
+
+
 async def test_delete_group_as_app_group_deleter(
     client: AsyncClient,
     db: Db,
