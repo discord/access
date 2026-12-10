@@ -347,6 +347,44 @@ async def test_a_withdrawal_during_the_grants_finds_the_request_approved(
     assert rep.json()["resolution_reason"] == "ship it"
 
 
+async def test_an_approval_failing_after_the_app_is_saved_records_what_happened(
+    db: Db, client: AsyncClient, mock_user: Any, notifications: dict[str, Any], mocker: MockerFixture
+) -> None:
+    requester = await OktaUserFactory.create_async()
+    ar = await CreateAppRequest(requester=requester, requested_app_name="Halfway").execute()
+    ar_id = ar.id
+    # Okta fails creating the owners group, after CreateApp has committed the app.
+    mocker.patch.object(okta, "create_group", side_effect=RuntimeError("Okta is down"))
+
+    rep = await client.put(f"{AR_URL}/{ar_id}", json={"approved": True, "reason": "ship it"})
+    assert rep.status_code == 200, rep.text
+    data = rep.json()
+    assert data["status"] == AccessRequestStatus.APPROVED
+    assert data["resolution_reason"].startswith("ship it")
+    assert "Creating the app failed partway" in data["resolution_reason"]
+    app_id = (await db.session.scalars(select(App.id).where(App.name == "Halfway"))).one()
+    assert data["approved_app_id"] == app_id
+    assert notifications["completed"].call_count == 1
+    # Approving again is refused, since the request is already approved.
+    assert (await client.put(f"{AR_URL}/{ar_id}", json={"approved": True})).status_code == 409
+
+
+async def test_an_approval_failing_before_the_app_is_saved_leaves_the_request_pending(
+    db: Db, client: AsyncClient, mock_user: Any, mocker: MockerFixture
+) -> None:
+    requester = await OktaUserFactory.create_async()
+    ar = await CreateAppRequest(requester=requester, requested_app_name="Unsaved").execute()
+    ar_id = ar.id
+    mocker.patch("api.operations.approve_app_request.CreateApp.execute", side_effect=RuntimeError("database is down"))
+
+    assert (await client.put(f"{AR_URL}/{ar_id}", json={"approved": True})).status_code == 500
+    refreshed = await db.session.get(AppRequest, ar_id)
+    assert refreshed is not None
+    await db.session.refresh(refreshed)
+    assert refreshed.status == AccessRequestStatus.PENDING
+    assert refreshed.resolved_at is None
+
+
 async def test_requester_withdraws_and_retry_replaces(
     db: Db, client: AsyncClient, mock_user: Any, notifications: dict[str, Any]
 ) -> None:
