@@ -8,7 +8,7 @@ from faker import Faker
 from httpx import AsyncClient
 from okta.models import Group
 from pytest_mock import MockerFixture
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 
 from api.config import settings
 from api.exceptions import ConflictError, InvalidRequestError
@@ -26,7 +26,7 @@ from api.models import (
     ServicePrincipalOwner,
     Tag,
 )
-from api.operations import CreateAppRequest, DeleteUser
+from api.operations import ApproveAppRequest, CreateAppRequest, DeleteUser, RejectAppRequest
 from api.plugins import ConditionalAccessResponse, get_notification_hook
 from api.schemas.app_requests import AppRequestGroup
 from api.services import okta
@@ -270,6 +270,53 @@ async def test_approval_refuses_name_taken_since_request(db: Db, client: AsyncCl
     assert refreshed is not None
     await db.session.refresh(refreshed)
     assert refreshed.status == AccessRequestStatus.PENDING
+
+
+async def test_approval_refuses_an_app_created_after_its_name_check(
+    db: Db, client: AsyncClient, mock_user: Any, mocker: MockerFixture
+) -> None:
+    requester = await OktaUserFactory.create_async()
+    ar = await CreateAppRequest(requester=requester, requested_app_name="Concurrent").execute()
+    ar_id = ar.id
+    existing_app_id = (await AppFactory.create_async(name="Concurrent")).id
+    # As if a concurrent approval created the app between this approval's name check and CreateApp.
+    mocker.patch("api.operations.approve_app_request.ensure_app_name_available")
+
+    rep = await client.put(f"{AR_URL}/{ar_id}", json={"approved": True})
+    assert rep.status_code == 409, rep.text
+    refreshed = await db.session.get(AppRequest, ar_id)
+    assert refreshed is not None
+    await db.session.refresh(refreshed)
+    assert refreshed.status == AccessRequestStatus.PENDING
+    assert refreshed.approved_app_id is None
+    granted = await db.session.scalar(
+        select(func.count())
+        .select_from(OktaUserGroupMember)
+        .join(AppGroup, AppGroup.id == OktaUserGroupMember.group_id)
+        .where(AppGroup.app_id == existing_app_id)
+    )
+    assert granted == 0
+
+
+@pytest.mark.parametrize("approve", [True, False])
+async def test_resolving_reads_the_locked_row_not_a_loaded_copy(db: Db, approve: bool) -> None:
+    requester = await OktaUserFactory.create_async()
+    ar = await CreateAppRequest(requester=requester, requested_app_name="Stale").execute()
+    # Loaded in full, as the resolve route loads it, then rejected by another session.
+    await db.session.refresh(ar)
+    await db.session.execute(
+        update(AppRequest)
+        .where(AppRequest.id == ar.id)
+        .values(status=AccessRequestStatus.REJECTED, resolved_at=func.now())
+        .execution_options(synchronize_session=False)
+    )
+    assert ar.status == AccessRequestStatus.PENDING
+
+    with pytest.raises(ConflictError, match="no longer pending"):
+        if approve:
+            await ApproveAppRequest(app_request=ar.id, approver_user=await _admin_id(db)).execute()
+        else:
+            await RejectAppRequest(app_request=ar.id, current_user_id=requester.id).execute()
 
 
 async def test_requester_withdraws_and_retry_replaces(
