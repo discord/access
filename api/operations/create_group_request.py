@@ -1,6 +1,7 @@
 import logging
 import secrets
 import string
+from dataclasses import dataclass
 from datetime import datetime
 
 from sqlalchemy import select
@@ -13,6 +14,7 @@ from api.models import (
     App,
     AppGroup,
     GroupRequest,
+    NamedGrants,
     OktaUser,
     RoleGroup,
     Tag,
@@ -21,13 +23,32 @@ from api.models.app_group import get_app_managers
 from api.models.okta_group import is_group_name_taken
 from api.models.request_reviewers import get_assigned_reviewers
 from api.models.tag import coalesce_ended_at
+from api.operations._active_ids import require_active_ids
 from api.operations._fan_out import defer_notification
-from api.operations.approve_group_request import ApproveGroupRequest
+from api.operations.approve_group_request import ApproveGroupRequest, new_group, require_access_reason
+from api.operations.constraints import prospective_group
 from api.operations.reject_group_request import RejectGroupRequest
 from api.plugins import ConditionalAccessHook, NotificationHook, evaluate_conditional_access
 from api.schemas import AuditLogSchema, EventType
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class ValidGroupRequest:
+    """What `CreateGroupRequest.validate` loaded and checked.
+
+    Attributes:
+        requester: The requesting user.
+        app: The requested app, for an app group.
+        tags: The requested tags.
+        grants: The owners and members to grant, owners defaulted to the requester.
+    """
+
+    requester: OktaUser
+    app: App | None
+    tags: list[Tag]
+    grants: NamedGrants
 
 
 class CreateGroupRequest:
@@ -43,6 +64,9 @@ class CreateGroupRequest:
         requested_ownership_ending_at: datetime | None = None,
         request_reason: str = "",
         requested_plugin_data: dict | None = None,
+        requested_grants: NamedGrants | None = None,
+        requested_membership_ending_at: datetime | None = None,
+        access_reason: str = "",
     ):
         self.id = self.__generate_id()
 
@@ -56,8 +80,24 @@ class CreateGroupRequest:
         self.requested_ownership_ending_at = requested_ownership_ending_at
         self.request_reason = request_reason
         self.requested_plugin_data = requested_plugin_data if requested_plugin_data is not None else {}
+        self.requested_grants = requested_grants or NamedGrants()
+        self.requested_membership_ending_at = requested_membership_ending_at
+        self.access_reason = access_reason
 
-    async def execute(self) -> GroupRequest | None:
+    async def validate(self) -> ValidGroupRequest | None:
+        """Check the request without creating it, so a caller can do so before acting on it.
+
+        A caller that replaces the requester's earlier pending request calls this first, so a
+        request that would fail leaves the earlier one pending.
+
+        Returns:
+            What the check loaded, or None for a request that can't be created as named.
+
+        Raises:
+            ConflictError: The group name is taken.
+            InvalidRequestError: A named owner or member is unknown, a role names roles, or
+                the new group's tags require an access justification the request lacks.
+        """
         requester = await db.session.get(OktaUser, self.requester_user_id)
         assert requester is not None
 
@@ -120,6 +160,39 @@ class CreateGroupRequest:
         if await is_group_name_taken(self.requested_group_name):
             raise ConflictError(f"A group named '{self.requested_group_name}' already exists.")
 
+        grants = NamedGrants(
+            owner_user_ids=await require_active_ids(OktaUser, self.requested_grants.owner_user_ids, "owner"),
+            owner_role_ids=await require_active_ids(RoleGroup, self.requested_grants.owner_role_ids, "owner"),
+            member_user_ids=await require_active_ids(OktaUser, self.requested_grants.member_user_ids, "member"),
+            member_role_ids=await require_active_ids(RoleGroup, self.requested_grants.member_role_ids, "member"),
+        )
+        if self.requested_group_type == "role_group" and grants.role_ids:
+            raise InvalidRequestError("Roles cannot be added to other Roles")
+        # A request that names no owners makes its requester the owner.
+        if not grants.has_owners:
+            grants.owner_user_ids = [requester.id]
+        # Grants beyond the requester's own ownership need the justification the new group's tags require.
+        if grants != NamedGrants(owner_user_ids=[requester.id]):
+            candidate = await prospective_group(
+                new_group(
+                    self.requested_group_type,
+                    self.requested_group_name,
+                    self.requested_group_description,
+                    app.id if app else None,
+                ),
+                tag_ids=self.requested_group_tags,
+                app_id=app.id if app else None,
+            )
+            await require_access_reason(candidate, grants, self.access_reason)
+
+        return ValidGroupRequest(requester=requester, app=app, tags=tags, grants=grants)
+
+    async def execute(self) -> GroupRequest | None:
+        valid = await self.validate()
+        if valid is None:
+            return None
+        requester, app, tags, grants = valid.requester, valid.app, valid.tags, valid.grants
+
         # Apply tag ownership time constraints to requested_ownership_ending_at
         # Ensures that if tags have ownership time limits, they are enforced
         coalesced_ownership_ending_at = coalesce_ended_at(
@@ -127,6 +200,17 @@ class CreateGroupRequest:
             tags=tags,
             initial_ended_at=self.requested_ownership_ending_at,
             group_is_managed=True,
+        )
+        # A request without members grants no membership, so it has no membership window.
+        coalesced_membership_ending_at = (
+            coalesce_ended_at(
+                constraint_key=Tag.MEMBER_TIME_LIMIT_CONSTRAINT_KEY,
+                tags=tags,
+                initial_ended_at=self.requested_membership_ending_at,
+                group_is_managed=True,
+            )
+            if grants.has_members
+            else None
         )
 
         group_request = GroupRequest(
@@ -139,7 +223,10 @@ class CreateGroupRequest:
             requested_app=app,
             requested_group_tags=self.requested_group_tags,
             requested_ownership_ending_at=coalesced_ownership_ending_at,
+            requested_grants=grants,
+            requested_membership_ending_at=coalesced_membership_ending_at,
             request_reason=self.request_reason,
+            access_reason=self.access_reason,
             requested_plugin_data=self.requested_plugin_data,
         )
 
@@ -161,8 +248,9 @@ class CreateGroupRequest:
                         bypass_self_approval=True,
                     ).execute()
                     return group_request
-                except ConflictError as e:
-                    # The name was taken after the check above; the request is
+                except (ConflictError, InvalidRequestError) as e:
+                    # The name was taken after the check above, or a named grant can't be
+                    # made (for example, a self-add the group's tags forbid); the request is
                     # already saved, so route it to reviewers like any other.
                     logger.warning("App owner auto-approval of group request %s failed: %s", group_request.id, e)
 
@@ -181,6 +269,8 @@ class CreateGroupRequest:
                     "group_request.resolved_app_id",
                     "group_request.resolved_group_tags",
                     "group_request.resolved_ownership_ending_at",
+                    "group_request.resolved_grants",
+                    "group_request.resolved_membership_ending_at",
                 ]
             ).dumps(
                 {
@@ -210,6 +300,7 @@ class CreateGroupRequest:
                             group_request=group_request,
                             approval_reason=response.reason,
                             ending_at=response.ending_at,
+                            membership_ending_at=response.membership_ending_at,
                             notify=False,
                         ).execute()
                     except (ConflictError, InvalidRequestError) as e:

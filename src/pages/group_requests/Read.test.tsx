@@ -60,6 +60,25 @@ const PENDING_APP_GROUP_REQUEST = {
   requested_group_tags: [REQUESTED_TAG_ID],
 } as unknown as GroupRequestDetail;
 
+const OWNER_USER = {id: 'owner-user-00000000', email: 'Owner@example.com', display_name: 'Olive Owner'};
+const MEMBER_ROLE = {id: 'member-role-0000000', name: 'Role-Support-Agents'};
+
+// The same request, naming an owner and a member role.
+const NAMING_REQUEST = {
+  ...PENDING_APP_GROUP_REQUEST,
+  requested_grants: {
+    owner_user_ids: [OWNER_USER.id],
+    owner_role_ids: [],
+    member_user_ids: [],
+    member_role_ids: [MEMBER_ROLE.id],
+  },
+  requested_membership_ending_at: '2026-09-15T00:00:00Z',
+  named_users: [OWNER_USER],
+  named_roles: [MEMBER_ROLE],
+} as unknown as GroupRequestDetail;
+
+let groupRequest: GroupRequestDetail = PENDING_APP_GROUP_REQUEST;
+
 vi.mock('react-router-dom', () => {
   return {
     useNavigate: () => vi.fn(),
@@ -107,12 +126,14 @@ vi.mock('../../api/apiComponents', () => ({
     queryKey: ['tag', variables.pathParams.tagId],
     queryFn: () => Promise.resolve({id: variables.pathParams.tagId, name: variables.pathParams.tagId}),
   }),
-  useGroupRequestById: () => ({data: PENDING_APP_GROUP_REQUEST, isError: false, isLoading: false}),
+  useGroupRequestById: () => ({data: groupRequest, isError: false, isLoading: false}),
   useGroupRequestByIdPut: () => ({mutate: resolveMutate}),
   useGroupRequestReviewers: (variables: unknown, options: {enabled: boolean}) => reviewersQuery(variables, options),
   useAppById: () => ({data: APP, isLoading: false}),
   useApps: () => ({data: {items: appSearchResults}}),
   useTags: () => ({data: {items: []}}),
+  useUsers: () => ({data: {items: [OWNER_USER]}}),
+  useRoles: () => ({data: {items: [MEMBER_ROLE]}}),
 }));
 
 import ReadGroupRequest from './Read';
@@ -131,6 +152,7 @@ beforeEach(() => {
   constraintsAskedFor.mockClear();
   reviewersQuery.mockClear();
   currentUser = APP_OWNER;
+  groupRequest = PENDING_APP_GROUP_REQUEST;
   ownerTimeLimit = null;
   appSearchResults = [APP];
 });
@@ -226,11 +248,208 @@ describe('an ownership duration the tag forbids', () => {
   });
 });
 
+describe('an approver choosing how long ownership lasts', () => {
+  const FIVE_DAY_REQUEST = {
+    ...PENDING_APP_GROUP_REQUEST,
+    requested_ownership_ending_at: '2026-09-06T00:00:00Z',
+  } as unknown as GroupRequestDetail;
+
+  it('may grant longer than requested', async () => {
+    groupRequest = FIVE_DAY_REQUEST;
+    renderPage();
+
+    const approve = await screen.findByRole('button', {name: /Approve/});
+    await userEvent.click(screen.getByRole('combobox', {name: /Ownership Ending At/}));
+    await userEvent.click(await screen.findByRole('option', {name: '90 Days'}));
+    await userEvent.click(approve);
+
+    await waitFor(() => expect(resolveMutate).toHaveBeenCalledTimes(1));
+    const endingAt = resolveMutate.mock.calls[0][0].body.resolved_ownership_ending_at;
+    expect(new Date(endingAt ?? '').getTime()).toBeGreaterThan(Date.now() + 89 * 86400 * 1000);
+  });
+
+  it('sends nothing when the request asked for indefinite ownership and it is kept', async () => {
+    renderPage();
+
+    await userEvent.click(await screen.findByRole('button', {name: /Approve/}));
+
+    await waitFor(() => expect(resolveMutate).toHaveBeenCalledTimes(1));
+    expect(resolveMutate.mock.calls[0][0].body.resolved_ownership_ending_at).toBeUndefined();
+  });
+
+  it('sends null for Indefinite when the request asked for an end date', async () => {
+    groupRequest = FIVE_DAY_REQUEST;
+    renderPage();
+
+    const approve = await screen.findByRole('button', {name: /Approve/});
+    await userEvent.click(screen.getByRole('combobox', {name: /Ownership Ending At/}));
+    await userEvent.click(await screen.findByRole('option', {name: 'Indefinite'}));
+    await userEvent.click(approve);
+
+    await waitFor(() => expect(resolveMutate).toHaveBeenCalledTimes(1));
+    expect(resolveMutate.mock.calls[0][0].body.resolved_ownership_ending_at).toBeNull();
+  });
+});
+
 // A group created under an app carries that app's tags on top of the ones the
 // approver picks, so the approval form has to answer for both: the durations it
 // offers come from the constraints it asked about, and `ApproveGroupRequest`
 // shortens the granted ownership against the tags the group actually ends up
 // with.
+describe('a request naming owners and members', () => {
+  it('lists them among the requested details', async () => {
+    groupRequest = NAMING_REQUEST;
+    renderPage();
+
+    await screen.findByRole('button', {name: /Approve/});
+    expect(screen.getByText('Owners:')).toBeInTheDocument();
+    expect(screen.getByText('Members:')).toBeInTheDocument();
+    expect(screen.getByText(/Membership Ending:/)).toBeInTheDocument();
+    // Once in the requested details and once in the approval pickers.
+    expect(screen.getAllByText(OWNER_USER.display_name)).toHaveLength(2);
+    expect(screen.getAllByText(MEMBER_ROLE.name)).toHaveLength(2);
+  });
+
+  it('sends an access justification only when the approver changes it', async () => {
+    groupRequest = {...NAMING_REQUEST, access_reason: 'They answer tickets'};
+    renderPage();
+
+    const approve = await screen.findByRole('button', {name: /Approve/});
+    const field = screen.getByLabelText(/Why do the owners and members need this access/);
+    expect(field).toHaveValue('They answer tickets');
+    await userEvent.click(approve);
+    await waitFor(() => expect(resolveMutate).toHaveBeenCalledTimes(1));
+    expect(resolveMutate.mock.calls[0][0].body.access_reason).toBeUndefined();
+  });
+
+  it('sends the justification the approver gives', async () => {
+    groupRequest = NAMING_REQUEST;
+    renderPage();
+
+    const approve = await screen.findByRole('button', {name: /Approve/});
+    await userEvent.type(screen.getByLabelText(/Why do the owners and members need this access/), 'On call');
+    await userEvent.click(approve);
+    await waitFor(() => expect(resolveMutate).toHaveBeenCalledTimes(1));
+    expect(resolveMutate.mock.calls[0][0].body.access_reason).toEqual('On call');
+  });
+
+  it('submits them with the approval, along with a membership end date', async () => {
+    groupRequest = NAMING_REQUEST;
+    renderPage();
+
+    await userEvent.click(await screen.findByRole('button', {name: /Approve/}));
+
+    await waitFor(() => expect(resolveMutate).toHaveBeenCalledTimes(1));
+    const body = resolveMutate.mock.calls[0][0].body;
+    // Unchanged lists are left for the backend to read from the request.
+    expect(body.resolved_grants).toBeUndefined();
+    expect(body.resolved_membership_ending_at).toEqual(expect.any(String));
+  });
+
+  // `named_users` omits a user deleted since filing, so the pickers start without them and an
+  // untouched approval would send the request's own list, naming that user, back to the backend.
+  it('warns about a named user who is gone and refuses approval until the picker is edited', async () => {
+    groupRequest = {
+      ...NAMING_REQUEST,
+      requested_grants: {
+        ...NAMING_REQUEST.requested_grants,
+        owner_user_ids: [OWNER_USER.id, 'deleted-user-000000'],
+        owner_role_ids: [MEMBER_ROLE.id],
+      },
+    };
+    renderPage();
+
+    const approve = await screen.findByRole('button', {name: /Approve/});
+    expect(screen.getByText(/no longer active/)).toHaveTextContent(
+      '1 named user or role is no longer active (1 in Owners).',
+    );
+    expect(screen.getByText('1 departed user')).toBeInTheDocument();
+    expect(approve).toBeDisabled();
+    expect(screen.getByRole('button', {name: /Reject/})).toBeEnabled();
+
+    const ownerUsers = screen.getByRole('combobox', {name: 'Owners'}).closest('.MuiAutocomplete-root');
+    await userEvent.click(within(ownerUsers as HTMLElement).getAllByTestId('CancelIcon')[0]);
+
+    await waitFor(() => expect(approve).toBeEnabled());
+    expect(screen.queryByText(/no longer active/)).not.toBeInTheDocument();
+    await userEvent.click(approve);
+
+    await waitFor(() => expect(resolveMutate).toHaveBeenCalledTimes(1));
+    const body = resolveMutate.mock.calls[0][0].body;
+    // The changed owners replace the requested ones; the members are sent as requested.
+    expect(body.resolved_grants).toEqual({
+      owner_user_ids: [],
+      owner_role_ids: [MEMBER_ROLE.id],
+      member_user_ids: [],
+      member_role_ids: [MEMBER_ROLE.id],
+    });
+  });
+
+  it('shows no departed warning when every named principal is active', async () => {
+    groupRequest = NAMING_REQUEST;
+    renderPage();
+
+    expect(await screen.findByRole('button', {name: /Approve/})).toBeEnabled();
+    expect(screen.queryByText(/no longer active/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/departed/)).not.toBeInTheDocument();
+  });
+
+  it('refuses approval once the approver removes every owner', async () => {
+    groupRequest = NAMING_REQUEST;
+    renderPage();
+
+    const approve = await screen.findByRole('button', {name: /Approve/});
+    const ownerUsers = screen.getByRole('combobox', {name: 'Owners'}).closest('.MuiAutocomplete-root');
+    await userEvent.click(within(ownerUsers as HTMLElement).getAllByTestId('CancelIcon')[0]);
+
+    await waitFor(() => expect(approve).toBeDisabled());
+  });
+
+  it('sends only the list whose picker the approver changed', async () => {
+    groupRequest = {
+      ...NAMING_REQUEST,
+      requested_grants: {...NAMING_REQUEST.requested_grants, owner_role_ids: [MEMBER_ROLE.id]},
+    };
+    renderPage();
+
+    const approve = await screen.findByRole('button', {name: /Approve/});
+    const ownerUsers = screen.getByRole('combobox', {name: 'Owners'}).closest('.MuiAutocomplete-root');
+    await userEvent.click(within(ownerUsers as HTMLElement).getAllByTestId('CancelIcon')[0]);
+    await userEvent.click(approve);
+
+    await waitFor(() => expect(resolveMutate).toHaveBeenCalledTimes(1));
+    const body = resolveMutate.mock.calls[0][0].body;
+    expect(body.resolved_grants).toEqual({
+      owner_user_ids: [],
+      owner_role_ids: [MEMBER_ROLE.id],
+      member_user_ids: [],
+      member_role_ids: [MEMBER_ROLE.id],
+    });
+  });
+
+  it('refuses approval while a Role names a role', async () => {
+    groupRequest = {
+      ...NAMING_REQUEST,
+      requested_group_type: 'role_group',
+      requested_group_name: 'Role-Support',
+      requested_app_id: null,
+    };
+    currentUser = {
+      ...APP_OWNER,
+      active_group_memberships: [
+        {active_group: {type: 'app_group', is_owner: true, app: {name: ACCESS_APP_RESERVED_NAME}}},
+      ],
+    } as unknown as OktaUserDetail;
+    renderPage();
+
+    const approve = await screen.findByRole('button', {name: /Approve/});
+    await waitFor(() =>
+      expect(screen.getByRole('combobox', {name: 'Members'})).toHaveAttribute('aria-invalid', 'true'),
+    );
+    expect(approve).toBeDisabled();
+  });
+});
+
 describe('tags an app group inherits from its app', () => {
   it('asks about them alongside the tags the approver picked', async () => {
     renderPage();
@@ -284,5 +503,41 @@ describe('tags an app group inherits from its app', () => {
 
     await waitFor(() => expect(lastConstraintQuery()).not.toContain(APP_TAG.id));
     expect(screen.queryByText(INHERITED_CHIP)).not.toBeInTheDocument();
+  });
+});
+
+describe('an approved request', () => {
+  it('shows the end dates granted, not the ones requested', async () => {
+    groupRequest = {
+      ...NAMING_REQUEST,
+      status: 'APPROVED',
+      resolved_at: '2026-09-02T00:00:00Z',
+      resolved_group_name: NAMING_REQUEST.requested_group_name,
+      requested_ownership_ending_at: '2026-09-06T00:00:00Z',
+      resolved_ownership_ending_at: null,
+      resolved_membership_ending_at: null,
+      resolved_grants: NAMING_REQUEST.requested_grants,
+    };
+    renderPage();
+
+    for (const label of ['Ownership Ending:', 'Membership Ending:']) {
+      // The approved details come after the requested ones.
+      const line = (await screen.findAllByText(label)).at(-1)?.closest('p');
+      expect(line).toHaveTextContent(/Indefinite$/);
+    }
+  });
+  it('shows the access justification the approver gave', async () => {
+    groupRequest = {
+      ...NAMING_REQUEST,
+      status: 'APPROVED',
+      resolved_at: '2026-09-02T00:00:00Z',
+      resolved_grants: NAMING_REQUEST.requested_grants,
+      access_reason: '',
+      resolved_access_reason: 'Joins the on-call rotation',
+    };
+    renderPage();
+
+    const line = (await screen.findByText('Access Justification:')).closest('p');
+    expect(line).toHaveTextContent('Access Justification: None given → Joins the on-call rotation');
   });
 });
