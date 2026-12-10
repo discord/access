@@ -96,18 +96,23 @@ const searchFor = (query: string) => async (page: Page) => {
   await expect(dialog.getByRole('progressbar')).toHaveCount(0);
 };
 
-/** A member's row in a group page's member list, the layout below `md`. */
-const memberRow = (page: Page, name: string) =>
-  page.getByRole('list', {name: 'members'}).getByRole('button', {name: new RegExp(name)});
-
-/** Expands Jamie Martinez's member row and waits for it to finish opening. */
-const expandMember = async (page: Page) => {
-  const row = memberRow(page, 'Jamie Martinez');
-  await row.click();
-  await expect(row).toHaveAttribute('aria-expanded', 'true');
-  const body = page.locator(`[id="${await row.getAttribute('aria-controls')}"]`);
+/**
+ * Expands the first row named like `row` in one of the lists that replace tables below `md`, and
+ * waits for it to finish opening.
+ */
+const expandRow = (list: string, row: string) => async (page: Page) => {
+  const button = page
+    .getByRole('list', {name: list})
+    .getByRole('button', {name: new RegExp(row)})
+    .first();
+  await button.click();
+  await expect(button).toHaveAttribute('aria-expanded', 'true');
+  const body = page.locator(`[id="${await button.getAttribute('aria-controls')}"]`);
   await expect(body).toHaveClass(/MuiCollapse-entered/);
 };
+
+/** Expands Jamie Martinez's row in a group page's member list. */
+const expandMember = expandRow('members', 'Jamie Martinez');
 
 /**
  * Asks to remove Jamie Martinez's direct membership: from the expanded row below `md`, from the
@@ -176,6 +181,14 @@ const PAGES: PageCase[] = [
   {route: '/groups/:id/audit', url: `/groups/${groups.platformSecurity}/audit`},
   {route: '/roles', url: '/roles'},
   {route: '/roles/:id', url: `/roles/${groups.sre}`},
+  {
+    route: '/roles/:id',
+    url: `/roles/${groups.sre}`,
+    name: 'roles-id-group-expanded',
+    open: expandRow('groups owned by role membership', 'Prod-Kubernetes-Admins'),
+    fullPage: true,
+    widths: PHONE_AND_TABLET,
+  },
   {
     route: '/roles/:id',
     url: `/roles/${groups.sre}`,

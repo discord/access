@@ -80,7 +80,12 @@ import AppGroupLifecyclePluginData from '../../components/AppGroupLifecyclePlugi
 import EffectiveConstraints from '../../components/EffectiveConstraints';
 import DebouncedSearchField from '../../components/DebouncedSearchField';
 import {HeaderAction, HeaderActionBar} from '../../components/HeaderActions';
-import {MemberRemovalHandlers, MemberRows, MemberSection} from './MemberRows';
+import {MemberRows} from './MemberRows';
+import {MemberRemovalHandlers} from '../../components/rows/AccessPathLine';
+import {RowSection} from '../../components/rows/DetailRows';
+import {TagChip} from '../../components/rows/RowChips';
+import {countOf} from '../../components/AddDialogLayout';
+import {RoleGroupRows} from '../roles/RoleGroupRows';
 
 function sortGroupMembers(
   [, aUsers]: [string, Array<OktaUserGroupMemberDetail>],
@@ -252,6 +257,15 @@ export default function ReadGroup() {
     },
     {enabled: id != null},
   );
+  // The header counts every member, whatever the member search shows. With no search, on the first
+  // page, these are the list's own variables, so the count costs no request of its own.
+  const {data: everyMemberData} = useGroupMemberDetailsById(
+    {
+      pathParams: {groupId: id ?? ''},
+      queryParams: {owner: false, page: 1, size: 100},
+    },
+    {enabled: id != null},
+  );
 
   const putGroupUsers = useGroupMembersByIdPut({
     onSuccess: () => navigate(0),
@@ -357,100 +371,148 @@ export default function ReadGroup() {
     onRemoveDirect: (userId) => removeDirectUserFromGroup(userId, owner),
   });
 
+  const headerActions = (
+    <>
+      <CreateUpdateGroup currentUser={currentUser} group={group} />
+      <DeleteGroup currentUser={currentUser} group={group} />
+      <HeaderAction
+        label={group.type == 'role_group' ? 'Users audit' : 'Audit'}
+        aria-label="audit"
+        icon={<AuditGroupIcon />}
+        to={`/groups/${id}/audit`}
+      />
+      {group.type == 'role_group' ? (
+        <HeaderAction label="Role audit" aria-label="audit" icon={<AuditRoleIcon />} to={`/roles/${id}/audit`} />
+      ) : null}
+      {isAccessAdmin(currentUser) && <IdpLinkButton url={idpGroupUrl(group.id)} />}
+    </>
+  );
+
+  const groupCount = new Set([
+    ...Object.keys(role_associated_group_owners),
+    ...Object.keys(role_associated_group_members),
+  ]).size;
+  const summary = [
+    displayGroupType(group),
+    ...(group.type == 'role_group' ? [countOf(groupCount, 'group', 'groups')] : []),
+    countOf(Object.keys(ownerships).length, 'owner', 'owners'),
+    countOf(everyMemberData?.total ?? 0, 'member', 'members'),
+  ].join(' · ');
+
   return (
     <React.Fragment>
       <ChangeTitle title={group.name} />
       <Container maxWidth="lg" sx={{my: 4}}>
         <Grid container spacing={3}>
-          <Grid
-            size={{
-              sm: 12,
-            }}>
-            <Paper sx={{p: 2}}>
-              <Stack
-                direction="column"
-                sx={{
-                  gap: 2,
-                }}>
-                <Stack
-                  direction={{sm: 'column', md: 'row-reverse'}}
-                  sx={{
-                    gap: 1,
-                  }}>
-                  <Stack
-                    direction={{sm: 'row', md: 'column'}}
-                    sx={{
-                      gap: 2,
-                      justifyContent: 'center',
-                    }}>
-                    <AvatarButton
-                      icon={group.type === 'role_group' ? <RoleIcon /> : <GroupIcon />}
-                      text={displayGroupType(group)}
-                    />
-                    {group.type == 'app_group' && <AppLinkButton group={group} />}
-                    {!group.is_managed && <ExternallyManaged group={group} />}
-                  </Stack>
-                  <Stack
-                    direction="column"
-                    sx={{
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: 1,
-                      flexGrow: 1,
-                      paddingLeft: {sm: 0, md: '100px'},
-                      wordBreak: 'break-word',
-                    }}>
-                    <Typography variant="h3" align="center">
-                      {group.deleted_at != null ? (
-                        <>
-                          <s>{group.name}</s> is Deleted
-                        </>
-                      ) : (
-                        group.name
-                      )}
-                    </Typography>
-                    <MarkdownDescription description={group.description} />
-                    <Box>
+          <Grid size={12}>
+            {compact ? (
+              <Paper sx={{p: 2}}>
+                <Stack sx={{gap: 1}}>
+                  <Typography variant="h5" component="h1" sx={{fontWeight: 500, overflowWrap: 'anywhere'}}>
+                    {group.deleted_at != null ? (
+                      <>
+                        <s>{group.name}</s> is Deleted
+                      </>
+                    ) : (
+                      group.name
+                    )}
+                  </Typography>
+                  <Typography variant="body2" sx={{color: 'text.secondary'}}>
+                    {summary}
+                  </Typography>
+                  <MarkdownDescription description={group.description} sx={{mx: 0, px: 0}} />
+                  {(group.active_group_tags ?? []).length > 0 && (
+                    <Stack direction="row" useFlexGap sx={{gap: 0.5, flexWrap: 'wrap'}}>
                       {group.active_group_tags?.map((tagMap: OktaGroupTagMapDetail) => (
-                        <Chip
+                        <TagChip
                           key={'tag' + tagMap.active_tag!.id}
-                          label={tagMap.active_tag!.name}
-                          color="primary"
+                          name={tagMap.active_tag!.name}
+                          fromApp={tagMap.active_app_tag_mapping != null}
+                          enabled={tagMap.active_tag!.enabled}
                           onClick={() => void navigate(`/tags/${tagMap.active_tag!.name}`)}
-                          variant={tagMap.active_app_tag_mapping ? 'outlined' : 'filled'}
-                          icon={<TagIcon />}
-                          sx={{
-                            margin: '10px 2px 0 2px',
-                            bgcolor: (theme) =>
-                              tagMap.active_tag!.enabled ? 'primary' : theme.palette.action.disabled,
-                          }}
                         />
                       ))}
-                    </Box>
-                  </Stack>
+                    </Stack>
+                  )}
+                  {(group.type == 'app_group' || !group.is_managed) && (
+                    <Stack direction="row" sx={{gap: 1}}>
+                      {group.type == 'app_group' && <AppLinkButton group={group} />}
+                      {!group.is_managed && <ExternallyManaged group={group} />}
+                    </Stack>
+                  )}
                 </Stack>
-                <Divider />
-                <HeaderActionBar>
-                  <CreateUpdateGroup currentUser={currentUser} group={group} />
-                  <DeleteGroup currentUser={currentUser} group={group} />
-                  <HeaderAction
-                    label={group.type == 'role_group' ? 'Users audit' : 'Audit'}
-                    aria-label="audit"
-                    icon={<AuditGroupIcon />}
-                    to={`/groups/${id}/audit`}
-                  />
-                  {group.type == 'role_group' ? (
-                    <HeaderAction
-                      label="Role audit"
-                      aria-label="audit"
-                      icon={<AuditRoleIcon />}
-                      to={`/roles/${id}/audit`}
-                    />
-                  ) : null}
-                  {isAccessAdmin(currentUser) && <IdpLinkButton url={idpGroupUrl(group.id)} />}
-                </HeaderActionBar>
-              </Stack>
-            </Paper>
+                <Divider sx={{mt: 2, mx: -2}} />
+                <HeaderActionBar>{headerActions}</HeaderActionBar>
+              </Paper>
+            ) : (
+              <Paper sx={{p: 2}}>
+                <Stack
+                  direction="column"
+                  sx={{
+                    gap: 2,
+                  }}>
+                  <Stack
+                    direction={{sm: 'column', md: 'row-reverse'}}
+                    sx={{
+                      gap: 1,
+                    }}>
+                    <Stack
+                      direction={{sm: 'row', md: 'column'}}
+                      sx={{
+                        gap: 2,
+                        justifyContent: 'center',
+                      }}>
+                      <AvatarButton
+                        icon={group.type === 'role_group' ? <RoleIcon /> : <GroupIcon />}
+                        text={displayGroupType(group)}
+                      />
+                      {group.type == 'app_group' && <AppLinkButton group={group} />}
+                      {!group.is_managed && <ExternallyManaged group={group} />}
+                    </Stack>
+                    <Stack
+                      direction="column"
+                      sx={{
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 1,
+                        flexGrow: 1,
+                        paddingLeft: {sm: 0, md: '100px'},
+                        wordBreak: 'break-word',
+                      }}>
+                      <Typography variant="h3" align="center">
+                        {group.deleted_at != null ? (
+                          <>
+                            <s>{group.name}</s> is Deleted
+                          </>
+                        ) : (
+                          group.name
+                        )}
+                      </Typography>
+                      <MarkdownDescription description={group.description} />
+                      <Box>
+                        {group.active_group_tags?.map((tagMap: OktaGroupTagMapDetail) => (
+                          <Chip
+                            key={'tag' + tagMap.active_tag!.id}
+                            label={tagMap.active_tag!.name}
+                            color="primary"
+                            onClick={() => void navigate(`/tags/${tagMap.active_tag!.name}`)}
+                            variant={tagMap.active_app_tag_mapping ? 'outlined' : 'filled'}
+                            icon={<TagIcon />}
+                            sx={{
+                              margin: '10px 2px 0 2px',
+                              bgcolor: (theme) =>
+                                tagMap.active_tag!.enabled ? 'primary' : theme.palette.action.disabled,
+                            }}
+                          />
+                        ))}
+                      </Box>
+                    </Stack>
+                  </Stack>
+                  <Divider />
+                  <HeaderActionBar>{headerActions}</HeaderActionBar>
+                </Stack>
+              </Paper>
+            )}
           </Grid>
           {/* The panel renders nothing when nothing applies, but the grid item
               around it still costs its own 24px of padding -- a gap on every
@@ -471,7 +533,38 @@ export default function ReadGroup() {
               />
             </Grid>
           )}
-          {group.type == 'role_group' ? (
+          {group.type == 'role_group' && compact ? (
+            <>
+              <Grid size={12}>
+                <RowSection
+                  title="Groups Owned by Role Membership"
+                  count={Object.keys(role_associated_group_owners).length}
+                  actions={<AddGroups currentUser={currentUser} group={group} owner={true} />}>
+                  <RoleGroupRows
+                    role={group}
+                    owner={true}
+                    groups={Object.entries(role_associated_group_owners).sort(sortRoleGroups)}
+                    canRemove={(roleGroup) => groupOwner || canManageGroup(currentUser, roleGroup)}
+                    onRemove={(roleGroup) => removeGroupFromRole(roleGroup, group, true)}
+                  />
+                </RowSection>
+              </Grid>
+              <Grid size={12}>
+                <RowSection
+                  title="Groups with Members granted by Role Membership"
+                  count={Object.keys(role_associated_group_members).length}
+                  actions={<AddGroups currentUser={currentUser} group={group} owner={false} />}>
+                  <RoleGroupRows
+                    role={group}
+                    owner={false}
+                    groups={Object.entries(role_associated_group_members).sort(sortRoleGroups)}
+                    canRemove={(roleGroup) => groupOwner || canManageGroup(currentUser, roleGroup)}
+                    onRemove={(roleGroup) => removeGroupFromRole(roleGroup, group, false)}
+                  />
+                </RowSection>
+              </Grid>
+            </>
+          ) : group.type == 'role_group' ? (
             <>
               <Grid size={{xs: 12, md: 6}}>
                 <TableContainer component={Paper}>
@@ -666,7 +759,7 @@ export default function ReadGroup() {
           {compact ? (
             <>
               <Grid size={12}>
-                <MemberSection
+                <RowSection
                   title={group.type == 'role_group' ? 'Role Owners' : 'Group Owners'}
                   count={Object.keys(ownerships).length}
                   description={
@@ -694,10 +787,10 @@ export default function ReadGroup() {
                     emptyText="None"
                     {...removalHandlers(true)}
                   />
-                </MemberSection>
+                </RowSection>
               </Grid>
               <Grid size={12}>
-                <MemberSection
+                <RowSection
                   title={group.type == 'role_group' ? 'Role Members' : 'Group Members'}
                   count={totalMemberRows}
                   description={group.type == 'role_group' ? 'Members of Okta Group for Role' : 'Members of Okta Group'}
@@ -736,7 +829,7 @@ export default function ReadGroup() {
                     emptyText={memberSearchQuery ? 'No matching members' : 'None'}
                     {...removalHandlers(false)}
                   />
-                </MemberSection>
+                </RowSection>
               </Grid>
             </>
           ) : (
