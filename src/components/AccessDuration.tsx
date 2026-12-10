@@ -8,8 +8,7 @@ import {SelectElement, useFormContext} from 'react-hook-form-mui';
 import {Controller, useWatch} from 'react-hook-form';
 
 import accessConfig from '../config/accessConfig';
-
-type UntilOption = {id: string; label: string};
+import {requestedUntilId, UntilOption, untilOptions, untilOptionsWithin} from './requests/until';
 
 // The lengths a requester picks from.
 const REQUEST_UNTIL_LABELS: Record<string, string> = {
@@ -25,17 +24,10 @@ const REQUEST_UNTIL_LABELS: Record<string, string> = {
 // The lengths an approver picks from.
 const APPROVAL_UNTIL_LABELS: Record<string, string> = accessConfig.ACCESS_TIME_LABELS;
 
-function untilOptions(labels: Record<string, string>): UntilOption[] {
-  return Object.entries(labels).map(([id, label]) => ({id, label}));
-}
-
-// The durations still on offer under `timeLimit`, and the longest of them.
-// Indefinite is not among them, and neither is any duration over the limit;
-// Custom stays, since its own picker is bounded separately.
+// The durations still on offer under `timeLimit`, and the longest of them, or Custom when none is.
 function filterUntilLabels(labels: Record<string, string>, timeLimit: number): [string, UntilOption[]] {
-  const withinLimit = Object.entries(labels).filter(([key]) => !isNaN(Number(key)) && Number(key) <= timeLimit);
-  const options = [...withinLimit, ['custom', 'Custom']].map(([id, label]) => ({id, label}));
-  return [withinLimit.at(-1)?.[0] ?? 'custom', options];
+  const [longest, options] = untilOptionsWithin(labels, timeLimit);
+  return [longest ?? 'custom', options];
 }
 
 /**
@@ -72,11 +64,7 @@ export function endingAt(until: string | undefined, custom: string | undefined):
  *   The matching option id, "indefinite", or "custom" when no option matches.
  */
 export function untilIdFor(endingAt: string | null | undefined, askedAt: string | null | undefined): string {
-  if (!endingAt) {
-    return 'indefinite';
-  }
-  const delta = Math.round(dayjs(endingAt).diff(dayjs(askedAt), 'second') / 100) * 100;
-  return delta in APPROVAL_UNTIL_LABELS ? delta.toString() : 'custom';
+  return requestedUntilId(APPROVAL_UNTIL_LABELS, askedAt, endingAt || null);
 }
 
 interface AccessLengthFieldProps {

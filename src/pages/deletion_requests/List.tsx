@@ -27,9 +27,16 @@ import {emptyTableRows, perPage} from '../../helpers';
 import TablePaginationActions from '../../components/actions/TablePaginationActions';
 import PrincipalLink, {principalName} from '../../components/PrincipalLink';
 import TableTopBar, {TableTopBarAutocomplete} from '../../components/TableTopBar';
-import StatusFilter, {StatusFilterValue} from '../../components/StatusFilter';
+import StatusFilter, {StatusFilterChips, StatusFilterValue} from '../../components/StatusFilter';
 import {DeletionRequestDetail} from '../../api/apiSchemas';
 import {useSearchInput} from '../../useSearchInput';
+import useMediaQuery from '@mui/material/useMediaQuery';
+import {useTheme} from '@mui/material/styles';
+import {AccessRow, AccessRowList} from '../../components/rows/AccessRow';
+import {Deletable, RowStatus} from '../../components/rows/RowChips';
+import {RowsPagination} from '../../components/rows/RowsPagination';
+import {RowsFallback} from '../../components/rows/EmptyRows';
+import {requestStatusTint} from '../../components/rows/tints';
 import TargetLink, {targetKind, targetName} from './target';
 
 dayjs.extend(RelativeTime);
@@ -40,6 +47,8 @@ function capitalize(text: string): string {
 
 export default function ListDeletionRequests() {
   const navigate = useNavigate();
+  // Below `md` the table, at least 650px wide, becomes rows.
+  const compact = useMediaQuery(useTheme().breakpoints.down('md'), {noSsr: true});
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [requesterUserId, setRequesterUserId] = React.useState<string | null>(null);
@@ -61,7 +70,7 @@ export default function ListDeletionRequests() {
     setRowsPerPage(parseInt(searchParams.get('size') ?? '20', 10));
   }, [searchParams]);
 
-  const {data} = useDeletionRequests({
+  const {data, error} = useDeletionRequests({
     queryParams: {
       page: page + 1,
       size: rowsPerPage,
@@ -128,7 +137,10 @@ export default function ListDeletionRequests() {
   };
 
   const handleStatusFilter = (event: SelectChangeEvent<StatusFilterValue>) => {
-    const newValue = event.target.value;
+    setStatus(event.target.value);
+  };
+
+  const setStatus = (newValue: StatusFilterValue) => {
     if (newValue === 'ALL') {
       setSearchParams((params) => {
         params.delete('status');
@@ -146,58 +158,106 @@ export default function ListDeletionRequests() {
     setStatusFilter(newValue);
   };
 
+  const search = (
+    <TableTopBarAutocomplete
+      options={searchRows.map(
+        (row: DeletionRequestDetail) =>
+          row.id +
+          ';' +
+          principalName(row.requester, row.requester_service_principal) +
+          ';' +
+          targetKind(row) +
+          ' ' +
+          targetName(row) +
+          ';' +
+          (row.status ?? '') +
+          ';' +
+          (row.resolver_service_principal?.display_name ?? principalName(row.resolver, null)),
+      )}
+      onChange={handleSearchSubmit}
+      onInputChange={(event, newInputValue) => {
+        setSearchInput(newInputValue?.split(';')[0] ?? '');
+      }}
+      defaultValue={searchQuery}
+      renderOption={(props, option) => {
+        const [id, displayName, target, status, resolver] = option.split(';');
+        return (
+          <li {...props} key={id}>
+            <Grid
+              container
+              sx={{
+                alignItems: 'center',
+              }}>
+              <Grid>
+                <Box>
+                  {displayName} is requesting the deletion of the {target}
+                </Box>
+                <Typography
+                  variant="body2"
+                  sx={{
+                    color: 'text.secondary',
+                  }}>
+                  {status} {status == 'PENDING' || resolver == '' ? '' : 'by ' + resolver}
+                </Typography>
+              </Grid>
+            </Grid>
+          </li>
+        );
+      }}
+    />
+  );
+
+  if (compact) {
+    return (
+      <>
+        <ChangeTitle title="Deletion Requests" />
+        <Paper>
+          <TableTopBar title="Deletion Requests" search={search} />
+          <Box sx={{px: 2, pb: 1}}>
+            <StatusFilterChips value={statusFilter} onChange={setStatus} />
+          </Box>
+          <AccessRowList aria-label="deletion requests">
+            {rows.map((row: DeletionRequestDetail) => (
+              <AccessRow
+                key={row.id}
+                to={`/deletion-requests/${row.id}`}
+                tint={requestStatusTint(row.status)}
+                primary={targetName(row)}
+                badge={<RowStatus status={row.status} />}
+                secondary={
+                  <>
+                    {capitalize(targetKind(row))} ·{' '}
+                    <Deletable
+                      name={principalName(row.requester, row.requester_service_principal)}
+                      deleted={row.requester?.deleted_at != null}
+                    />{' '}
+                    ·{' '}
+                    <span title={row.created_at ?? undefined}>{dayjs(row.created_at).startOf('second').fromNow()}</span>
+                  </>
+                }
+              />
+            ))}
+          </AccessRowList>
+          <RowsFallback data={data} error={error} />
+          <RowsPagination
+            count={totalRows}
+            rowsPerPage={rowsPerPage}
+            page={page}
+            onPageChange={handleChangePage}
+            onRowsPerPageChange={handleChangeRowsPerPage}
+          />
+        </Paper>
+      </>
+    );
+  }
+
   return (
     <>
       <ChangeTitle title="Deletion Requests" />
       <TableContainer component={Paper}>
         <TableTopBar title="Deletion Requests">
           <StatusFilter value={statusFilter} onChange={handleStatusFilter} />
-          <TableTopBarAutocomplete
-            options={searchRows.map(
-              (row: DeletionRequestDetail) =>
-                row.id +
-                ';' +
-                principalName(row.requester, row.requester_service_principal) +
-                ';' +
-                targetKind(row) +
-                ' ' +
-                targetName(row) +
-                ';' +
-                (row.status ?? '') +
-                ';' +
-                (row.resolver_service_principal?.display_name ?? principalName(row.resolver, null)),
-            )}
-            onChange={handleSearchSubmit}
-            onInputChange={(event, newInputValue) => {
-              setSearchInput(newInputValue?.split(';')[0] ?? '');
-            }}
-            defaultValue={searchQuery}
-            renderOption={(props, option) => {
-              const [id, displayName, target, status, resolver] = option.split(';');
-              return (
-                <li {...props} key={id}>
-                  <Grid
-                    container
-                    sx={{
-                      alignItems: 'center',
-                    }}>
-                    <Grid>
-                      <Box>
-                        {displayName} is requesting the deletion of the {target}
-                      </Box>
-                      <Typography
-                        variant="body2"
-                        sx={{
-                          color: 'text.secondary',
-                        }}>
-                        {status} {status == 'PENDING' || resolver == '' ? '' : 'by ' + resolver}
-                      </Typography>
-                    </Grid>
-                  </Grid>
-                </li>
-              );
-            }}
-          />
+          {search}
         </TableTopBar>
         <Table sx={{minWidth: 650}} size="small" aria-label="deletion requests">
           <TableHead>
