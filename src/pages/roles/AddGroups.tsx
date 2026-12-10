@@ -4,9 +4,6 @@ import IsSameOrBefore from 'dayjs/plugin/isSameOrBefore';
 import {useNavigate} from 'react-router-dom';
 import Button from '@mui/material/Button';
 import Dialog from '@mui/material/Dialog';
-import DialogActions from '@mui/material/DialogActions';
-import DialogContent from '@mui/material/DialogContent';
-import DialogTitle from '@mui/material/DialogTitle';
 import GroupAddIcon from '@mui/icons-material/GroupAdd';
 import Alert from '@mui/material/Alert';
 import FormControl from '@mui/material/FormControl';
@@ -20,7 +17,6 @@ import ListItemText from '@mui/material/ListItemText';
 import IconButton from '@mui/material/IconButton';
 import InputLabel from '@mui/material/InputLabel';
 import DeleteIcon from '@mui/icons-material/Close';
-import CircularProgress from '@mui/material/CircularProgress';
 import Select from '@mui/material/Select';
 import MenuItem from '@mui/material/MenuItem';
 
@@ -43,6 +39,7 @@ import {minTagTimeGroups, requiredReasonGroups, ownerCantAddSelfGroups, requestE
 import {timeLimitLabel} from '../../constraints';
 import {useCurrentUser} from '../../authentication';
 import accessConfig from '../../config/accessConfig';
+import {AddDialogLayout, countOf} from '../../components/AddDialogLayout';
 
 dayjs.extend(IsSameOrBefore);
 
@@ -218,188 +215,213 @@ function AddGroupsDialog(props: AddGroupsDialogProps) {
 
   const addGroupsText = props.owner ? 'Owner Groups' : 'Member Groups';
 
+  const notices = (
+    <>
+      {!isAccessAdmin(currentUser) ? (
+        <Alert severity="info" sx={{my: 1}}>
+          You can only add groups that you own that do not have certain tag constraints from this dialog. To add this
+          role to groups you do not own or that have tags preventing you from directly adding the role to the group,
+          please create a role request.
+        </Alert>
+      ) : null}
+      <Typography
+        variant="subtitle1"
+        sx={{
+          color: 'text.accent',
+        }}>
+        {timeLimit
+          ? (props.owner ? 'Ownership of ' : 'Membership to ') +
+            'one or more selected groups is limited to ' +
+            timeLimitLabel(timeLimit) +
+            '.'
+          : null}
+      </Typography>
+    </>
+  );
+
+  const details = (
+    <>
+      <FormControl size="small" margin="normal" fullWidth>
+        <InputLabel>For how long?</InputLabel>
+        <Select
+          label="For how long?"
+          name="until"
+          value={until}
+          onChange={(event) => setUntil(event.target.value)}
+          required>
+          {labels.map((label) => {
+            return (
+              <MenuItem key={label.id} value={label.id}>
+                {label.label}
+              </MenuItem>
+            );
+          })}
+        </Select>
+      </FormControl>
+      {until == 'custom' ? (
+        <FormControl margin="normal" fullWidth required>
+          <DatePickerElement
+            label="Custom End Date"
+            name="customUntil"
+            shouldDisableDate={(date: Dayjs) => date.isSameOrBefore(dayjs(), 'day')}
+            maxDate={timeLimit ? dayjs().add(timeLimit, 'second') : undefined}
+            required
+          />
+        </FormControl>
+      ) : null}
+      <FormControl fullWidth sx={{margin: '2px 0'}}>
+        <TextFieldElement
+          label="Why? (provide a reason)"
+          name="reason"
+          multiline
+          rows={4}
+          required={requiredReason}
+          rules={{maxLength: 1024}}
+          parseError={(error) => {
+            if (error?.message != '') {
+              return error?.message ?? '';
+            }
+            if (error.type == 'maxLength') {
+              return 'Reason can be at most 1024 characters in length';
+            }
+            return '';
+          }}
+        />
+      </FormControl>
+    </>
+  );
+
+  const search = (
+    <FormControl fullWidth sx={{margin: '8px 0'}}>
+      <AutocompleteElement<(typeof autocompleteOptions)[number]>
+        label={'Search for ' + addGroupsText + ' to Add'}
+        name="group"
+        options={autocompleteOptions}
+        autocompleteProps={{
+          getOptionLabel: (option) => option.name,
+          isOptionEqualToValue: (option, value) => option.id == value?.id,
+          filterOptions: (options) =>
+            options.filter(
+              (option) =>
+                // A role cannot contain another role.
+                option.type != 'role_group' &&
+                // Externally managed groups have their membership managed outside Access,
+                // so the role can't be added to them — true even for admins.
+                option.is_managed == true &&
+                // Non-admins may only add the role to non-role groups they own; admins (null) to any.
+                (userOwnedNonRoleGroupIds == null || userOwnedNonRoleGroupIds.includes(option.id)) &&
+                // Don't offer groups already staged for addition.
+                !groups.map((group) => group.id).includes(option.id) &&
+                // Enforce the self-add tag constraint: a non-admin who is a member of the role
+                // can't add it to a group whose tags disallow self-add for this dimension
+                // (membership or ownership, per props.owner). Checked against the option's own
+                // tags, since the current user's ownership refs carry no tag data. Admins are exempt.
+                !(
+                  currUserRoleGroupMember &&
+                  !isAccessAdmin(currentUser) &&
+                  ownerCantAddSelfGroups([option], props.owner)
+                ),
+            ),
+          onInputChange: (event, newInputValue, reason) => {
+            if (reason != 'reset') {
+              setGroupSearchInput(newInputValue);
+            }
+          },
+          onChange: (event, value) => {
+            if (value != null) {
+              const allGroups = [value, ...groups];
+              setGroups(allGroups);
+              setGroupSearchInput('');
+              updateUntil(minTagTimeGroups(allGroups, props.owner));
+              setRequiredReason(requiredReasonGroups(allGroups, props.owner));
+            } else {
+              updateUntil(null);
+              setRequiredReason(false);
+            }
+          },
+          inputValue: groupSearchInput,
+          renderOption: (props, option) => {
+            return (
+              <li {...props}>
+                <Grid
+                  container
+                  sx={{
+                    alignItems: 'center',
+                  }}>
+                  <Grid>
+                    <Box>{option.name}</Box>
+                    <Typography
+                      variant="body2"
+                      sx={{
+                        color: 'text.secondary',
+                      }}>
+                      {GROUP_TYPE_ID_TO_LABELS[option.type]}
+                    </Typography>
+                  </Grid>
+                </Grid>
+              </li>
+            );
+          },
+        }}
+      />
+    </FormControl>
+  );
+
+  const picked = (
+    <FormControl fullWidth sx={{marginTop: '5px'}}>
+      <InputLabel shrink={groups.length > 0}>{addGroupsText} to Add</InputLabel>
+      <List
+        sx={{
+          overflow: 'auto',
+          minHeight: 300,
+          maxHeight: 600,
+          backgroundColor: (theme) =>
+            theme.palette.mode === 'light' ? theme.palette.grey[100] : theme.palette.grey[900],
+        }}
+        dense={true}>
+        {groups.map((group) => (
+          <React.Fragment key={group.id}>
+            <ListItem
+              sx={{py: 0}}
+              secondaryAction={
+                <IconButton edge="end" aria-label="delete" onClick={() => removeGroupFromList(group?.id ?? '')}>
+                  <DeleteIcon />
+                </IconButton>
+              }>
+              <ListItemText
+                primary={group?.name ?? ''}
+                secondary={GROUP_TYPE_ID_TO_LABELS[group?.type ?? 'okta_group']}
+              />
+            </ListItem>
+            <Divider />
+          </React.Fragment>
+        ))}
+      </List>
+    </FormControl>
+  );
+
   return (
     <Dialog open fullWidth onClose={() => props.setOpen(false)}>
       <FormContainer<AddGroupsForm> onSuccess={(formData) => submit(formData)}>
-        <DialogTitle>Add {addGroupsText}</DialogTitle>
-        <DialogContent>
-          {!isAccessAdmin(currentUser) ? (
-            <Alert severity="info" sx={{my: 1}}>
-              You can only add groups that you own that do not have certain tag constraints from this dialog. To add
-              this role to groups you do not own or that have tags preventing you from directly adding the role to the
-              group, please create a role request.
-            </Alert>
-          ) : null}
-          <Typography
-            variant="subtitle1"
-            sx={{
-              color: 'text.accent',
-            }}>
-            {timeLimit
-              ? (props.owner ? 'Ownership of ' : 'Membership to ') +
-                'one or more selected groups is limited to ' +
-                timeLimitLabel(timeLimit) +
-                '.'
-              : null}
-          </Typography>
-          {requestError != '' ? <Alert severity="error">{requestError}</Alert> : null}
-          <FormControl size="small" margin="normal" fullWidth>
-            <InputLabel>For how long?</InputLabel>
-            <Select
-              label="For how long?"
-              name="until"
-              value={until}
-              onChange={(event) => setUntil(event.target.value)}
-              required>
-              {labels.map((label) => {
-                return (
-                  <MenuItem key={label.id} value={label.id}>
-                    {label.label}
-                  </MenuItem>
-                );
-              })}
-            </Select>
-          </FormControl>
-          {until == 'custom' ? (
-            <FormControl margin="normal" fullWidth required>
-              <DatePickerElement
-                label="Custom End Date"
-                name="customUntil"
-                shouldDisableDate={(date: Dayjs) => date.isSameOrBefore(dayjs(), 'day')}
-                maxDate={timeLimit ? dayjs().add(timeLimit, 'second') : undefined}
-                required
-              />
-            </FormControl>
-          ) : null}
-          <FormControl fullWidth sx={{margin: '2px 0'}}>
-            <TextFieldElement
-              label="Why? (provide a reason)"
-              name="reason"
-              multiline
-              rows={4}
-              required={requiredReason}
-              rules={{maxLength: 1024}}
-              parseError={(error) => {
-                if (error?.message != '') {
-                  return error?.message ?? '';
-                }
-                if (error.type == 'maxLength') {
-                  return 'Reason can be at most 1024 characters in length';
-                }
-                return '';
-              }}
-            />
-          </FormControl>
-          <FormControl fullWidth sx={{margin: '8px 0'}}>
-            <AutocompleteElement<(typeof autocompleteOptions)[number]>
-              label={'Search for ' + addGroupsText + ' to Add'}
-              name="group"
-              options={autocompleteOptions}
-              autocompleteProps={{
-                getOptionLabel: (option) => option.name,
-                isOptionEqualToValue: (option, value) => option.id == value?.id,
-                filterOptions: (options) =>
-                  options.filter(
-                    (option) =>
-                      // A role cannot contain another role.
-                      option.type != 'role_group' &&
-                      // Externally managed groups have their membership managed outside Access,
-                      // so the role can't be added to them — true even for admins.
-                      option.is_managed == true &&
-                      // Non-admins may only add the role to non-role groups they own; admins (null) to any.
-                      (userOwnedNonRoleGroupIds == null || userOwnedNonRoleGroupIds.includes(option.id)) &&
-                      // Don't offer groups already staged for addition.
-                      !groups.map((group) => group.id).includes(option.id) &&
-                      // Enforce the self-add tag constraint: a non-admin who is a member of the role
-                      // can't add it to a group whose tags disallow self-add for this dimension
-                      // (membership or ownership, per props.owner). Checked against the option's own
-                      // tags, since the current user's ownership refs carry no tag data. Admins are exempt.
-                      !(
-                        currUserRoleGroupMember &&
-                        !isAccessAdmin(currentUser) &&
-                        ownerCantAddSelfGroups([option], props.owner)
-                      ),
-                  ),
-                onInputChange: (event, newInputValue, reason) => {
-                  if (reason != 'reset') {
-                    setGroupSearchInput(newInputValue);
-                  }
-                },
-                onChange: (event, value) => {
-                  if (value != null) {
-                    const allGroups = [value, ...groups];
-                    setGroups(allGroups);
-                    setGroupSearchInput('');
-                    updateUntil(minTagTimeGroups(allGroups, props.owner));
-                    setRequiredReason(requiredReasonGroups(allGroups, props.owner));
-                  } else {
-                    updateUntil(null);
-                    setRequiredReason(false);
-                  }
-                },
-                inputValue: groupSearchInput,
-                renderOption: (props, option) => {
-                  return (
-                    <li {...props}>
-                      <Grid
-                        container
-                        sx={{
-                          alignItems: 'center',
-                        }}>
-                        <Grid>
-                          <Box>{option.name}</Box>
-                          <Typography
-                            variant="body2"
-                            sx={{
-                              color: 'text.secondary',
-                            }}>
-                            {GROUP_TYPE_ID_TO_LABELS[option.type]}
-                          </Typography>
-                        </Grid>
-                      </Grid>
-                    </li>
-                  );
-                },
-              }}
-            />
-          </FormControl>
-          <FormControl fullWidth sx={{marginTop: '5px'}}>
-            <InputLabel shrink={groups.length > 0}>{addGroupsText} to Add</InputLabel>
-            <List
-              sx={{
-                overflow: 'auto',
-                minHeight: 300,
-                maxHeight: 600,
-                backgroundColor: (theme) =>
-                  theme.palette.mode === 'light' ? theme.palette.grey[100] : theme.palette.grey[900],
-              }}
-              dense={true}>
-              {groups.map((group) => (
-                <React.Fragment key={group.id}>
-                  <ListItem
-                    sx={{py: 0}}
-                    secondaryAction={
-                      <IconButton edge="end" aria-label="delete" onClick={() => removeGroupFromList(group?.id ?? '')}>
-                        <DeleteIcon />
-                      </IconButton>
-                    }>
-                    <ListItemText
-                      primary={group?.name ?? ''}
-                      secondary={GROUP_TYPE_ID_TO_LABELS[group?.type ?? 'okta_group']}
-                    />
-                  </ListItem>
-                  <Divider />
-                </React.Fragment>
-              ))}
-            </List>
-          </FormControl>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => props.setOpen(false)}>Cancel</Button>
-          <Button type="submit" disabled={submitting || groups.length == 0}>
-            {submitting ? <CircularProgress size={24} /> : 'Add'}
-          </Button>
-        </DialogActions>
+        <AddDialogLayout
+          title={<>Add {addGroupsText}</>}
+          notices={notices}
+          error={requestError}
+          details={details}
+          search={search}
+          picked={picked}
+          pickedItems={groups.map((group) => ({
+            id: group.id,
+            name: group.name,
+            primary: group.name,
+            secondary: GROUP_TYPE_ID_TO_LABELS[group.type ?? 'okta_group'],
+          }))}
+          onRemovePicked={removeGroupFromList}
+          pickedLabel={`${addGroupsText} to add`}
+          addLabel={`Add ${props.owner ? countOf(groups.length, 'owner group', 'owner groups') : countOf(groups.length, 'member group', 'member groups')}`}
+          onCancel={() => props.setOpen(false)}
+          submitting={submitting}
+        />
       </FormContainer>
     </Dialog>
   );

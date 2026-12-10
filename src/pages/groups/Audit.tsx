@@ -32,6 +32,26 @@ import Ending from '../../components/Ending';
 import TablePaginationActions from '../../components/actions/TablePaginationActions';
 import TableTopBar, {renderUserOption, TableTopBarAutocomplete} from '../../components/TableTopBar';
 import {useSearchInput} from '../../useSearchInput';
+import useMediaQuery from '@mui/material/useMediaQuery';
+import {useTheme} from '@mui/material/styles';
+import Stack from '@mui/material/Stack';
+import Typography from '@mui/material/Typography';
+import {AccessRow, AccessRowList} from '../../components/rows/AccessRow';
+import {
+  AuditActor,
+  AuditDetails,
+  AuditSort,
+  AuditSummary,
+  ViewAccessRequest,
+  auditDate,
+  auditSpan,
+  auditTint,
+  hasEnded,
+} from '../../components/rows/AuditRows';
+import {OpenPageLink} from '../../components/rows/DetailRows';
+import {RowsPagination} from '../../components/rows/RowsPagination';
+import {AccessPathChip, Deletable, RowBadge} from '../../components/rows/RowChips';
+import PersonIcon from '@mui/icons-material/Person';
 
 type OrderBy = 'moniker' | 'created_at' | 'ended_at';
 type OrderDirection = 'asc' | 'desc';
@@ -87,6 +107,9 @@ export default function AuditGroup() {
   const {data: searchData} = useUsers({
     queryParams: {page: 1, size: 10, q: searchInput},
   });
+
+  // Below `md` the audit is tinted rows that expand, in place of a table about 1,100px wide.
+  const compact = useMediaQuery(useTheme().breakpoints.down('md'), {noSsr: true});
 
   if (isError) {
     return <NotFound />;
@@ -183,6 +206,126 @@ export default function AuditGroup() {
     setFilterOwner(newValue);
   };
 
+  const handleSortSelect = (property: OrderBy, direction: OrderDirection) => {
+    setSearchParams((params) => {
+      params.set('order_by', property);
+      params.set('order_desc', direction == 'desc' ? 'true' : 'false');
+      return params;
+    });
+    setOrderDirection(direction);
+    setOrderBy(property);
+  };
+
+  const filters = (
+    <>
+      <ToggleButtonGroup size="small" exclusive value={filterOwner} onChange={handleOwnerOrMember}>
+        <ToggleButton value={false}>Member</ToggleButton>
+        <ToggleButton value={true}>Owner</ToggleButton>
+      </ToggleButtonGroup>
+      <ToggleButtonGroup size="small" exclusive value={filterActive} onChange={handleActiveOrInactive}>
+        <ToggleButton value={true}>Active</ToggleButton>
+        <ToggleButton value={false}>Inactive</ToggleButton>
+      </ToggleButtonGroup>
+    </>
+  );
+
+  const search = (
+    <TableTopBarAutocomplete
+      options={searchRows.map((row: OktaUserSummary) => displayUserName(row) + ';' + row.email.toLowerCase())}
+      onChange={handleSearchSubmit}
+      onInputChange={(event, newInputValue) => {
+        setSearchInput(newInputValue?.split(';')[0] ?? '');
+      }}
+      defaultValue={searchQuery}
+      renderOption={renderUserOption}
+    />
+  );
+
+  if (compact) {
+    return (
+      <>
+        <ChangeTitle title={`${group.name} Audit`} />
+        <Paper>
+          <TableTopBar
+            title={`Group Audit: ${group.name}`}
+            link={group.deleted_at != null ? `/groups/${group.id}` : `/groups/${group.name}`}
+            search={search}>
+            {filters}
+            <AuditSort
+              orderBy={orderBy}
+              orderDirection={orderDirection}
+              // The API orders a group's audit by email, not by the name the rows show.
+              nameLabel="Email"
+              onChange={handleSortSelect}
+            />
+          </TableTopBar>
+          <AccessRowList aria-label="audit">
+            {rows.map((row) => (
+              <AccessRow
+                key={row.id}
+                tint={auditTint(row.ended_at)}
+                primary={<Deletable name={displayUserName(row.user)} deleted={row.user?.deleted_at != null} />}
+                badge={<RowBadge label={row.is_owner ? 'Owner' : 'Member'} />}
+                secondary={
+                  <>
+                    <AccessPathChip roleName={row.role_group_mapping?.role_group?.name} />
+                    <span>· {auditSpan(row.created_at, row.ended_at)}</span>
+                  </>
+                }>
+                <AuditSummary>
+                  Added as {row.is_owner ? 'an owner' : 'a member'} of <b>{group.name}</b>
+                  {row.role_group_mapping == null ? (
+                    ', directly'
+                  ) : (
+                    <>
+                      {' '}
+                      through <b>{row.role_group_mapping.role_group?.name}</b>
+                    </>
+                  )}
+                  {hasEnded(row.ended_at) ? '; this access has ended.' : '.'}
+                </AuditSummary>
+                <AuditDetails
+                  details={[
+                    ['Email', row.user?.email.toLowerCase()],
+                    ['Started', auditDate(row.created_at, 'Unknown')],
+                    ['Added by', <AuditActor key="added" actor={row.created_actor} />],
+                    ['Ending', auditDate(row.ended_at)],
+                    ['Removed by', hasEnded(row.ended_at) ? <AuditActor key="removed" actor={row.ended_actor} /> : '—'],
+                    ['Justification', row.created_reason || '—'],
+                  ]}
+                />
+                <Stack direction="row" useFlexGap sx={{gap: 1, flexWrap: 'wrap'}}>
+                  {row.access_request != null && <ViewAccessRequest id={row.access_request.id} />}
+                </Stack>
+                <OpenPageLink
+                  to={
+                    row.user?.deleted_at != null
+                      ? `/users/${row.user?.id ?? ''}`
+                      : `/users/${(row.user?.email ?? '').toLowerCase()}`
+                  }
+                  icon={<PersonIcon />}>
+                  Open {displayUserName(row.user)}&apos;s profile
+                </OpenPageLink>
+              </AccessRow>
+            ))}
+          </AccessRowList>
+          {rows.length === 0 && (
+            <Typography variant="body2" sx={{color: 'text.secondary', px: 2, py: 1.5}}>
+              None
+            </Typography>
+          )}
+          <RowsPagination
+            count={totalRows}
+            rowsPerPage={rowsPerPage}
+            page={page}
+            onPageChange={handleChangePage}
+            onRowsPerPageChange={handleChangeRowsPerPage}
+          />
+        </Paper>
+      </>
+    );
+  }
+
   return (
     <>
       <ChangeTitle title={`${group.name} Audit`} />
@@ -190,23 +333,8 @@ export default function AuditGroup() {
         <TableTopBar
           title={`Group Audit: ${group.name}`}
           link={group.deleted_at != null ? `/groups/${group.id}` : `/groups/${group.name}`}>
-          <ToggleButtonGroup size="small" exclusive value={filterOwner} onChange={handleOwnerOrMember}>
-            <ToggleButton value={false}>Member</ToggleButton>
-            <ToggleButton value={true}>Owner</ToggleButton>
-          </ToggleButtonGroup>
-          <ToggleButtonGroup size="small" exclusive value={filterActive} onChange={handleActiveOrInactive}>
-            <ToggleButton value={true}>Active</ToggleButton>
-            <ToggleButton value={false}>Inactive</ToggleButton>
-          </ToggleButtonGroup>
-          <TableTopBarAutocomplete
-            options={searchRows.map((row: OktaUserSummary) => displayUserName(row) + ';' + row.email.toLowerCase())}
-            onChange={handleSearchSubmit}
-            onInputChange={(event, newInputValue) => {
-              setSearchInput(newInputValue?.split(';')[0] ?? '');
-            }}
-            defaultValue={searchQuery}
-            renderOption={renderUserOption}
-          />
+          {filters}
+          {search}
         </TableTopBar>
         <Table sx={{minWidth: 650}} size="small" aria-label="groups">
           <TableHead>

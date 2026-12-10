@@ -1,5 +1,4 @@
 import {Grid, Paper, Typography, Box, Chip, Stack, Divider} from '@mui/material';
-import ActionTooltip from '../../../components/ActionTooltip';
 import CreateUpdateApp from '../CreateUpdate';
 import DeleteApp from '../Delete';
 import {AppDetail, OktaUserDetail} from '../../../api/apiSchemas';
@@ -9,6 +8,7 @@ import React from 'react';
 import TagIcon from '@mui/icons-material/LocalOffer';
 import {isAccessAdmin, isAppOwnerGroupOwner} from '../../../authorization';
 import MarkdownDescription from '../../../components/MarkdownDescription';
+import {HeaderActionBar} from '../../../components/HeaderActions';
 
 interface AppsHeaderProps {
   app: AppDetail;
@@ -68,18 +68,10 @@ export const AppsHeader: React.FC<AppsHeaderProps> = React.memo(({app, currentUs
           {hasActions && (
             <>
               <Divider />
-              <Stack
-                direction="row"
-                sx={{
-                  justifyContent: 'center',
-                }}>
-                <ActionTooltip title="Edit">
-                  <CreateUpdateApp currentUser={currentUser} app={app} />
-                </ActionTooltip>
-                <ActionTooltip title="Delete">
-                  <DeleteApp currentUser={currentUser} app={app} />
-                </ActionTooltip>
-              </Stack>
+              <HeaderActionBar>
+                <CreateUpdateApp currentUser={currentUser} app={app} />
+                <DeleteApp currentUser={currentUser} app={app} />
+              </HeaderActionBar>
             </>
           )}
         </Stack>

@@ -1,5 +1,4 @@
 import React from 'react';
-import ActionTooltip from '../../components/ActionTooltip';
 
 import {Link as RouterLink, useNavigate, useParams} from 'react-router-dom';
 
@@ -8,7 +7,6 @@ import Chip from '@mui/material/Chip';
 import Container from '@mui/material/Container';
 import Divider from '@mui/material/Divider';
 import Grid from '@mui/material/Grid';
-import IconButton from '@mui/material/IconButton';
 import Link from '@mui/material/Link';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
@@ -20,10 +18,13 @@ import TableFooter from '@mui/material/TableFooter';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
+import useMediaQuery from '@mui/material/useMediaQuery';
+import {useTheme} from '@mui/material/styles';
 
 import DeleteIcon from '@mui/icons-material/Close';
 import Disabled from '@mui/icons-material/PauseCircle';
 import Enabled from '@mui/icons-material/TaskAlt';
+import TagIcon from '@mui/icons-material/LocalOffer';
 
 import {useTagById, useGroupByIdPut, useAppByIdPut, GroupByIdPutRequestBody} from '../../api/apiComponents';
 import {
@@ -46,7 +47,11 @@ import NotFound from '../NotFound';
 import Loading from '../../components/Loading';
 import DeleteTag from './Delete';
 import {EmptyListEntry} from '../../components/EmptyListEntry';
+import {ConfirmIconButton} from '../../components/rows/InlineConfirm';
 import MarkdownDescription from '../../components/MarkdownDescription';
+import {HeaderActionBar} from '../../components/HeaderActions';
+import {RowSection} from '../../components/rows/DetailRows';
+import {TagConstraintRows, TaggedAppRows, TaggedGroupRows} from './TagRows';
 import TagConstraintList from './TagConstraintList';
 import {NO_CONSTRAINTS_NOTE, SCOPE_LABELS, byConstraintOrder, isConstraintInForce} from '../../constraintCopy';
 
@@ -68,6 +73,9 @@ export default function ReadTag() {
     onSuccess: () => navigate(0),
   });
 
+  // Below `md` the constraints, apps and groups are rows rather than tables at least 650px wide.
+  const compact = useMediaQuery(useTheme().breakpoints.down('md'), {noSsr: true});
+
   if (isError) {
     return <NotFound />;
   }
@@ -78,6 +86,7 @@ export default function ReadTag() {
 
   const tag = data ?? ({} as TagDetail);
 
+  // Resolves once the change saves, which reloads the page. The confirm that asked shows why if it fails.
   const removeTagFromApp = (appToRemove: AppDetail, tagId: string) => {
     const app: UpdateAppBody = {
       name: appToRemove.name,
@@ -85,12 +94,13 @@ export default function ReadTag() {
       tags_to_remove: [tagId],
     };
 
-    updateApp.mutate({
+    return updateApp.mutateAsync({
       body: app,
       pathParams: {appId: appToRemove?.id ?? ''},
     });
   };
 
+  // Resolves once the change saves, which reloads the page. The confirm that asked shows why if it fails.
   const removeTagFromGroup = (groupToRemove: GroupDetail, tagId: string) => {
     const group = {
       name: groupToRemove.name,
@@ -111,7 +121,7 @@ export default function ReadTag() {
       }
     }
 
-    updateGroup.mutate({
+    return updateGroup.mutateAsync({
       body: group,
       pathParams: {groupId: groupToRemove?.id ?? ''},
     });
@@ -137,293 +147,380 @@ export default function ReadTag() {
     <React.Fragment>
       <ChangeTitle title={`${tag.name} Tag`} />
       <Container maxWidth="lg" sx={{my: 4}}>
-        <Grid container spacing={3}>
-          <Grid size={12}>
+        {compact ? (
+          <Stack sx={{gap: 2}}>
             <Paper sx={{p: 2}}>
-              <Stack
-                direction="column"
-                sx={{
-                  gap: 2,
-                }}>
-                <Stack
-                  direction="column"
-                  sx={{
-                    alignItems: 'center',
-                    gap: 1,
-                    wordBreak: 'break-word',
-                  }}>
-                  <Typography
-                    variant="h3"
-                    sx={{
-                      textAlign: 'center',
-                    }}>
+              <Stack sx={{gap: 1}}>
+                <Stack direction="row" useFlexGap sx={{gap: 1, alignItems: 'center', flexWrap: 'wrap'}}>
+                  <TagIcon sx={{color: 'text.accent'}} />
+                  <Typography variant="h5" component="h1" sx={{fontWeight: 500, overflowWrap: 'anywhere'}}>
                     {tag.name}
                   </Typography>
-                  <MarkdownDescription description={tag.description} />
                   {tag.enabled ? (
-                    <Box>
-                      <Chip color="primary" icon={<Enabled />} label="Enabled" sx={{marginTop: '10px'}} />
-                    </Box>
+                    <Chip color="primary" size="small" icon={<Enabled />} label="Enabled" />
                   ) : (
-                    <Box>
-                      <Chip
-                        icon={<Disabled />}
-                        label="Disabled"
-                        sx={{
-                          marginTop: '10px',
-                          bgcolor: (theme) => theme.palette.action.disabledBackground,
-                        }}
-                      />
-                    </Box>
+                    <Chip
+                      size="small"
+                      icon={<Disabled />}
+                      label="Disabled"
+                      sx={{bgcolor: (theme) => theme.palette.action.disabledBackground}}
+                    />
                   )}
                 </Stack>
-                {hasActions && (
-                  <>
-                    <Divider />
-                    <Stack
-                      direction="row"
-                      sx={{
-                        justifyContent: 'center',
-                      }}>
-                      <ActionTooltip title="Edit">
-                        <CreateUpdateTag currentUser={currentUser} tag={tag} />
-                      </ActionTooltip>
-                      <ActionTooltip title="Delete">
-                        <DeleteTag currentUser={currentUser} tag={tag} />
-                      </ActionTooltip>
-                    </Stack>
-                  </>
-                )}
+                <MarkdownDescription description={tag.description} sx={{mx: 0, px: 0}} />
               </Stack>
+              {hasActions && (
+                <>
+                  <Divider sx={{mt: 2, mx: -2}} />
+                  <HeaderActionBar>
+                    <CreateUpdateTag currentUser={currentUser} tag={tag} />
+                    <DeleteTag currentUser={currentUser} tag={tag} />
+                  </HeaderActionBar>
+                </>
+              )}
             </Paper>
-          </Grid>
-          <Grid size={12}>
-            <Paper sx={{p: 2}}>
-              <Stack
-                direction="row"
-                spacing={1}
-                sx={{
-                  alignItems: 'center',
-                }}>
-                <Typography
-                  variant="h6"
-                  sx={{
-                    color: 'text.accent',
-                  }}>
-                  Constraints
-                </Typography>
-                {constraintsInForce.length > 0 && (
+            <RowSection
+              title="Constraints"
+              description={
+                constraintsInForce.length === 0 ? (
+                  NO_CONSTRAINTS_NOTE
+                ) : (
                   <Chip
                     size="small"
                     label={'Scope: ' + (propagateToRoles ? SCOPE_LABELS.roles : SCOPE_LABELS.groupsOnly)}
                     color={propagateToRoles ? 'primary' : 'default'}
+                    sx={{height: 'auto', py: 0.25, '& .MuiChip-label': {whiteSpace: 'normal'}}}
                   />
-                )}
-              </Stack>
-              {constraintsInForce.length === 0 ? (
-                // A tag that constrains nothing gets the sentence alone. A list whose
-                // only entry explains that it has no entries is worse than no list.
-                <Typography variant="body2" sx={{marginTop: '4px'}}>
-                  {NO_CONSTRAINTS_NOTE}
-                </Typography>
-              ) : (
-                <TagConstraintList
+                )
+              }>
+              {constraintsInForce.length > 0 && (
+                <TagConstraintRows
                   constraintKeys={constraintsInForce}
                   constraints={tag.constraints!}
                   propagateToRoles={propagateToRoles}
                 />
               )}
-            </Paper>
-          </Grid>
-          <Grid size={12}>
-            <TableContainer component={Paper}>
-              <Table sx={{minWidth: 650}} size="small" aria-label="apps with tag">
-                <TableHead>
-                  <TableRow>
-                    <TableCell colSpan={2}>
-                      <Stack direction="row" spacing={1} sx={{display: 'flex', alignItems: 'center'}}>
-                        <Typography
-                          variant="h6"
+            </RowSection>
+            <RowSection
+              title="Apps with Tag"
+              count={tag.active_app_tags?.length ?? 0}
+              actions={<AddApps currentUser={currentUser} tag={tag} />}>
+              <TaggedAppRows
+                tag={tag}
+                items={tag.active_app_tags ?? []}
+                canRemove={isAccessAdmin(currentUser)}
+                onRemove={(tagMap) => removeTagFromApp(tagMap.active_app!, tag.id)}
+              />
+            </RowSection>
+            <RowSection
+              title="Groups with Tag"
+              count={tag.active_group_tags?.length ?? 0}
+              actions={<AddGroups currentUser={currentUser} tag={tag} />}>
+              <TaggedGroupRows
+                tag={tag}
+                items={tag.active_group_tags ?? []}
+                canRemove={isAccessAdmin(currentUser)}
+                onRemove={(tagMap) => removeTagFromGroup(tagMap.active_group! as unknown as GroupDetail, tag.id)}
+              />
+            </RowSection>
+          </Stack>
+        ) : (
+          <Grid container spacing={3}>
+            <Grid size={12}>
+              <Paper sx={{p: 2}}>
+                <Stack
+                  direction="column"
+                  sx={{
+                    gap: 2,
+                  }}>
+                  <Stack
+                    direction="column"
+                    sx={{
+                      alignItems: 'center',
+                      gap: 1,
+                      wordBreak: 'break-word',
+                    }}>
+                    <Typography
+                      variant="h3"
+                      sx={{
+                        textAlign: 'center',
+                      }}>
+                      {tag.name}
+                    </Typography>
+                    <MarkdownDescription description={tag.description} />
+                    {tag.enabled ? (
+                      <Box>
+                        <Chip color="primary" icon={<Enabled />} label="Enabled" sx={{marginTop: '10px'}} />
+                      </Box>
+                    ) : (
+                      <Box>
+                        <Chip
+                          icon={<Disabled />}
+                          label="Disabled"
                           sx={{
-                            color: 'text.accent',
-                          }}>
-                          Apps with Tag
-                        </Typography>
-                      </Stack>
-                    </TableCell>
-                    <TableCell align="right">
-                      <Stack
-                        direction="row"
-                        spacing={1}
-                        sx={{
-                          justifyContent: 'flex-end',
-                        }}>
-                        <AddApps currentUser={currentUser} tag={tag} />
-                      </Stack>
-                    </TableCell>
-                  </TableRow>
-                  <TableRow>
-                    <TableCell>Name</TableCell>
-                    <TableCell colSpan={2}>
-                      <Grid container>
-                        <Grid size={12}>
-                          <Box
-                            sx={{
-                              display: 'flex',
-                              justifyContent: 'flex-end',
-                              alignItems: 'right',
-                            }}>
-                            <Divider sx={{mx: 2}} orientation="vertical" flexItem />
-                            Total: {tag.active_app_tags ? tag.active_app_tags.length : 0}
-                          </Box>
-                        </Grid>
-                      </Grid>
-                    </TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {tag.active_app_tags && tag.active_app_tags.length > 0 ? (
-                    tag.active_app_tags.map((tagMap: AppTagMapDetail) => (
-                      <TableRow key={'taggedapps' + tagMap.active_app?.id}>
-                        <TableCell colSpan={2}>
-                          <Link
-                            to={`/apps/${tagMap.active_app?.name}`}
-                            sx={{
-                              textDecoration: 'none',
-                              color: 'inherit',
-                            }}
-                            component={RouterLink}>
-                            {tagMap.active_app?.name}
-                          </Link>
-                        </TableCell>
-                        <TableCell align="right">
-                          {isAccessAdmin(currentUser) ? (
-                            <IconButton size="small" onClick={() => removeTagFromApp(tagMap.active_app!, tag.id)}>
-                              <DeleteIcon />
-                            </IconButton>
-                          ) : null}
-                        </TableCell>
-                      </TableRow>
-                    ))
-                  ) : (
-                    <EmptyListEntry cellProps={{colSpan: 3}} />
+                            marginTop: '10px',
+                            bgcolor: (theme) => theme.palette.action.disabledBackground,
+                          }}
+                        />
+                      </Box>
+                    )}
+                  </Stack>
+                  {hasActions && (
+                    <>
+                      <Divider />
+                      <HeaderActionBar>
+                        <CreateUpdateTag currentUser={currentUser} tag={tag} />
+                        <DeleteTag currentUser={currentUser} tag={tag} />
+                      </HeaderActionBar>
+                    </>
                   )}
-                </TableBody>
-                <TableFooter>
-                  <TableRow />
-                </TableFooter>
-              </Table>
-            </TableContainer>
-          </Grid>
-          <Grid size={12}>
-            <TableContainer component={Paper}>
-              <Table sx={{minWidth: 650}} size="small" aria-label="group owners">
-                <TableHead>
-                  <TableRow>
-                    <TableCell colSpan={3}>
-                      <Stack direction="row" spacing={1} sx={{display: 'flex', alignItems: 'center'}}>
-                        <Typography
-                          variant="h6"
+                </Stack>
+              </Paper>
+            </Grid>
+            <Grid size={12}>
+              <Paper sx={{p: 2}}>
+                <Stack
+                  direction="row"
+                  spacing={1}
+                  useFlexGap
+                  sx={{
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                  }}>
+                  <Typography
+                    variant="h6"
+                    sx={{
+                      color: 'text.accent',
+                    }}>
+                    Constraints
+                  </Typography>
+                  {constraintsInForce.length > 0 && (
+                    <Chip
+                      size="small"
+                      label={'Scope: ' + (propagateToRoles ? SCOPE_LABELS.roles : SCOPE_LABELS.groupsOnly)}
+                      color={propagateToRoles ? 'primary' : 'default'}
+                    />
+                  )}
+                </Stack>
+                {constraintsInForce.length === 0 ? (
+                  // A tag that constrains nothing gets the sentence alone. A list whose
+                  // only entry explains that it has no entries is worse than no list.
+                  <Typography variant="body2" sx={{marginTop: '4px'}}>
+                    {NO_CONSTRAINTS_NOTE}
+                  </Typography>
+                ) : (
+                  <TagConstraintList
+                    constraintKeys={constraintsInForce}
+                    constraints={tag.constraints!}
+                    propagateToRoles={propagateToRoles}
+                  />
+                )}
+              </Paper>
+            </Grid>
+            <Grid size={12}>
+              <TableContainer component={Paper}>
+                <Table sx={{minWidth: 650}} size="small" aria-label="apps with tag">
+                  <TableHead>
+                    <TableRow>
+                      <TableCell colSpan={2}>
+                        <Stack direction="row" spacing={1} sx={{display: 'flex', alignItems: 'center'}}>
+                          <Typography
+                            variant="h6"
+                            sx={{
+                              color: 'text.accent',
+                            }}>
+                            Apps with Tag
+                          </Typography>
+                        </Stack>
+                      </TableCell>
+                      <TableCell align="right">
+                        <Stack
+                          direction="row"
+                          spacing={1}
                           sx={{
-                            color: 'text.accent',
+                            justifyContent: 'flex-end',
                           }}>
-                          Groups with Tag
-                        </Typography>
-                      </Stack>
-                    </TableCell>
-                    <TableCell align="right">
-                      <Stack
-                        direction="row"
-                        spacing={1}
-                        sx={{
-                          justifyContent: 'flex-end',
-                        }}>
-                        <AddGroups currentUser={currentUser} tag={tag} />
-                      </Stack>
-                    </TableCell>
-                  </TableRow>
-                  <TableRow>
-                    <TableCell>Name</TableCell>
-                    <TableCell>Group Type</TableCell>
-                    <TableCell colSpan={2}>
-                      <Grid container>
-                        <Grid size={3}>Direct or via App</Grid>
-                        <Grid size={9}>
-                          <Box
-                            sx={{
-                              display: 'flex',
-                              justifyContent: 'flex-end',
-                              alignItems: 'right',
-                            }}>
-                            <Divider sx={{mx: 2}} orientation="vertical" flexItem />
-                            Total: {tag.active_group_tags ? tag.active_group_tags.length : 0}
-                          </Box>
+                          <AddApps currentUser={currentUser} tag={tag} />
+                        </Stack>
+                      </TableCell>
+                    </TableRow>
+                    <TableRow>
+                      <TableCell>Name</TableCell>
+                      <TableCell colSpan={2}>
+                        <Grid container>
+                          <Grid size={12}>
+                            <Box
+                              sx={{
+                                display: 'flex',
+                                justifyContent: 'flex-end',
+                                alignItems: 'right',
+                              }}>
+                              <Divider sx={{mx: 2}} orientation="vertical" flexItem />
+                              Total: {tag.active_app_tags ? tag.active_app_tags.length : 0}
+                            </Box>
+                          </Grid>
                         </Grid>
-                      </Grid>
-                    </TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {tag.active_group_tags && tag.active_group_tags.length > 0 ? (
-                    tag.active_group_tags.map((tagMap: OktaGroupTagMapDetail) => (
-                      <TableRow
-                        key={
-                          'taggedgroups' + tagMap.active_group?.id + (tagMap.active_app_tag_mapping ? 'app' : 'direct')
-                        }>
-                        <TableCell>
-                          <Link
-                            to={`/groups/${tagMap.active_group?.name}`}
+                      </TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {tag.active_app_tags && tag.active_app_tags.length > 0 ? (
+                      tag.active_app_tags.map((tagMap: AppTagMapDetail) => (
+                        <TableRow key={'taggedapps' + tagMap.active_app?.id}>
+                          <TableCell colSpan={2}>
+                            <Link
+                              to={`/apps/${tagMap.active_app?.name}`}
+                              sx={{
+                                textDecoration: 'none',
+                                color: 'inherit',
+                              }}
+                              component={RouterLink}>
+                              {tagMap.active_app?.name}
+                            </Link>
+                          </TableCell>
+                          <TableCell align="right">
+                            {isAccessAdmin(currentUser) ? (
+                              <ConfirmIconButton
+                                aria-label="remove tag"
+                                message={
+                                  <>
+                                    Remove tag <b>{tag.name}</b> from <b>{tagMap.active_app?.name}</b>?
+                                  </>
+                                }
+                                onConfirm={() => removeTagFromApp(tagMap.active_app!, tag.id)}>
+                                <DeleteIcon />
+                              </ConfirmIconButton>
+                            ) : null}
+                          </TableCell>
+                        </TableRow>
+                      ))
+                    ) : (
+                      <EmptyListEntry cellProps={{colSpan: 3}} />
+                    )}
+                  </TableBody>
+                  <TableFooter>
+                    <TableRow />
+                  </TableFooter>
+                </Table>
+              </TableContainer>
+            </Grid>
+            <Grid size={12}>
+              <TableContainer component={Paper}>
+                <Table sx={{minWidth: 650}} size="small" aria-label="group owners">
+                  <TableHead>
+                    <TableRow>
+                      <TableCell colSpan={3}>
+                        <Stack direction="row" spacing={1} sx={{display: 'flex', alignItems: 'center'}}>
+                          <Typography
+                            variant="h6"
                             sx={{
-                              textDecoration: 'none',
-                              color: 'inherit',
-                            }}
-                            component={RouterLink}>
-                            {tagMap.active_group?.name}
-                          </Link>
-                        </TableCell>
-                        <TableCell>
-                          {tagMap.active_group?.type == 'role_group'
-                            ? 'Role Group'
-                            : tagMap.active_group?.type == 'app_group'
-                              ? 'App Group'
-                              : 'Group'}
-                        </TableCell>
-                        <TableCell>
-                          {tagMap.active_app_tag_mapping ? (
-                            <Chip
-                              key={'group' + tagMap.active_group?.id}
-                              label={(tagMap.active_group as AppGroupDetail).app?.name}
-                              color="primary"
-                              variant="outlined"
-                            />
-                          ) : (
-                            <Chip key={'group' + tagMap.active_group?.id} label="Direct" color="primary" />
-                          )}
-                        </TableCell>
-                        <TableCell align="right">
-                          {isAccessAdmin(currentUser) && !tagMap.active_app_tag_mapping ? (
-                            <IconButton
-                              size="small"
-                              onClick={() =>
-                                removeTagFromGroup(tagMap.active_group! as unknown as GroupDetail, tag.id)
-                              }>
-                              <DeleteIcon />
-                            </IconButton>
-                          ) : null}
-                        </TableCell>
-                      </TableRow>
-                    ))
-                  ) : (
-                    <EmptyListEntry cellProps={{colSpan: 4}} />
-                  )}
-                </TableBody>
-                <TableFooter>
-                  <TableRow />
-                </TableFooter>
-              </Table>
-            </TableContainer>
+                              color: 'text.accent',
+                            }}>
+                            Groups with Tag
+                          </Typography>
+                        </Stack>
+                      </TableCell>
+                      <TableCell align="right">
+                        <Stack
+                          direction="row"
+                          spacing={1}
+                          sx={{
+                            justifyContent: 'flex-end',
+                          }}>
+                          <AddGroups currentUser={currentUser} tag={tag} />
+                        </Stack>
+                      </TableCell>
+                    </TableRow>
+                    <TableRow>
+                      <TableCell>Name</TableCell>
+                      <TableCell>Group Type</TableCell>
+                      <TableCell colSpan={2}>
+                        <Grid container>
+                          <Grid size={3}>Direct or via App</Grid>
+                          <Grid size={9}>
+                            <Box
+                              sx={{
+                                display: 'flex',
+                                justifyContent: 'flex-end',
+                                alignItems: 'right',
+                              }}>
+                              <Divider sx={{mx: 2}} orientation="vertical" flexItem />
+                              Total: {tag.active_group_tags ? tag.active_group_tags.length : 0}
+                            </Box>
+                          </Grid>
+                        </Grid>
+                      </TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {tag.active_group_tags && tag.active_group_tags.length > 0 ? (
+                      tag.active_group_tags.map((tagMap: OktaGroupTagMapDetail) => (
+                        <TableRow
+                          key={
+                            'taggedgroups' +
+                            tagMap.active_group?.id +
+                            (tagMap.active_app_tag_mapping ? 'app' : 'direct')
+                          }>
+                          <TableCell>
+                            <Link
+                              to={`/groups/${tagMap.active_group?.name}`}
+                              sx={{
+                                textDecoration: 'none',
+                                color: 'inherit',
+                              }}
+                              component={RouterLink}>
+                              {tagMap.active_group?.name}
+                            </Link>
+                          </TableCell>
+                          <TableCell>
+                            {tagMap.active_group?.type == 'role_group'
+                              ? 'Role Group'
+                              : tagMap.active_group?.type == 'app_group'
+                                ? 'App Group'
+                                : 'Group'}
+                          </TableCell>
+                          <TableCell>
+                            {tagMap.active_app_tag_mapping ? (
+                              <Chip
+                                key={'group' + tagMap.active_group?.id}
+                                label={(tagMap.active_group as AppGroupDetail).app?.name}
+                                color="primary"
+                                variant="outlined"
+                              />
+                            ) : (
+                              <Chip key={'group' + tagMap.active_group?.id} label="Direct" color="primary" />
+                            )}
+                          </TableCell>
+                          <TableCell align="right">
+                            {isAccessAdmin(currentUser) && !tagMap.active_app_tag_mapping ? (
+                              <ConfirmIconButton
+                                aria-label="remove tag"
+                                message={
+                                  <>
+                                    Remove tag <b>{tag.name}</b> from <b>{tagMap.active_group?.name}</b>?
+                                  </>
+                                }
+                                onConfirm={() =>
+                                  removeTagFromGroup(tagMap.active_group! as unknown as GroupDetail, tag.id)
+                                }>
+                                <DeleteIcon />
+                              </ConfirmIconButton>
+                            ) : null}
+                          </TableCell>
+                        </TableRow>
+                      ))
+                    ) : (
+                      <EmptyListEntry cellProps={{colSpan: 4}} />
+                    )}
+                  </TableBody>
+                  <TableFooter>
+                    <TableRow />
+                  </TableFooter>
+                </Table>
+              </TableContainer>
+            </Grid>
           </Grid>
-        </Grid>
+        )}
       </Container>
     </React.Fragment>
   );
