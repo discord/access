@@ -296,10 +296,12 @@ function CreateRequestContainer(props: CreateRequestContainerProps) {
   const noOwners = ownerUsers.length === 0 && ownerRoles.length === 0;
   const namesMembers = memberUsers.length > 0 || memberRoles.length > 0;
   const requesterNamedOwner = ownerUsers.some((u) => u.id === props.currentUser.id);
-  // Owners other than the requester need a justification, as members do, when the tags require one.
   const namesOtherOwners = ownerRoles.length > 0 || ownerUsers.some((u) => u.id !== props.currentUser.id);
+  // The requester owning the group alone needs no justification. Once anyone else is named, every
+  // owner grant needs one when the tags require it, the requester's default ownership included.
   const accessReasonRequired =
-    (namesOtherOwners && constraints.isReasonRequired(true)) || (namesMembers && constraints.isReasonRequired(false));
+    ((namesOtherOwners || namesMembers) && constraints.isReasonRequired(true)) ||
+    (namesMembers && constraints.isReasonRequired(false));
   // A plain group named "Role-..." is filed as a role, so it cannot take roles either.
   const requestsRole =
     groupType === 'role_group' || (groupType === 'okta_group' && nameInput.startsWith(ROLE_GROUP_PREFIX));
