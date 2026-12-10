@@ -57,6 +57,16 @@ const openDialog = (button: string) => async (page: Page) => {
   await expect(page.getByRole('dialog')).toBeVisible();
 };
 
+/** Opens the add dialog behind a button and picks the first match for each query in its search. */
+const pickInDialog = (button: string, queries: string[]) => async (page: Page) => {
+  await openDialog(button)(page);
+  const search = page.getByRole('dialog').getByRole('combobox', {name: /^Search for/});
+  for (const query of queries) {
+    await search.fill(query);
+    await page.getByRole('option').first().click();
+  }
+};
+
 /** The widths below `md`, where the navigation is a drawer opened from the app bar. */
 const PHONE_AND_TABLET: Width[] = ['375', '768'];
 
@@ -145,6 +155,12 @@ const PAGES: PageCase[] = [
   {
     route: '/groups/:id',
     url: `/groups/${groups.platformSecurity}`,
+    name: 'groups-id-add-members-picked',
+    open: pickInDialog('Add Members', ['Brandon', 'Diana', 'Gregory']),
+  },
+  {
+    route: '/groups/:id',
+    url: `/groups/${groups.platformSecurity}`,
     name: 'groups-id-member-expanded',
     open: expandMember,
     fullPage: true,
@@ -160,6 +176,12 @@ const PAGES: PageCase[] = [
   {route: '/groups/:id/audit', url: `/groups/${groups.platformSecurity}/audit`},
   {route: '/roles', url: '/roles'},
   {route: '/roles/:id', url: `/roles/${groups.sre}`},
+  {
+    route: '/roles/:id',
+    url: `/roles/${groups.sre}`,
+    name: 'roles-id-add-groups-picked',
+    open: pickInDialog('Add Groups', ['Vault', 'Grafana']),
+  },
   {route: '/roles/:id/audit', url: `/roles/${groups.sre}/audit`},
   {route: '/apps', url: '/apps'},
   {route: '/apps/:id', url: `/apps/${apps.kubecost}`},
