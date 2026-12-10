@@ -215,6 +215,13 @@ class ApproveAppRequest:
         additional_app_groups: list[GroupDict] = [
             {"name": group.name, "description": group.description} for group in app_groups
         ]
+        # Resolved on the locked request before anything commits. CreateApp's first commit saves it with
+        # the app and releases the lock, so a withdrawal or rejection arriving after that finds it approved.
+        app_request.status = AccessRequestStatus.APPROVED
+        app_request.resolved_at = func.now()
+        app_request.resolver_user_id = approver_id
+        app_request.resolved_ownership_ending_at = ownership_ending_at
+        app_request.resolved_membership_ending_at = membership_ending_at
         new_app = App(
             name=app_request.requested_app_name,
             description=app_request.requested_app_description,
@@ -271,16 +278,11 @@ class ApproveAppRequest:
         reloaded = await db.session.get(AppRequest, app_request_id)
         assert reloaded is not None
         app_request = reloaded
-        app_request.status = AccessRequestStatus.APPROVED
-        app_request.resolved_at = func.now()
-        app_request.resolver_user_id = approver_id
         app_request.resolution_reason = fit_resolution_reason(
             self.approval_reason,
             outcome,
             f" (Skipped, no longer active: {'; '.join(departed)})" if departed else "",
         )
-        app_request.resolved_ownership_ending_at = ownership_ending_at
-        app_request.resolved_membership_ending_at = membership_ending_at
         app_request.approved_app_id = app_id
         await db.session.commit()
 
