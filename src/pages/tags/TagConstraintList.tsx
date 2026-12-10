@@ -23,7 +23,7 @@ const TIME_LIMITS = [MEMBER_TIME_LIMIT, OWNER_TIME_LIMIT];
  * this build has no copy for -- a backend serving a seventh setting -- so its
  * value is printed as it stands rather than described as a flag it is not.
  */
-function constraintValue(key: string, value: number | boolean): string {
+export function constraintValue(key: string, value: number | boolean): string {
   if (TIME_LIMITS.includes(key) && typeof value === 'number') {
     return timeLimitLabel(value);
   }
