@@ -27,6 +27,7 @@ from api.models import (
     Tag,
 )
 from api.operations import ApproveAppRequest, CreateAppRequest, DeleteUser, RejectAppRequest
+from api.operations._grants import carry_out_grants
 from api.plugins import ConditionalAccessResponse, get_notification_hook
 from api.schemas.app_requests import AppRequestGroup
 from api.services import okta
@@ -317,6 +318,33 @@ async def test_resolving_reads_the_locked_row_not_a_loaded_copy(db: Db, approve:
             await ApproveAppRequest(app_request=ar.id, approver_user=await _admin_id(db)).execute()
         else:
             await RejectAppRequest(app_request=ar.id, current_user_id=requester.id).execute()
+
+
+async def test_a_withdrawal_during_the_grants_finds_the_request_approved(
+    db: Db, client: AsyncClient, mock_user: Any, mocker: MockerFixture
+) -> None:
+    """The approval commits with the app, so a withdrawal racing the grants can't overwrite it."""
+    requester = await OktaUserFactory.create_async()
+    ar = await CreateAppRequest(requester=requester, requested_app_name="Midway").execute()
+    ar_id, requester_id = ar.id, requester.id
+    withdrawal: list[str] = []
+
+    async def withdraw_then_grant(*args: Any, **kwargs: Any) -> Any:
+        # The grants run after CreateApp commits, while the approval is still in progress.
+        try:
+            await RejectAppRequest(app_request=ar_id, current_user_id=requester_id).execute()
+            withdrawal.append("rejected")
+        except ConflictError:
+            withdrawal.append("conflict")
+        return await carry_out_grants(*args, **kwargs)
+
+    mocker.patch("api.operations.approve_app_request.carry_out_grants", side_effect=withdraw_then_grant)
+
+    rep = await client.put(f"{AR_URL}/{ar_id}", json={"approved": True, "reason": "ship it"})
+    assert rep.status_code == 200, rep.text
+    assert withdrawal == ["conflict"]
+    assert rep.json()["status"] == AccessRequestStatus.APPROVED
+    assert rep.json()["resolution_reason"] == "ship it"
 
 
 async def test_requester_withdraws_and_retry_replaces(
