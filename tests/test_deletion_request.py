@@ -5,9 +5,10 @@ from typing import Any
 import pytest
 from httpx import AsyncClient
 from pytest_mock import MockerFixture
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 
 from api.config import settings
+from api.exceptions import ConflictError
 from api.extensions import Db
 from api.models import (
     AccessRequestStatus,
@@ -95,6 +96,29 @@ async def _deleted(db: Db, model: type[OktaGroup] | type[App], id_: str) -> bool
     db.session.expire_all()
     row = await db.session.get(model, id_)
     return row is not None and row.deleted_at is not None
+
+
+@pytest.mark.parametrize("approve", [True, False])
+async def test_resolving_reads_the_locked_row_not_a_loaded_copy(db: Db, approve: bool) -> None:
+    group_id, owner_id = await _owned_group(db)
+    requester = await OktaUserFactory.create_async()
+    dr = await CreateDeletionRequest(requester=requester, group_id=group_id).execute()
+    # Loaded in full, as the resolve route loads it, then rejected by another session.
+    await db.session.refresh(dr)
+    await db.session.execute(
+        update(DeletionRequest)
+        .where(DeletionRequest.id == dr.id)
+        .values(status=AccessRequestStatus.REJECTED, resolved_at=func.now())
+        .execution_options(synchronize_session=False)
+    )
+    assert dr.status == AccessRequestStatus.PENDING
+
+    with pytest.raises(ConflictError, match="no longer pending"):
+        if approve:
+            await ApproveDeletionRequest(deletion_request=dr.id, approver_user=owner_id, notify=False).execute()
+        else:
+            await RejectDeletionRequest(deletion_request=dr.id, current_user_id=requester.id, notify=False).execute()
+    assert not await _deleted(db, OktaGroup, group_id)
 
 
 async def test_group_owner_approves_group_deletion(
@@ -607,7 +631,6 @@ async def test_a_reject_during_the_delete_finds_the_request_approved(
     db: Db, client: AsyncClient, mock_user: Any, mocker: MockerFixture
 ) -> None:
     """The approval commits with the delete, so a reject racing the rest of the delete can't overwrite it."""
-    from api.exceptions import ConflictError
 
     group_id, owner_id = await _owned_group(db)
     requester = await OktaUserFactory.create_async()

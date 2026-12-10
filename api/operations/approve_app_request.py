@@ -97,7 +97,13 @@ class ApproveAppRequest:
     async def execute(self) -> AppRequest:
         """Approve the request and return it, or return it unchanged when the approver may not approve it."""
         app_request = (
-            await db.session.scalars(select(AppRequest).where(AppRequest.id == self.app_request_id).with_for_update())
+            await db.session.scalars(
+                select(AppRequest)
+                .where(AppRequest.id == self.app_request_id)
+                .with_for_update()
+                # The caller may have loaded the request already; read the locked row, not that copy.
+                .execution_options(populate_existing=True)
+            )
         ).first()
         if app_request is None:
             raise ResourceGoneError("App request not found")
@@ -209,13 +215,14 @@ class ApproveAppRequest:
         additional_app_groups: list[GroupDict] = [
             {"name": group.name, "description": group.description} for group in app_groups
         ]
+        new_app = App(
+            name=app_request.requested_app_name,
+            description=app_request.requested_app_description,
+            created_by_service_principal_id=app_request.requester_service_principal_id,
+        )
         try:
             created_app = await CreateApp(
-                app=App(
-                    name=app_request.requested_app_name,
-                    description=app_request.requested_app_description,
-                    created_by_service_principal_id=app_request.requester_service_principal_id,
-                ),
+                app=new_app,
                 tags=app_request.requested_app_tags,
                 additional_app_groups=additional_app_groups,
                 app_group_lifecycle_plugin=app_request.requested_app_group_lifecycle_plugin,
@@ -224,6 +231,10 @@ class ApproveAppRequest:
             ).execute()
         except ValueError as e:
             raise InvalidRequestError(str(e)) from e
+        # CreateApp returns an existing app of the same name rather than failing, so an app created
+        # since the check above (by a concurrent approval, say) must not receive this request's grants.
+        if created_app.id != new_app.id:
+            raise ConflictError(f"An app named {app_request.requested_app_name} already exists")
         app_id = created_app.id
 
         app_groups_by_name = {

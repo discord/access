@@ -142,7 +142,11 @@ async def lock_deletion_request(deletion_request_id: str) -> DeletionRequest | N
     """Lock and return the deletion request, whatever its status, or None if it doesn't exist."""
     return (
         await db.session.scalars(
-            select(DeletionRequest).where(DeletionRequest.id == deletion_request_id).with_for_update()
+            select(DeletionRequest)
+            .where(DeletionRequest.id == deletion_request_id)
+            .with_for_update()
+            # The caller may have loaded the request already; read the locked row, not that copy.
+            .execution_options(populate_existing=True)
         )
     ).first()
 
