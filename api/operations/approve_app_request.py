@@ -30,7 +30,7 @@ from api.operations._app_requests import (
 )
 from api.operations._ending_at import KEEP, Keep, resolve_ending_at
 from api.operations._fan_out import defer_notification
-from api.operations._grants import carry_out_grants, fit_resolution_reason, grants_on_group
+from api.operations._grants import GrantOutcome, carry_out_grants, fit_resolution_reason, grants_on_group
 from api.operations._requesters import load_active_requester, load_requester, requester_graph, split_requester
 from api.operations._service_principals import audit_ref
 from api.operations.create_app import CreateApp
@@ -42,6 +42,19 @@ from api.schemas.app_requests import AppRequestGroup
 logger = logging.getLogger(__name__)
 
 
+async def _lock_app_request(app_request_id: str) -> AppRequest | None:
+    """Lock and return the app request, read from the locked row, or None if it doesn't exist."""
+    return (
+        await db.session.scalars(
+            select(AppRequest)
+            .where(AppRequest.id == app_request_id)
+            .with_for_update()
+            # The caller may have loaded the request already; read the locked row, not that copy.
+            .execution_options(populate_existing=True)
+        )
+    ).first()
+
+
 class ApproveAppRequest:
     """Approve a pending app request: create the app, its owners group, and its initial
     app groups, and grant the owners and members the request names.
@@ -49,6 +62,12 @@ class ApproveAppRequest:
     The app's owners own its owners group; members the request names for that group
     are granted separately. Only Access admins approve app requests; with no
     approver, a conditional-access plugin is approving it.
+
+    The approval is saved with the app, on `CreateApp`'s first commit, so a
+    concurrent withdrawal or rejection gets a 409. A failure before that leaves the
+    request pending. A failure after it leaves the request approved and linked to
+    the app, with the failure noted in its resolution reason, and still audits and
+    notifies the approval; the app may then need an admin to finish it.
 
     Args:
         app_request: The request or its id.
@@ -96,15 +115,7 @@ class ApproveAppRequest:
 
     async def execute(self) -> AppRequest:
         """Approve the request and return it, or return it unchanged when the approver may not approve it."""
-        app_request = (
-            await db.session.scalars(
-                select(AppRequest)
-                .where(AppRequest.id == self.app_request_id)
-                .with_for_update()
-                # The caller may have loaded the request already; read the locked row, not that copy.
-                .execution_options(populate_existing=True)
-            )
-        ).first()
+        app_request = await _lock_app_request(self.app_request_id)
         if app_request is None:
             raise ResourceGoneError("App request not found")
         if app_request.status != AccessRequestStatus.PENDING or app_request.resolved_at is not None:
@@ -227,63 +238,78 @@ class ApproveAppRequest:
             description=app_request.requested_app_description,
             created_by_service_principal_id=app_request.requester_service_principal_id,
         )
+        create_app = CreateApp(
+            app=new_app,
+            tags=app_request.requested_app_tags,
+            additional_app_groups=additional_app_groups,
+            app_group_lifecycle_plugin=app_request.requested_app_group_lifecycle_plugin,
+            plugin_data=app_request.requested_plugin_data or None,
+            current_user_id=approver_id,
+        )
+        # Assigned by CreateApp, and read now since a rollback below expires the instance.
+        new_app_id = new_app.id
+        outcome = GrantOutcome()
+        failure_note = ""
         try:
-            created_app = await CreateApp(
-                app=new_app,
-                tags=app_request.requested_app_tags,
-                additional_app_groups=additional_app_groups,
-                app_group_lifecycle_plugin=app_request.requested_app_group_lifecycle_plugin,
-                plugin_data=app_request.requested_plugin_data or None,
-                current_user_id=approver_id,
-            ).execute()
-        except ValueError as e:
-            raise InvalidRequestError(str(e)) from e
-        # CreateApp returns an existing app of the same name rather than failing, so an app created
-        # since the check above (by a concurrent approval, say) must not receive this request's grants.
-        if created_app.id != new_app.id:
-            raise ConflictError(f"An app named {app_request.requested_app_name} already exists")
-        app_id = created_app.id
+            try:
+                created_app = await create_app.execute()
+            except ValueError as e:
+                raise InvalidRequestError(str(e)) from e
+            # CreateApp returns an existing app of the same name rather than failing, so an app created
+            # since the check above (by a concurrent approval, say) must not receive this request's grants.
+            if created_app.id != new_app_id:
+                raise ConflictError(f"An app named {app_request.requested_app_name} already exists")
 
-        app_groups_by_name = {
-            g.name.lower(): g
-            for g in (
-                await db.session.scalars(
-                    select(AppGroup).where(AppGroup.app_id == app_id).where(AppGroup.deleted_at.is_(None))
+            app_groups_by_name = {
+                g.name.lower(): g
+                for g in (
+                    await db.session.scalars(
+                        select(AppGroup).where(AppGroup.app_id == new_app_id).where(AppGroup.deleted_at.is_(None))
+                    )
+                ).all()
+            }
+            owners_group_id = next(g for g in app_groups_by_name.values() if g.is_owner).id
+            group_ids = {group.name: app_groups_by_name[group.name.lower()].id for group in app_groups}
+            # The checks above leave no existing group for the app to absorb, so it created every one of its groups.
+            if app_request.requester_service_principal_id is not None:
+                for created in app_groups_by_name.values():
+                    created.created_by_service_principal_id = app_request.requester_service_principal_id
+                await db.session.commit()
+
+            grant_options = {
+                "ownership_ending_at": ownership_ending_at,
+                "membership_ending_at": membership_ending_at,
+                "current_user_id": approver_id,
+                "created_reason": created_reason or f"App request approved: {app_request.request_reason}",
+                "notify": self.notify,
+            }
+            grants = grants_on_group(owners_group_id, owners_group, label_prefix="app owners group ", **grant_options)
+            for group in app_groups:
+                grants += grants_on_group(
+                    group_ids[group.name], group.grants, label_prefix=f"{group.name} ", **grant_options
                 )
-            ).all()
-        }
-        owners_group_id = next(g for g in app_groups_by_name.values() if g.is_owner).id
-        group_ids = {group.name: app_groups_by_name[group.name.lower()].id for group in app_groups}
-        # The checks above leave no existing group for the app to absorb, so it created every one of its groups.
-        if app_request.requester_service_principal_id is not None:
-            for created in app_groups_by_name.values():
-                created.created_by_service_principal_id = app_request.requester_service_principal_id
-            await db.session.commit()
+            outcome = await carry_out_grants(grants, f"app request {app_request_id}")
+        except Exception:
+            await db.session.rollback()
+            # The approval is saved with the app on CreateApp's first commit. Without the app, nothing was
+            # saved and the request is still pending, to approve again.
+            if (await db.session.scalars(select(App.id).where(App.id == new_app_id))).first() is None:
+                raise
+            # Past that commit the request stays approved, so the record says what wasn't done and
+            # the approval is still audited and notified.
+            logger.exception("App request %s was approved, but creating its app failed partway", app_request_id)
+            failure_note = " (Creating the app failed partway, see logs: it may be missing groups or grants)"
 
-        grant_options = {
-            "ownership_ending_at": ownership_ending_at,
-            "membership_ending_at": membership_ending_at,
-            "current_user_id": approver_id,
-            "created_reason": created_reason or f"App request approved: {app_request.request_reason}",
-            "notify": self.notify,
-        }
-        grants = grants_on_group(owners_group_id, owners_group, label_prefix="app owners group ", **grant_options)
-        for group in app_groups:
-            grants += grants_on_group(
-                group_ids[group.name], group.grants, label_prefix=f"{group.name} ", **grant_options
-            )
-        outcome = await carry_out_grants(grants, f"app request {app_request_id}")
-
-        # A failed grant rolled the session back, so re-read the request before resolving it.
-        reloaded = await db.session.get(AppRequest, app_request_id)
-        assert reloaded is not None
-        app_request = reloaded
+        # A rollback expired the request, and the lock has been released since, so re-read it locked.
+        app_request = await _lock_app_request(app_request_id)
+        assert app_request is not None
         app_request.resolution_reason = fit_resolution_reason(
             self.approval_reason,
             outcome,
             f" (Skipped, no longer active: {'; '.join(departed)})" if departed else "",
+            failure_note,
         )
-        app_request.approved_app_id = app_id
+        app_request.approved_app_id = new_app_id
         await db.session.commit()
 
         # Logged once the app exists and its grants are made. The requester is read
@@ -310,7 +336,7 @@ class ApproveAppRequest:
         # Approvers are always told the request closed. A service principal requester
         # reads the outcome from the request, so it isn't notified.
         if self.notify:
-            approved_app = await db.session.get(App, app_id)
+            approved_app = await db.session.get(App, new_app_id)
             requester = await load_requester(app_request.requester_id)
             approvers = await get_assigned_reviewers(app_request)
             await defer_notification(
