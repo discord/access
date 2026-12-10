@@ -207,6 +207,14 @@ const PAGES: PageCase[] = [
   },
   {route: '/groups/:id', url: `/groups/${groups.kubecostViewers}`, name: 'groups-id-app-group'},
   {route: '/groups/:id/audit', url: `/groups/${groups.platformSecurity}/audit`},
+  {
+    route: '/groups/:id/audit',
+    url: `/groups/${groups.platformSecurity}/audit`,
+    name: 'groups-id-audit-expanded',
+    open: expandRow('audit', 'Jamie Martinez'),
+    fullPage: true,
+    widths: PHONE_AND_TABLET,
+  },
   {route: '/roles', url: '/roles'},
   {route: '/roles/:id', url: `/roles/${groups.sre}`},
   {
