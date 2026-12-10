@@ -14,6 +14,9 @@
   "tags": {
     "prodAccess": "tag-prod-access"
   },
+  "servicePrincipals": {
+    "deploy": "sp-deploy-bot"
+  },
   "accessRequests": {
     "pending": "ar-pending",
     "pending-owner": "ar-pending-owner",

@@ -16,7 +16,7 @@ import {expect, test, type Page, type Request} from '@playwright/test';
 import {layoutProblems} from './layout';
 
 const fixtures = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'fixtures.json'), 'utf8'));
-const {users, apps, groups, tags} = fixtures;
+const {users, apps, groups, tags, servicePrincipals} = fixtures;
 
 const side = process.env.VISUAL_DIFF_SIDE ?? 'head';
 const resultsDir =
@@ -300,6 +300,8 @@ const PAGES: PageCase[] = [
   {route: '/tags', url: '/tags'},
   {route: '/tags/:id', url: `/tags/${tags.prodAccess}`},
   {route: '/tags/:id', url: `/tags/${tags.prodAccess}`, name: 'tags-id-remove-confirm', open: askToRemoveTag},
+  {route: '/service-principals', url: '/service-principals'},
+  {route: '/service-principals/:id', url: `/service-principals/${servicePrincipals.deploy}`},
   {route: '/role-requests', url: '/role-requests'},
   ...requestCases('role-requests', fixtures.roleRequests),
   {route: '/group-requests', url: '/group-requests'},

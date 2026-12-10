@@ -125,6 +125,9 @@ change only slightly.
 - **Model change to a column the seed sets:** update `seed.py`. Both sides are seeded by the
   branch's copy, so it can only use columns that exist on both the branch and its merge base;
   a removed or renamed column breaks seeding of whichever side lacks it.
+- **New model:** the merge base doesn't have it until the change lands, so look it up with
+  `getattr(api.models, ...)` and seed its rows only when it is present, as the service principal
+  rows are.
 - **New loading indicator:** the spec waits for `[role="progressbar"]` and `.MuiSkeleton-root`
   to disappear. A loader that matches neither lets screenshots capture a half-loaded page; widen
   the selector in `waitForData`.

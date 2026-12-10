@@ -34,6 +34,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.orm import Session
 
+import api.models as _models
 from api.extensions import Base
 from api.models import (
     AccessRequest,
@@ -51,6 +52,11 @@ from api.models import (
     RoleRequest,
     Tag,
 )
+
+# Models the merge base may not have yet; their rows are seeded only on a side that does.
+ServicePrincipal: Any = getattr(_models, "ServicePrincipal", None)
+ServicePrincipalOwner: Any = getattr(_models, "ServicePrincipalOwner", None)
+ServicePrincipalProvider: Any = getattr(_models, "ServicePrincipalProvider", None)
 
 FIXTURES = json.loads((Path(__file__).parent / "fixtures.json").read_text())
 # pages.spec.ts freezes the browser clock this long after the anchor, so the seed's "now" is the
@@ -491,6 +497,29 @@ def _rows(anchor: datetime) -> list[Any]:
     s.access("Priya Natarajan", "Security-Scanner-Admins", owner=True, ends=ahead(days=86), added_by=admin)
     s.tag_group("security-tools", "Security-Scanner-Admins")
 
+    # --- Service principals -------------------------------------------------
+    if ServicePrincipal is not None:
+        deploy = s.add(
+            ServicePrincipal(
+                id=FIXTURES["servicePrincipals"]["deploy"],
+                display_name="Deploy bot",
+                description="Ships releases and cleans up the groups it creates",
+                provider=ServicePrincipalProvider.CLOUDFLARE,
+                subject="vd0000000000000000000000000000001.access",
+                **_stamps(ago(days=10)),
+            )
+        )
+        s.add(
+            ServicePrincipalOwner(
+                id=1, service_principal_id=deploy.id, user_id=s.users["Gregory Perez"].id, created_at=ago(days=10)
+            )
+        )
+        s.add(
+            ServicePrincipalOwner(
+                id=2, service_principal_id=deploy.id, role_group_id=s.groups[sre].id, created_at=ago(days=10)
+            )
+        )
+
     # --- Requests -----------------------------------------------------------
     pending, approved, rejected = (
         AccessRequestStatus.PENDING,
@@ -731,11 +760,10 @@ def _rows(anchor: datetime) -> list[Any]:
 def _check_fixture_ids(rows: list[Any]) -> None:
     """Exit with an error if fixtures.json names an id that no seeded row has."""
     seeded = {row.id for row in rows if isinstance(row.id, str)}
-    wanted = {
-        id_
-        for section in ("users", "apps", "groups", "tags", "accessRequests", "roleRequests", "groupRequests")
-        for id_ in FIXTURES[section].values()
-    }
+    sections = ["users", "apps", "groups", "tags", "accessRequests", "roleRequests", "groupRequests"]
+    if ServicePrincipal is not None:
+        sections.append("servicePrincipals")
+    wanted = {id_ for section in sections for id_ in FIXTURES[section].values()}
     if missing := sorted(wanted - seeded):
         sys.exit(f"seed.py: fixtures.json names ids that were not seeded: {', '.join(missing)}")
 
