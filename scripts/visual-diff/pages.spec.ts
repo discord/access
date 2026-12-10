@@ -152,6 +152,28 @@ const askToRemoveTag = async (page: Page) => {
   await question.scrollIntoViewIfNeeded();
 };
 
+/**
+ * Marks for renewal a membership of Prod-Kubernetes-Admins, whose tag limits renewals to 30 days and
+ * requires a reason: from its row below `md`, where the folded details then open to ask for the
+ * reason, from the grid above it.
+ */
+const renewConstrainedRow = async (page: Page) => {
+  await openDialog('Bulk Review')(page);
+  const dialog = page.getByRole('dialog');
+  const rows = dialog.getByRole('list', {name: 'access to review'});
+  const row = (await rows.isVisible())
+    ? rows.getByRole('group', {name: /membership of Prod-Kubernetes-Admins/})
+    : dialog.getByRole('row').filter({hasText: 'Prod-Kubernetes-Admins'}).filter({hasText: 'Member'});
+  await row.first().getByRole('button', {name: 'yes'}).click();
+  await expect(dialog.getByText(/limited to 30 days/)).toBeVisible();
+  if (await rows.isVisible()) {
+    const details = dialog.getByRole('button', {expanded: true});
+    await expect(details).toBeVisible();
+    const body = page.locator(`[id="${await details.getAttribute('aria-controls')}"]`);
+    await expect(body).toHaveClass(/MuiCollapse-entered/);
+  }
+};
+
 /** One case per seeded request, keyed by state in fixtures.json, for a request detail route. */
 const requestCases = (route: string, ids: Record<string, string>): PageCase[] =>
   Object.entries(ids).map(([state, id]) => ({
@@ -242,6 +264,12 @@ const PAGES: PageCase[] = [
     url: '/expiring-groups?owner_id=@me',
     name: 'expiring-groups-bulk-renewal',
     open: openDialog('Bulk Review'),
+  },
+  {
+    route: '/expiring-groups',
+    url: '/expiring-groups?owner_id=@me',
+    name: 'expiring-groups-bulk-renewal-constraint',
+    open: renewConstrainedRow,
   },
   {route: '/expiring-roles', url: '/expiring-roles'},
   {
