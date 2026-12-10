@@ -66,6 +66,9 @@ import {appName} from './config/accessConfig';
 
 const drawerWidth: number = 240;
 
+// Touch screens, where a finger rather than a mouse picks what to press.
+const COARSE_POINTER = '@media (pointer: coarse)';
+
 const isMacPlatform =
   typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.platform ?? navigator.userAgent);
 
@@ -497,6 +500,42 @@ export default function App() {
                 },
               },
             }),
+          },
+        },
+        // A finger needs a bigger target than a mouse pointer: on touch screens controls are at least
+        // 44px, and rows show when they are pressed.
+        MuiIconButton: {
+          styleOverrides: {
+            root: {[COARSE_POINTER]: {minWidth: 44, minHeight: 44}},
+          },
+        },
+        MuiButton: {
+          styleOverrides: {
+            root: {[COARSE_POINTER]: {minHeight: 44}},
+          },
+        },
+        MuiToggleButton: {
+          styleOverrides: {
+            root: {[COARSE_POINTER]: {minHeight: 44}},
+          },
+        },
+        MuiListItemButton: {
+          styleOverrides: {
+            root: ({theme}) => ({
+              [COARSE_POINTER]: {
+                minHeight: 44,
+                '&:active': {backgroundColor: theme.palette.action.selected},
+              },
+            }),
+          },
+        },
+        // The Autocomplete's clear and open buttons keep their size: the field leaves room for them
+        // as they are, so grown they would cover the typed text, and the field is the target a finger
+        // finds.
+        MuiAutocomplete: {
+          styleOverrides: {
+            clearIndicator: {[COARSE_POINTER]: {minWidth: 'auto', minHeight: 'auto'}},
+            popupIndicator: {[COARSE_POINTER]: {minWidth: 'auto', minHeight: 'auto'}},
           },
         },
         // MUI 9 defaults this to 36px; 56px keeps the nav labels in one column clear of their icons.
