@@ -11,8 +11,9 @@ import Paper from '@mui/material/Paper';
 import Button from '@mui/material/Button';
 import Grid from '@mui/material/Grid';
 import Tooltip from '@mui/material/Tooltip';
+import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
-import {alpha, useMediaQuery, useTheme} from '@mui/material';
+import {alpha, darken, lighten, useMediaQuery, useTheme} from '@mui/material';
 
 import AdminIcon from '@mui/icons-material/ManageAccounts';
 import AppOwnerIcon from '@mui/icons-material/AppShortcut';
@@ -42,6 +43,7 @@ import {
   useGroupsAndRoles,
 } from '../api/apiComponents';
 import {OktaUserGroupMemberDetail} from '../api/apiSchemas';
+import {AccessRow, AccessRowList} from '../components/rows/AccessRow';
 import {CONSTRAINT_ORDER, constraintDetail, constraintLabel} from '../constraintCopy';
 
 interface StatConfig {
@@ -62,8 +64,15 @@ const INITIAL_SECTIONS = 5;
 // `md` up, the sections share the card's first measured width.
 const MIN_SECTION_WIDTH = 180;
 
-// Number of sections shown on phones, two to a row.
-const COMPACT_SECTIONS = 6;
+// What the first few actions do, under each one's label where actions are listed as rows.
+const ACTION_HINTS: Record<string, string> = {
+  'make-access-request': 'Join a group or become an owner',
+  'make-role-request': 'Add a role you own to a group',
+  'make-group-request': 'Ask an admin or app owner to create one',
+};
+
+// Colour of an expiring-access count when some of it ends within two days.
+const URGENT_COLOR = '#EF4444';
 
 // Ordered list of stats that can appear in the summary bar.
 // Items with a count of 0 are skipped; action items (isAction) always show.
@@ -399,6 +408,17 @@ function AccordionMaker({which, expandedSlug, onSlugChange, onInternalLink}: Acc
   );
 }
 
+function HomeRows({title, children}: {title: string; children: ReactNode}) {
+  return (
+    <Paper component="section" aria-label={title}>
+      <Typography variant="h6" component="h2" sx={{color: 'text.accent', px: 2, pt: 1.5, pb: 0.5}}>
+        {title}
+      </Typography>
+      <AccessRowList>{children}</AccessRowList>
+    </Paper>
+  );
+}
+
 export default function Home() {
   const currentUser = useCurrentUser();
   const theme = useTheme();
@@ -503,7 +523,7 @@ export default function Home() {
   };
 
   const expiringColor = (urgentData: {total?: number} | undefined) =>
-    (urgentData?.total ?? 0) > 0 ? '#EF4444' : '#F59E0B';
+    (urgentData?.total ?? 0) > 0 ? URGENT_COLOR : '#F59E0B';
 
   const statColors: Record<string, string> = {
     'expiring-access': expiringColor(urgentExpiringGroupsData),
@@ -519,6 +539,9 @@ export default function Home() {
   const [sectionW, setSectionW] = React.useState(0);
   const belowMd = useMediaQuery(theme.breakpoints.down('md'), {noSsr: true});
 
+  const compact = useMediaQuery(theme.breakpoints.down('sm'), {noSsr: true});
+
+  // The card renders from `sm` up, so the observer starts over when `compact` changes.
   React.useEffect(() => {
     const el = cardRef.current;
     if (!el) return;
@@ -530,7 +553,7 @@ export default function Home() {
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [belowMd]);
+  }, [compact, belowMd]);
 
   // Filter out items with zero counts (action items always show)
   const userOwnsRoles =
@@ -541,6 +564,8 @@ export default function Home() {
     if (s.id === 'make-role-request' && !userOwnsRoles) return false;
     return s.isAction || (statCounts[s.id] ?? 0) > 0;
   });
+  const taskStats = filteredStats.filter((s) => !s.isAction);
+  const actionStats = filteredStats.filter((s) => s.id in ACTION_HINTS);
   // How many sections fit in one row
   const sectionsPerRow =
     sectionW > 0 && cardWidth > 0
@@ -551,30 +576,38 @@ export default function Home() {
   const visibleStats = filteredStats.slice(0, sectionsPerRow * rows);
   const row1Stats = visibleStats.slice(0, sectionsPerRow);
   const row2Stats = rows === 2 ? visibleStats.slice(sectionsPerRow) : [];
-  const compact = useMediaQuery(theme.breakpoints.down('sm'), {noSsr: true});
-  const compactStats = filteredStats.slice(0, COMPACT_SECTIONS);
 
-  const renderStat = (stat: StatConfig, compactLayout = false) => {
-    const color = stat.isAction
-      ? theme.palette.text.accent
-      : (statColors[stat.id] ?? stat.color ?? theme.palette.text.secondary);
+  const statColor = (stat: StatConfig) =>
+    stat.isAction ? theme.palette.text.accent : (statColors[stat.id] ?? stat.color ?? theme.palette.text.secondary);
+
+  // The tile colours are too light to read as text at row size on a light card, and the red is
+  // too dark on a dark one, so the phone rows shade them to at least 4.5:1.
+  const rowCountColor = (stat: StatConfig) =>
+    theme.palette.mode === 'light' ? darken(statColor(stat), 0.35) : lighten(statColor(stat), 0.2);
+
+  const statLabel = (stat: StatConfig) => (statCounts[stat.id] === 1 ? (stat.singularLabel ?? stat.label) : stat.label);
+
+  const runStat = (stat: StatConfig) => {
+    if (stat.id === 'make-access-request') setOpenDialog('access');
+    else if (stat.id === 'make-role-request') setOpenDialog('role');
+    else if (stat.id === 'make-group-request') setOpenDialog('group');
+    else if (stat.id === 'explore-user-docs') handleSectionChange('users');
+    else if (stat.id === 'explore-group-owner-docs') handleSectionChange('people-lead');
+    else if (stat.path) void navigate(stat.path);
+  };
+
+  const renderStat = (stat: StatConfig) => {
+    const color = statColor(stat);
     return (
       <Box
-        onClick={() => {
-          if (stat.id === 'make-access-request') setOpenDialog('access');
-          else if (stat.id === 'make-role-request') setOpenDialog('role');
-          else if (stat.id === 'make-group-request') setOpenDialog('group');
-          else if (stat.id === 'explore-user-docs') handleSectionChange('users');
-          else if (stat.id === 'explore-group-owner-docs') handleSectionChange('people-lead');
-          else if (stat.path) void navigate(stat.path);
-        }}
+        onClick={() => runStat(stat)}
         sx={{
-          ...(compactLayout ? {height: '100%'} : sectionW > 0 ? {width: sectionW, flexShrink: 0} : {flex: 1}),
+          ...(sectionW > 0 ? {width: sectionW, flexShrink: 0} : {flex: 1}),
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          py: compactLayout ? 2 : 2.5,
-          px: compactLayout ? 2 : 3,
+          py: 2.5,
+          px: 3,
           cursor: 'pointer',
           transition: 'background-color 0.15s',
           '&:hover': {bgcolor: alpha(color, 0.04)},
@@ -613,7 +646,7 @@ export default function Home() {
                   mt: 0.5,
                   display: 'block',
                 }}>
-                {statCounts[stat.id] === 1 ? (stat.singularLabel ?? stat.label) : stat.label}
+                {statLabel(stat)}
               </Typography>
             </Box>
           )}
@@ -645,6 +678,7 @@ export default function Home() {
     }
   }, [hashSlug]);
 
+  const guideRef = React.useRef<HTMLDivElement>(null);
   const handleSectionChange = (key: string) => {
     setWhichAccordion(key);
     setExpandedSlug(null);
@@ -665,113 +699,161 @@ export default function Home() {
 
   return (
     <React.Fragment>
-      <Paper ref={cardRef} sx={{mb: 3, display: 'flex', flexDirection: 'column', overflow: 'hidden'}}>
-        {compact ? (
-          <Box sx={{display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))'}}>
-            {compactStats.map((stat, i) => (
-              <Box
-                key={stat.id}
-                sx={{
-                  borderColor: 'divider',
-                  borderTopStyle: i >= 2 ? 'solid' : 'none',
-                  borderLeftStyle: i % 2 == 1 ? 'solid' : 'none',
-                  borderWidth: '1px',
-                  // A lone last section takes the whole row.
-                  gridColumn: i == compactStats.length - 1 && i % 2 == 0 ? 'span 2' : undefined,
-                }}>
-                {renderStat(stat, true)}
-              </Box>
-            ))}
-          </Box>
-        ) : null}
-        {(compact ? [] : [row1Stats, row2Stats]).map((rowStats, rowIndex) =>
-          rowStats.length === 0 ? null : (
-            <React.Fragment key={rowIndex}>
-              {rowIndex > 0 && <Divider />}
-              <Box sx={{display: 'flex', alignItems: 'stretch', justifyContent: 'center', minHeight: 98}}>
-                {rowStats.map((stat, i) => {
-                  return (
-                    <React.Fragment key={stat.id}>
-                      {i > 0 && <Divider orientation="vertical" flexItem sx={{my: 1.5}} />}
-                      {renderStat(stat)}
-                    </React.Fragment>
-                  );
-                })}
-              </Box>
-            </React.Fragment>
-          ),
-        )}
-      </Paper>
-      <Paper>
-        <Grid container spacing={2} direction="row" sx={{padding: 2}}>
-          <Grid
-            size={{
-              xs: 12,
-              lg: 3,
-            }}>
-            <Grid container spacing={2}>
-              <Grid size={12}>
-                <Grid
-                  container
-                  sx={{
-                    justifyContent: 'center',
-                  }}>
-                  <Grid>
-                    <Typography
-                      variant="h5"
-                      sx={{
-                        fontWeight: 500,
-                        color: 'text.accent',
-                      }}>
-                      {appName} User Guides
-                    </Typography>
-                  </Grid>
-                </Grid>
-              </Grid>
-              {Object.entries(sections).map(([key, [, buttonTitle, icon]]) => (
-                <Grid
-                  key={key}
-                  size={{
-                    xs: 6,
-                    sm: 4,
-                    lg: 12,
-                  }}>
-                  <Button
-                    variant="contained"
-                    size="large"
-                    startIcon={icon}
-                    sx={{width: '100%', height: {xs: '100%', sm: '50px'}, minHeight: '50px'}}
-                    onClick={() => handleSectionChange(key)}>
-                    {buttonTitle}
-                  </Button>
-                </Grid>
+      {compact ? (
+        <Stack sx={{gap: 2, mb: 2}}>
+          {taskStats.length > 0 && (
+            <HomeRows title="Your tasks">
+              {taskStats.map((stat) => (
+                <AccessRow
+                  key={stat.id}
+                  to={stat.path}
+                  primary={
+                    <>
+                      <Box
+                        component="span"
+                        sx={{color: rowCountColor(stat), fontWeight: 700, fontSize: '1.125rem', mr: 1}}>
+                        {statCounts[stat.id]}
+                      </Box>
+                      {statLabel(stat)}
+                    </>
+                  }
+                  secondary={
+                    stat.color != null
+                      ? 'Waiting on you'
+                      : statColor(stat) === URGENT_COLOR
+                        ? 'Some end within two days'
+                        : 'Ending within a week'
+                  }
+                />
               ))}
-            </Grid>
-          </Grid>
-          <Grid
-            sx={{display: {xs: 'none', lg: 'flex'}}}
-            size={{
-              lg: 0.1,
-            }}>
-            <Divider orientation="vertical" />
-          </Grid>
-          <Grid sx={{display: {xs: 'block', lg: 'none'}, mt: -2}} size={12}>
-            <Divider />
-          </Grid>
-          <Grid
-            size={{
-              xs: 12,
-              lg: 8.8,
-            }}>
+            </HomeRows>
+          )}
+          <HomeRows title="Get access">
+            {actionStats.map((stat) => (
+              <AccessRow
+                key={stat.id}
+                onClick={() => runStat(stat)}
+                primary={stat.label}
+                secondary={ACTION_HINTS[stat.id]}
+              />
+            ))}
+          </HomeRows>
+          <HomeRows title={`${appName} User Guides`}>
+            {Object.entries(sections).map(([key, [guideTitle, buttonTitle]]) => (
+              <AccessRow
+                key={key}
+                selected={key === whichAccordion}
+                onClick={() => {
+                  handleSectionChange(key);
+                  guideRef.current?.scrollIntoView({behavior: 'smooth', block: 'start'});
+                }}
+                primary={buttonTitle}
+                secondary={guideTitle === buttonTitle ? undefined : guideTitle}
+              />
+            ))}
+          </HomeRows>
+          <Paper ref={guideRef} sx={{p: 2, scrollMarginTop: (theme) => theme.spacing(9)}}>
             <AccordionMaker
               which={whichAccordion}
               expandedSlug={expandedSlug}
               onSlugChange={setExpandedSlug}
               onInternalLink={handleInternalLink}
             />
-          </Grid>
-        </Grid>
-      </Paper>
+          </Paper>
+        </Stack>
+      ) : (
+        <>
+          <Paper ref={cardRef} sx={{mb: 3, display: 'flex', flexDirection: 'column', overflow: 'hidden'}}>
+            {[row1Stats, row2Stats].map((rowStats, rowIndex) =>
+              rowStats.length === 0 ? null : (
+                <React.Fragment key={rowIndex}>
+                  {rowIndex > 0 && <Divider />}
+                  <Box sx={{display: 'flex', alignItems: 'stretch', justifyContent: 'center', minHeight: 98}}>
+                    {rowStats.map((stat, i) => {
+                      return (
+                        <React.Fragment key={stat.id}>
+                          {i > 0 && <Divider orientation="vertical" flexItem sx={{my: 1.5}} />}
+                          {renderStat(stat)}
+                        </React.Fragment>
+                      );
+                    })}
+                  </Box>
+                </React.Fragment>
+              ),
+            )}
+          </Paper>
+          <Paper>
+            <Grid container spacing={2} direction="row" sx={{padding: 2}}>
+              <Grid
+                size={{
+                  xs: 12,
+                  lg: 3,
+                }}>
+                <Grid container spacing={2}>
+                  <Grid size={12}>
+                    <Grid
+                      container
+                      sx={{
+                        justifyContent: 'center',
+                      }}>
+                      <Grid>
+                        <Typography
+                          variant="h5"
+                          sx={{
+                            fontWeight: 500,
+                            color: 'text.accent',
+                          }}>
+                          {appName} User Guides
+                        </Typography>
+                      </Grid>
+                    </Grid>
+                  </Grid>
+                  {Object.entries(sections).map(([key, [, buttonTitle, icon]]) => (
+                    <Grid
+                      key={key}
+                      size={{
+                        xs: 6,
+                        sm: 4,
+                        lg: 12,
+                      }}>
+                      <Button
+                        variant="contained"
+                        size="large"
+                        startIcon={icon}
+                        sx={{width: '100%', height: {xs: '100%', sm: '50px'}, minHeight: '50px'}}
+                        onClick={() => handleSectionChange(key)}>
+                        {buttonTitle}
+                      </Button>
+                    </Grid>
+                  ))}
+                </Grid>
+              </Grid>
+              <Grid
+                sx={{display: {xs: 'none', lg: 'flex'}}}
+                size={{
+                  lg: 0.1,
+                }}>
+                <Divider orientation="vertical" />
+              </Grid>
+              <Grid sx={{display: {xs: 'block', lg: 'none'}, mt: -2}} size={12}>
+                <Divider />
+              </Grid>
+              <Grid
+                size={{
+                  xs: 12,
+                  lg: 8.8,
+                }}>
+                <AccordionMaker
+                  which={whichAccordion}
+                  expandedSlug={expandedSlug}
+                  onSlugChange={setExpandedSlug}
+                  onInternalLink={handleInternalLink}
+                />
+              </Grid>
+            </Grid>
+          </Paper>
+        </>
+      )}
       <CreateAccessRequest
         currentUser={currentUser}
         open={openDialog === 'access'}

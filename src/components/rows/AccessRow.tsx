@@ -25,15 +25,18 @@ export interface AccessRowProps {
   tint?: RowTint | null;
   // Rows with a page of their own link to it. Rows without one expand to show `children`.
   to?: string;
+  // For a row that opens something other than a page, such as a dialog.
+  onClick?: () => void;
+  selected?: boolean;
   children?: React.ReactNode;
   // A control at the end of the row that does something other than open or expand it.
   action?: React.ReactNode;
 }
 
-export function AccessRow({primary, badge, secondary, tint, to, children, action}: AccessRowProps) {
+export function AccessRow({primary, badge, secondary, tint, to, onClick, selected, children, action}: AccessRowProps) {
   const [expanded, setExpanded] = React.useState(false);
   const bodyId = React.useId();
-  const expandable = to == null && children != null;
+  const expandable = to == null && onClick == null && children != null;
 
   const text = (
     <ListItemText
@@ -71,8 +74,8 @@ export function AccessRow({primary, badge, secondary, tint, to, children, action
         bgcolor: tint ? (theme: Theme) => theme.palette.highlight[tint].main : undefined,
       }}>
       <Stack direction="row" sx={{alignItems: 'center'}}>
-        {to != null ? (
-          <ListItemButton component={RouterLink} to={to} sx={rowSx}>
+        {to != null || onClick != null ? (
+          <ListItemButton {...(to != null ? {component: RouterLink, to} : {onClick})} selected={selected} sx={rowSx}>
             {text}
             <ChevronRightIcon sx={{color: 'text.disabled', flexShrink: 0}} />
           </ListItemButton>
