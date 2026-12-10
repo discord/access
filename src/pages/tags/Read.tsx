@@ -8,7 +8,6 @@ import Chip from '@mui/material/Chip';
 import Container from '@mui/material/Container';
 import Divider from '@mui/material/Divider';
 import Grid from '@mui/material/Grid';
-import IconButton from '@mui/material/IconButton';
 import Link from '@mui/material/Link';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
@@ -46,6 +45,7 @@ import NotFound from '../NotFound';
 import Loading from '../../components/Loading';
 import DeleteTag from './Delete';
 import {EmptyListEntry} from '../../components/EmptyListEntry';
+import {ConfirmIconButton} from '../../components/rows/InlineConfirm';
 import MarkdownDescription from '../../components/MarkdownDescription';
 import TagConstraintList from './TagConstraintList';
 import {NO_CONSTRAINTS_NOTE, SCOPE_LABELS, byConstraintOrder, isConstraintInForce} from '../../constraintCopy';
@@ -78,6 +78,7 @@ export default function ReadTag() {
 
   const tag = data ?? ({} as TagDetail);
 
+  // Resolves once the change saves, which reloads the page. The confirm that asked shows why if it fails.
   const removeTagFromApp = (appToRemove: AppDetail, tagId: string) => {
     const app: UpdateAppBody = {
       name: appToRemove.name,
@@ -85,12 +86,13 @@ export default function ReadTag() {
       tags_to_remove: [tagId],
     };
 
-    updateApp.mutate({
+    return updateApp.mutateAsync({
       body: app,
       pathParams: {appId: appToRemove?.id ?? ''},
     });
   };
 
+  // Resolves once the change saves, which reloads the page. The confirm that asked shows why if it fails.
   const removeTagFromGroup = (groupToRemove: GroupDetail, tagId: string) => {
     const group = {
       name: groupToRemove.name,
@@ -111,7 +113,7 @@ export default function ReadTag() {
       }
     }
 
-    updateGroup.mutate({
+    return updateGroup.mutateAsync({
       body: group,
       pathParams: {groupId: groupToRemove?.id ?? ''},
     });
@@ -300,9 +302,16 @@ export default function ReadTag() {
                         </TableCell>
                         <TableCell align="right">
                           {isAccessAdmin(currentUser) ? (
-                            <IconButton size="small" onClick={() => removeTagFromApp(tagMap.active_app!, tag.id)}>
+                            <ConfirmIconButton
+                              aria-label="remove tag"
+                              message={
+                                <>
+                                  Remove tag <b>{tag.name}</b> from <b>{tagMap.active_app?.name}</b>?
+                                </>
+                              }
+                              onConfirm={() => removeTagFromApp(tagMap.active_app!, tag.id)}>
                               <DeleteIcon />
-                            </IconButton>
+                            </ConfirmIconButton>
                           ) : null}
                         </TableCell>
                       </TableRow>
@@ -404,13 +413,18 @@ export default function ReadTag() {
                         </TableCell>
                         <TableCell align="right">
                           {isAccessAdmin(currentUser) && !tagMap.active_app_tag_mapping ? (
-                            <IconButton
-                              size="small"
-                              onClick={() =>
+                            <ConfirmIconButton
+                              aria-label="remove tag"
+                              message={
+                                <>
+                                  Remove tag <b>{tag.name}</b> from <b>{tagMap.active_group?.name}</b>?
+                                </>
+                              }
+                              onConfirm={() =>
                                 removeTagFromGroup(tagMap.active_group! as unknown as GroupDetail, tag.id)
                               }>
                               <DeleteIcon />
-                            </IconButton>
+                            </ConfirmIconButton>
                           ) : null}
                         </TableCell>
                       </TableRow>

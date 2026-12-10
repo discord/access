@@ -21,6 +21,8 @@ import TableRow from '@mui/material/TableRow';
 import TableFooter from '@mui/material/TableFooter';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
+import useMediaQuery from '@mui/material/useMediaQuery';
+import {useTheme} from '@mui/material/styles';
 
 import AuditGroupIcon from '@mui/icons-material/History';
 import AuditRoleIcon from '@mui/icons-material/Diversity2';
@@ -74,10 +76,12 @@ import {EmptyListEntry} from '../../components/EmptyListEntry';
 import {Diversity3 as RoleIcon} from '@mui/icons-material';
 import AppLinkButton from './AppLinkButton';
 import AvatarButton from '../../components/AvatarButton';
-import MembershipChip from '../../components/MembershipChip';
+import MembershipChip, {removeDirectAccessMessage} from '../../components/MembershipChip';
+import {ConfirmIconButton} from '../../components/rows/InlineConfirm';
 import AppGroupLifecyclePluginData from '../../components/AppGroupLifecyclePluginData';
 import EffectiveConstraints from '../../components/EffectiveConstraints';
 import DebouncedSearchField from '../../components/DebouncedSearchField';
+import {MemberRemovalHandlers, MemberRows, MemberSection} from './MemberRows';
 
 function sortGroupMembers(
   [, aUsers]: [string, Array<OktaUserGroupMemberDetail>],
@@ -107,6 +111,7 @@ function sortRoleGroups(
 
 export default function ReadGroup() {
   const currentUser = useCurrentUser();
+  const theme = useTheme();
 
   const {id} = useParams();
   const navigate = useNavigate();
@@ -221,12 +226,15 @@ export default function ReadGroup() {
   // Member search is computed server-side (member-details `q` param) so a large
   // paginated group can be searched by name/email without loading every row.
   const [memberSearchQuery, setMemberSearchQuery] = React.useState('');
+  // Below `md` the owner and member tables, at least 650px wide, become rows.
+  const compact = useMediaQuery(theme.breakpoints.down('md'), {noSsr: true});
   // Reset page and search when the group changes (component is reused across
-  // /groups/:id and /roles/:id).
+  // /groups/:id and /roles/:id), and when the layout crosses `md`, where the
+  // search field is a different one that starts empty.
   React.useEffect(() => {
     setMemberPage(1);
     setMemberSearchQuery('');
-  }, [id]);
+  }, [id, compact]);
   // A new search returns a different, usually smaller result set, so jump back
   // to the first page rather than stranding the user on a now-empty page. The
   // search field is uncontrolled and only emits on keystrokes, so this can't
@@ -305,6 +313,7 @@ export default function ReadGroup() {
 
   const groupOwner = group.is_managed && canManageGroup(currentUser, group);
 
+  // Resolves once the removal saves, which reloads the page. The confirm that asked shows why if it fails.
   const removeDirectUserFromGroup = (userId: string, owner: boolean) => {
     const groupUsers: GroupMember = {
       members_to_add: [],
@@ -319,7 +328,7 @@ export default function ReadGroup() {
       groupUsers.members_to_remove = [userId];
     }
 
-    putGroupUsers.mutate({
+    return putGroupUsers.mutateAsync({
       body: groupUsers,
       pathParams: {groupId: group.id ?? ''},
     });
@@ -342,6 +351,12 @@ export default function ReadGroup() {
     });
     setRemoveOwnDirectAccessDialogOpen(true);
   };
+
+  const removalHandlers = (owner: boolean): MemberRemovalHandlers => ({
+    onRemoveRole: (roleGroup) => removeGroupFromRole(group, roleGroup, owner),
+    onRemoveOwnDirect: (userId) => removeOwnDirectAccess(userId, group, owner),
+    onRemoveDirect: (userId) => removeDirectUserFromGroup(userId, owner),
+  });
 
   const moveTooltip = {modifiers: [{name: 'offset', options: {offset: [0, -10]}}]};
 
@@ -477,7 +492,7 @@ export default function ReadGroup() {
           )}
           {group.type == 'role_group' ? (
             <>
-              <Grid size={6}>
+              <Grid size={{xs: 12, md: 6}}>
                 <TableContainer component={Paper}>
                   <Table sx={{minWidth: 325}} size="small" aria-label="groups owned by role membership">
                     <TableHead>
@@ -566,7 +581,7 @@ export default function ReadGroup() {
                   </Table>
                 </TableContainer>
               </Grid>
-              <Grid size={6}>
+              <Grid size={{xs: 12, md: 6}}>
                 <TableContainer component={Paper}>
                   <Table sx={{minWidth: 325}} size="small" aria-label="groups with members granted by role membership">
                     <TableHead>
@@ -667,55 +682,147 @@ export default function ReadGroup() {
               </Grid>
             </>
           ) : null}
-          <Grid size={12}>
-            <TableContainer component={Paper}>
-              <Table sx={{minWidth: 650}} size="small" aria-label="group owners">
-                <TableHead>
-                  <TableRow>
-                    <TableCell colSpan={3}>
-                      <Stack direction="row" spacing={1} sx={{display: 'flex', alignItems: 'center'}}>
-                        <Typography
-                          variant="h6"
-                          sx={{
-                            color: 'text.accent',
-                          }}>
-                          {group.type == 'role_group' ? 'Role Owners' : 'Group Owners'}
-                        </Typography>
-                        <Typography
-                          variant="body1"
-                          sx={{
-                            color: 'text.secondary',
-                          }}>
-                          {group.type == 'role_group'
-                            ? 'Can manage description and membership of Role'
-                            : 'Can manage description and membership of Group'}
-                        </Typography>
-                      </Stack>
-                    </TableCell>
-                    <TableCell align="right">
-                      <Stack
-                        direction="row"
-                        spacing={1}
-                        sx={{
-                          justifyContent: 'flex-end',
-                        }}>
-                        <CreateRequest currentUser={currentUser} group={group} owner={true}></CreateRequest>
-                        <AddUsers currentUser={currentUser} group={group} owner={true} />
-                        <AddRoles currentUser={currentUser} group={group} owner={true} />
-                      </Stack>
-                    </TableCell>
-                  </TableRow>
-                  <TableRow>
-                    <TableCell>Name</TableCell>
-                    <TableCell>Email</TableCell>
-                    <TableCell>Ending</TableCell>
-                    {group.type != 'role_group' ? (
-                      <TableCell>
-                        <Grid container>
-                          <Grid size={6}>
-                            {group.type == 'app_group' ? 'Direct, App Owner, or via Roles' : 'Direct or via Roles'}
-                          </Grid>
-                          <Grid size={6}>
+          {compact ? (
+            <>
+              <Grid size={12}>
+                <MemberSection
+                  title={group.type == 'role_group' ? 'Role Owners' : 'Group Owners'}
+                  count={Object.keys(ownerships).length}
+                  description={
+                    group.type == 'role_group'
+                      ? 'Can manage description and membership of Role'
+                      : 'Can manage description and membership of Group'
+                  }
+                  actions={
+                    <>
+                      <CreateRequest currentUser={currentUser} group={group} owner={true}></CreateRequest>
+                      <AddUsers currentUser={currentUser} group={group} owner={true} />
+                      <AddRoles currentUser={currentUser} group={group} owner={true} />
+                    </>
+                  }>
+                  <MemberRows
+                    group={group}
+                    owner={true}
+                    members={Object.entries(ownerships).sort(sortGroupMembers)}
+                    ownMembershipIds={directRoleOwnerships}
+                    appOwner={
+                      group.type == 'app_group' && !(group as AppGroupDetail).is_owner
+                        ? {name: app.name, userIds: appOwnershipSet}
+                        : null
+                    }
+                    emptyText="None"
+                    {...removalHandlers(true)}
+                  />
+                </MemberSection>
+              </Grid>
+              <Grid size={12}>
+                <MemberSection
+                  title={group.type == 'role_group' ? 'Role Members' : 'Group Members'}
+                  count={totalMemberRows}
+                  description={group.type == 'role_group' ? 'Members of Okta Group for Role' : 'Members of Okta Group'}
+                  actions={
+                    <>
+                      <CreateRequest currentUser={currentUser} group={group} owner={false}></CreateRequest>
+                      <AddUsers currentUser={currentUser} group={group} />
+                      <AddRoles currentUser={currentUser} group={group} />
+                    </>
+                  }
+                  search={
+                    <DebouncedSearchField
+                      key={id}
+                      label="Search members"
+                      onSearchChange={handleMemberSearchChange}
+                      sx={{width: '100%'}}
+                    />
+                  }
+                  footer={
+                    memberPageCount > 1 ? (
+                      <Box sx={{display: 'flex', justifyContent: 'center', py: 1}}>
+                        <Pagination
+                          count={memberPageCount}
+                          page={memberPage}
+                          onChange={(_, value) => setMemberPage(value)}
+                          color="primary"
+                          size="small"
+                        />
+                      </Box>
+                    ) : null
+                  }>
+                  <MemberRows
+                    group={group}
+                    owner={false}
+                    members={Object.entries(memberships).sort(sortGroupMembers)}
+                    emptyText={memberSearchQuery ? 'No matching members' : 'None'}
+                    {...removalHandlers(false)}
+                  />
+                </MemberSection>
+              </Grid>
+            </>
+          ) : (
+            <>
+              <Grid size={12}>
+                <TableContainer component={Paper}>
+                  <Table sx={{minWidth: 650}} size="small" aria-label="group owners">
+                    <TableHead>
+                      <TableRow>
+                        <TableCell colSpan={3}>
+                          <Stack direction="row" spacing={1} sx={{display: 'flex', alignItems: 'center'}}>
+                            <Typography
+                              variant="h6"
+                              sx={{
+                                color: 'text.accent',
+                              }}>
+                              {group.type == 'role_group' ? 'Role Owners' : 'Group Owners'}
+                            </Typography>
+                            <Typography
+                              variant="body1"
+                              sx={{
+                                color: 'text.secondary',
+                              }}>
+                              {group.type == 'role_group'
+                                ? 'Can manage description and membership of Role'
+                                : 'Can manage description and membership of Group'}
+                            </Typography>
+                          </Stack>
+                        </TableCell>
+                        <TableCell align="right">
+                          <Stack
+                            direction="row"
+                            spacing={1}
+                            sx={{
+                              justifyContent: 'flex-end',
+                            }}>
+                            <CreateRequest currentUser={currentUser} group={group} owner={true}></CreateRequest>
+                            <AddUsers currentUser={currentUser} group={group} owner={true} />
+                            <AddRoles currentUser={currentUser} group={group} owner={true} />
+                          </Stack>
+                        </TableCell>
+                      </TableRow>
+                      <TableRow>
+                        <TableCell>Name</TableCell>
+                        <TableCell>Email</TableCell>
+                        <TableCell>Ending</TableCell>
+                        {group.type != 'role_group' ? (
+                          <TableCell>
+                            <Grid container>
+                              <Grid size={6}>
+                                {group.type == 'app_group' ? 'Direct, App Owner, or via Roles' : 'Direct or via Roles'}
+                              </Grid>
+                              <Grid size={6}>
+                                <Box
+                                  sx={{
+                                    display: 'flex',
+                                    justifyContent: 'flex-end',
+                                    alignItems: 'right',
+                                  }}>
+                                  <Divider sx={{mx: 2}} orientation="vertical" flexItem />
+                                  Total Owners: {Object.keys(ownerships).length}
+                                </Box>
+                              </Grid>
+                            </Grid>
+                          </TableCell>
+                        ) : (
+                          <TableCell>
                             <Box
                               sx={{
                                 display: 'flex',
@@ -725,207 +832,212 @@ export default function ReadGroup() {
                               <Divider sx={{mx: 2}} orientation="vertical" flexItem />
                               Total Owners: {Object.keys(ownerships).length}
                             </Box>
-                          </Grid>
-                        </Grid>
-                      </TableCell>
-                    ) : (
-                      <TableCell>
-                        <Box
-                          sx={{
-                            display: 'flex',
-                            justifyContent: 'flex-end',
-                            alignItems: 'right',
-                          }}>
-                          <Divider sx={{mx: 2}} orientation="vertical" flexItem />
-                          Total Owners: {Object.keys(ownerships).length}
-                        </Box>
-                      </TableCell>
-                    )}
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {Object.keys(ownerships).length > 0 ? (
-                    Object.entries(ownerships)
-                      .sort(sortGroupMembers)
-                      .map(([userId, users]: [string, Array<OktaUserGroupMemberDetail>]) => (
-                        <TableRow key={'owner' + userId}>
+                          </TableCell>
+                        )}
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {Object.keys(ownerships).length > 0 ? (
+                        Object.entries(ownerships)
+                          .sort(sortGroupMembers)
+                          .map(([userId, users]: [string, Array<OktaUserGroupMemberDetail>]) => (
+                            <TableRow key={'owner' + userId}>
+                              <TableCell>
+                                <Link
+                                  to={`/users/${users[0].active_user?.email.toLowerCase()}`}
+                                  sx={{
+                                    textDecoration: 'none',
+                                    color: 'inherit',
+                                    '&:hover': {
+                                      color: (theme) => theme.palette.primary.main,
+                                    },
+                                  }}
+                                  component={RouterLink}>
+                                  {displayUserName(users[0].active_user)}
+                                </Link>
+                              </TableCell>
+                              <TableCell>
+                                <Link
+                                  to={`/users/${users[0].active_user?.email.toLowerCase()}`}
+                                  sx={{
+                                    textDecoration: 'none',
+                                    color: 'inherit',
+                                    '&:hover': {
+                                      color: (theme) => theme.palette.primary.main,
+                                    },
+                                  }}
+                                  component={RouterLink}>
+                                  {users[0].active_user?.email.toLowerCase()}
+                                </Link>
+                              </TableCell>
+                              <TableCell>
+                                <Ending memberships={users} />
+                              </TableCell>
+                              {group.type != 'role_group' ? (
+                                <TableCell>
+                                  <Stack direction="row" spacing={1}>
+                                    {appOwnershipSet.has(userId) &&
+                                    !(group.type == 'app_group' && (group as AppGroupDetail).is_owner) ? (
+                                      <Chip
+                                        key={'owners' + userId + app.name}
+                                        label={app.name}
+                                        variant="outlined"
+                                        color="primary"
+                                        onClick={() => void navigate(`/apps/${app.name}`)}
+                                      />
+                                    ) : null}
+                                    {users.sort(sortOktaUserGroupMembers).map((user) =>
+                                      directRoleOwnerships.has(user.active_user!.id) ? (
+                                        <MembershipChip
+                                          key={`${user.active_user?.id}${user.active_role_group_mapping?.active_role_group?.id}`}
+                                          okta_user_group_member={user}
+                                          group={group}
+                                          removeRoleGroup={(roleGroup) => {
+                                            removeGroupFromRole(group, roleGroup, true);
+                                          }}
+                                          removeDirectAccessAsUser={() => {
+                                            removeOwnDirectAccess(userId, group, true);
+                                          }}
+                                          removeDirectAccessAsGroupManager={() =>
+                                            removeDirectUserFromGroup(userId, true)
+                                          }
+                                        />
+                                      ) : null,
+                                    )}
+                                  </Stack>
+                                </TableCell>
+                              ) : (
+                                <TableCell align="right">
+                                  {group.is_managed && (groupOwner || currentUser.id == userId) ? (
+                                    currentUser.id == userId ? (
+                                      <IconButton
+                                        size="small"
+                                        onClick={() => removeOwnDirectAccess(userId, group, true)}>
+                                        <DeleteIcon />
+                                      </IconButton>
+                                    ) : (
+                                      <ConfirmIconButton
+                                        aria-label="remove"
+                                        message={removeDirectAccessMessage(users[0], group)}
+                                        onConfirm={() => removeDirectUserFromGroup(userId ?? '', true)}>
+                                        <DeleteIcon />
+                                      </ConfirmIconButton>
+                                    )
+                                  ) : null}
+                                </TableCell>
+                              )}
+                            </TableRow>
+                          ))
+                      ) : (
+                        <TableRow key="owners">
                           <TableCell>
-                            <Link
-                              to={`/users/${users[0].active_user?.email.toLowerCase()}`}
+                            <Typography
+                              variant="body2"
                               sx={{
-                                textDecoration: 'none',
-                                color: 'inherit',
-                                '&:hover': {
-                                  color: (theme) => theme.palette.primary.main,
-                                },
-                              }}
-                              component={RouterLink}>
-                              {displayUserName(users[0].active_user)}
-                            </Link>
+                                color: 'text.secondary',
+                              }}>
+                              None
+                            </Typography>
                           </TableCell>
-                          <TableCell>
-                            <Link
-                              to={`/users/${users[0].active_user?.email.toLowerCase()}`}
-                              sx={{
-                                textDecoration: 'none',
-                                color: 'inherit',
-                                '&:hover': {
-                                  color: (theme) => theme.palette.primary.main,
-                                },
-                              }}
-                              component={RouterLink}>
-                              {users[0].active_user?.email.toLowerCase()}
-                            </Link>
-                          </TableCell>
-                          <TableCell>
-                            <Ending memberships={users} />
-                          </TableCell>
-                          {group.type != 'role_group' ? (
-                            <TableCell>
-                              <Stack direction="row" spacing={1}>
-                                {appOwnershipSet.has(userId) &&
-                                !(group.type == 'app_group' && (group as AppGroupDetail).is_owner) ? (
-                                  <Chip
-                                    key={'owners' + userId + app.name}
-                                    label={app.name}
-                                    variant="outlined"
-                                    color="primary"
-                                    onClick={() => void navigate(`/apps/${app.name}`)}
-                                  />
-                                ) : null}
-                                {users.sort(sortOktaUserGroupMembers).map((user) =>
-                                  directRoleOwnerships.has(user.active_user!.id) ? (
-                                    <MembershipChip
-                                      key={`${user.active_user?.id}${user.active_role_group_mapping?.active_role_group?.id}`}
-                                      okta_user_group_member={user}
-                                      group={group}
-                                      removeRoleGroup={(roleGroup) => {
-                                        removeGroupFromRole(group, roleGroup, true);
-                                      }}
-                                      removeDirectAccessAsUser={() => {
-                                        removeOwnDirectAccess(userId, group, true);
-                                      }}
-                                      removeDirectAccessAsGroupManager={() => {
-                                        removeDirectUserFromGroup(userId, true);
-                                      }}
-                                    />
-                                  ) : null,
-                                )}
-                              </Stack>
-                            </TableCell>
-                          ) : (
-                            <TableCell align="right">
-                              {group.is_managed && (groupOwner || currentUser.id == userId) ? (
-                                currentUser.id == userId ? (
-                                  <IconButton size="small" onClick={() => removeOwnDirectAccess(userId, group, true)}>
-                                    <DeleteIcon />
-                                  </IconButton>
-                                ) : (
-                                  <IconButton
-                                    size="small"
-                                    onClick={() => removeDirectUserFromGroup(userId ?? '', true)}>
-                                    <DeleteIcon />
-                                  </IconButton>
-                                )
-                              ) : null}
-                            </TableCell>
-                          )}
                         </TableRow>
-                      ))
-                  ) : (
-                    <TableRow key="owners">
-                      <TableCell>
-                        <Typography
-                          variant="body2"
-                          sx={{
-                            color: 'text.secondary',
-                          }}>
-                          None
-                        </Typography>
-                      </TableCell>
-                    </TableRow>
-                  )}
-                </TableBody>
-                <TableFooter>
-                  <TableRow />
-                </TableFooter>
-              </Table>
-            </TableContainer>
-          </Grid>
-          <Grid size={12}>
-            <TableContainer component={Paper}>
-              <Table sx={{minWidth: 650}} size="small" aria-label="group members">
-                <TableHead>
-                  <TableRow>
-                    <TableCell colSpan={4}>
-                      <Stack
-                        direction="row"
-                        spacing={2}
-                        sx={{
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          flexWrap: 'wrap',
-                          rowGap: 1,
-                        }}>
-                        <Stack
-                          direction="row"
-                          spacing={1}
-                          sx={{
-                            alignItems: 'center',
-                            flexWrap: 'wrap',
-                          }}>
-                          <Typography
-                            variant="h6"
+                      )}
+                    </TableBody>
+                    <TableFooter>
+                      <TableRow />
+                    </TableFooter>
+                  </Table>
+                </TableContainer>
+              </Grid>
+              <Grid size={12}>
+                <TableContainer component={Paper}>
+                  <Table sx={{minWidth: 650}} size="small" aria-label="group members">
+                    <TableHead>
+                      <TableRow>
+                        <TableCell colSpan={4}>
+                          <Stack
+                            direction="row"
+                            spacing={2}
                             sx={{
-                              color: 'text.accent',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              flexWrap: 'wrap',
+                              rowGap: 1,
                             }}>
-                            {group.type == 'role_group' ? 'Role Members' : 'Group Members'}
-                          </Typography>
-                          <Typography
-                            variant="body1"
-                            sx={{
-                              color: 'text.secondary',
-                            }}>
-                            {group.type == 'role_group' ? 'Members of Okta Group for Role' : 'Members of Okta Group'}
-                          </Typography>
-                        </Stack>
-                        <Stack
-                          direction="row"
-                          spacing={1}
-                          sx={{
-                            alignItems: 'center',
-                            flexWrap: 'nowrap',
-                          }}>
-                          {/*
-                           * The field is an uncontrolled Autocomplete, so MUI owns its text.
-                           * /groups/:id and /roles/:id render the same ReadGroup element, so
-                           * navigating between groups re-renders rather than remounts — keying
-                           * on id remounts the field so its text clears in lockstep with the
-                           * memberSearchQuery reset above (otherwise stale text desyncs from the
-                           * results). The apps page keys its search group the same way.
-                           */}
-                          <DebouncedSearchField
-                            key={id}
-                            label="Search members"
-                            onSearchChange={handleMemberSearchChange}
-                            sx={{width: 220}}
-                          />
-                          <CreateRequest currentUser={currentUser} group={group} owner={false}></CreateRequest>
-                          <AddUsers currentUser={currentUser} group={group} />
-                          <AddRoles currentUser={currentUser} group={group} />
-                        </Stack>
-                      </Stack>
-                    </TableCell>
-                  </TableRow>
-                  <TableRow>
-                    <TableCell>Name</TableCell>
-                    <TableCell>Email</TableCell>
-                    <TableCell>Ending</TableCell>
-                    {group.type != 'role_group' ? (
-                      <TableCell>
-                        <Grid container>
-                          <Grid size={6}>Direct or via Roles</Grid>
-                          <Grid size={6}>
+                            <Stack
+                              direction="row"
+                              spacing={1}
+                              sx={{
+                                alignItems: 'center',
+                                flexWrap: 'wrap',
+                              }}>
+                              <Typography
+                                variant="h6"
+                                sx={{
+                                  color: 'text.accent',
+                                }}>
+                                {group.type == 'role_group' ? 'Role Members' : 'Group Members'}
+                              </Typography>
+                              <Typography
+                                variant="body1"
+                                sx={{
+                                  color: 'text.secondary',
+                                }}>
+                                {group.type == 'role_group'
+                                  ? 'Members of Okta Group for Role'
+                                  : 'Members of Okta Group'}
+                              </Typography>
+                            </Stack>
+                            <Stack
+                              direction="row"
+                              spacing={1}
+                              sx={{
+                                alignItems: 'center',
+                                flexWrap: 'nowrap',
+                              }}>
+                              {/*
+                               * The field is an uncontrolled Autocomplete, so MUI owns its text.
+                               * /groups/:id and /roles/:id render the same ReadGroup element, so
+                               * navigating between groups re-renders rather than remounts — keying
+                               * on id remounts the field so its text clears in lockstep with the
+                               * memberSearchQuery reset above (otherwise stale text desyncs from the
+                               * results). The apps page keys its search group the same way.
+                               */}
+                              <DebouncedSearchField
+                                key={id}
+                                label="Search members"
+                                onSearchChange={handleMemberSearchChange}
+                                sx={{width: 220}}
+                              />
+                              <CreateRequest currentUser={currentUser} group={group} owner={false}></CreateRequest>
+                              <AddUsers currentUser={currentUser} group={group} />
+                              <AddRoles currentUser={currentUser} group={group} />
+                            </Stack>
+                          </Stack>
+                        </TableCell>
+                      </TableRow>
+                      <TableRow>
+                        <TableCell>Name</TableCell>
+                        <TableCell>Email</TableCell>
+                        <TableCell>Ending</TableCell>
+                        {group.type != 'role_group' ? (
+                          <TableCell>
+                            <Grid container>
+                              <Grid size={6}>Direct or via Roles</Grid>
+                              <Grid size={6}>
+                                <Box
+                                  sx={{
+                                    display: 'flex',
+                                    justifyContent: 'flex-end',
+                                    alignItems: 'right',
+                                  }}>
+                                  <Divider sx={{mx: 2}} orientation="vertical" flexItem />
+                                  Total Members: {totalMemberRows}
+                                </Box>
+                              </Grid>
+                            </Grid>
+                          </TableCell>
+                        ) : (
+                          <TableCell>
                             <Box
                               sx={{
                                 display: 'flex',
@@ -935,142 +1047,133 @@ export default function ReadGroup() {
                               <Divider sx={{mx: 2}} orientation="vertical" flexItem />
                               Total Members: {totalMemberRows}
                             </Box>
-                          </Grid>
-                        </Grid>
-                      </TableCell>
-                    ) : (
-                      <TableCell>
-                        <Box
-                          sx={{
-                            display: 'flex',
-                            justifyContent: 'flex-end',
-                            alignItems: 'right',
-                          }}>
-                          <Divider sx={{mx: 2}} orientation="vertical" flexItem />
-                          Total Members: {totalMemberRows}
-                        </Box>
-                      </TableCell>
-                    )}
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {Object.keys(memberships).length > 0 ? (
-                    Object.entries(memberships)
-                      .sort(sortGroupMembers)
-                      .map(([userId, users]: [string, Array<OktaUserGroupMemberDetail>]) => (
-                        <TableRow key={'member' + userId}>
+                          </TableCell>
+                        )}
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {Object.keys(memberships).length > 0 ? (
+                        Object.entries(memberships)
+                          .sort(sortGroupMembers)
+                          .map(([userId, users]: [string, Array<OktaUserGroupMemberDetail>]) => (
+                            <TableRow key={'member' + userId}>
+                              <TableCell>
+                                <Link
+                                  to={`/users/${users[0].active_user?.email.toLowerCase()}`}
+                                  sx={{
+                                    textDecoration: 'none',
+                                    color: 'inherit',
+                                    '&:hover': {
+                                      color: (theme) => theme.palette.primary.main,
+                                    },
+                                  }}
+                                  component={RouterLink}>
+                                  {displayUserName(users[0].active_user)}
+                                </Link>
+                              </TableCell>
+                              <TableCell>
+                                <Link
+                                  to={`/users/${users[0].active_user?.email.toLowerCase()}`}
+                                  sx={{
+                                    textDecoration: 'none',
+                                    color: 'inherit',
+                                    '&:hover': {
+                                      color: (theme) => theme.palette.primary.main,
+                                    },
+                                  }}
+                                  component={RouterLink}>
+                                  {users[0].active_user?.email.toLowerCase()}
+                                </Link>
+                              </TableCell>
+                              <TableCell>
+                                <Ending memberships={users} />
+                              </TableCell>
+                              {group.type != 'role_group' ? (
+                                <TableCell>
+                                  <Stack
+                                    direction="row"
+                                    spacing={1}
+                                    sx={{
+                                      flexWrap: 'wrap',
+                                      rowGap: '.5rem',
+                                    }}>
+                                    {users.sort(sortOktaUserGroupMembers).map((user) => (
+                                      <MembershipChip
+                                        key={`${user.active_user?.id}${user.active_role_group_mapping?.active_role_group?.id}`}
+                                        okta_user_group_member={user}
+                                        group={group}
+                                        removeRoleGroup={(roleGroup) => {
+                                          removeGroupFromRole(group, roleGroup, false);
+                                        }}
+                                        removeDirectAccessAsUser={() => {
+                                          removeOwnDirectAccess(userId, group, false);
+                                        }}
+                                        removeDirectAccessAsGroupManager={() =>
+                                          removeDirectUserFromGroup(userId, false)
+                                        }
+                                      />
+                                    ))}
+                                  </Stack>
+                                </TableCell>
+                              ) : (
+                                <TableCell align="right">
+                                  {group.is_managed && (groupOwner || currentUser.id == userId) ? (
+                                    currentUser.id == userId ? (
+                                      <IconButton
+                                        size="small"
+                                        onClick={() => removeOwnDirectAccess(userId, group, false)}>
+                                        <DeleteIcon />
+                                      </IconButton>
+                                    ) : (
+                                      <ConfirmIconButton
+                                        aria-label="remove"
+                                        message={removeDirectAccessMessage(users[0], group)}
+                                        onConfirm={() => removeDirectUserFromGroup(userId ?? '', false)}>
+                                        <DeleteIcon />
+                                      </ConfirmIconButton>
+                                    )
+                                  ) : null}
+                                </TableCell>
+                              )}
+                            </TableRow>
+                          ))
+                      ) : (
+                        <TableRow key="member">
                           <TableCell>
-                            <Link
-                              to={`/users/${users[0].active_user?.email.toLowerCase()}`}
+                            <Typography
+                              variant="body2"
                               sx={{
-                                textDecoration: 'none',
-                                color: 'inherit',
-                                '&:hover': {
-                                  color: (theme) => theme.palette.primary.main,
-                                },
-                              }}
-                              component={RouterLink}>
-                              {displayUserName(users[0].active_user)}
-                            </Link>
+                                color: 'text.secondary',
+                              }}>
+                              {memberSearchQuery ? 'No matching members' : 'None'}
+                            </Typography>
                           </TableCell>
-                          <TableCell>
-                            <Link
-                              to={`/users/${users[0].active_user?.email.toLowerCase()}`}
-                              sx={{
-                                textDecoration: 'none',
-                                color: 'inherit',
-                                '&:hover': {
-                                  color: (theme) => theme.palette.primary.main,
-                                },
-                              }}
-                              component={RouterLink}>
-                              {users[0].active_user?.email.toLowerCase()}
-                            </Link>
-                          </TableCell>
-                          <TableCell>
-                            <Ending memberships={users} />
-                          </TableCell>
-                          {group.type != 'role_group' ? (
-                            <TableCell>
-                              <Stack
-                                direction="row"
-                                spacing={1}
-                                sx={{
-                                  flexWrap: 'wrap',
-                                  rowGap: '.5rem',
-                                }}>
-                                {users.sort(sortOktaUserGroupMembers).map((user) => (
-                                  <MembershipChip
-                                    key={`${user.active_user?.id}${user.active_role_group_mapping?.active_role_group?.id}`}
-                                    okta_user_group_member={user}
-                                    group={group}
-                                    removeRoleGroup={(roleGroup) => {
-                                      removeGroupFromRole(group, roleGroup, false);
-                                    }}
-                                    removeDirectAccessAsUser={() => {
-                                      removeOwnDirectAccess(userId, group, false);
-                                    }}
-                                    removeDirectAccessAsGroupManager={() => {
-                                      removeDirectUserFromGroup(userId, false);
-                                    }}
-                                  />
-                                ))}
-                              </Stack>
-                            </TableCell>
-                          ) : (
-                            <TableCell align="right">
-                              {group.is_managed && (groupOwner || currentUser.id == userId) ? (
-                                currentUser.id == userId ? (
-                                  <IconButton size="small" onClick={() => removeOwnDirectAccess(userId, group, false)}>
-                                    <DeleteIcon />
-                                  </IconButton>
-                                ) : (
-                                  <IconButton
-                                    size="small"
-                                    onClick={() => removeDirectUserFromGroup(userId ?? '', false)}>
-                                    <DeleteIcon />
-                                  </IconButton>
-                                )
-                              ) : null}
-                            </TableCell>
-                          )}
                         </TableRow>
-                      ))
-                  ) : (
-                    <TableRow key="member">
-                      <TableCell>
-                        <Typography
-                          variant="body2"
-                          sx={{
-                            color: 'text.secondary',
-                          }}>
-                          {memberSearchQuery ? 'No matching members' : 'None'}
-                        </Typography>
-                      </TableCell>
-                    </TableRow>
-                  )}
-                </TableBody>
-                <TableFooter>
-                  {memberPageCount > 1 ? (
-                    <TableRow>
-                      <TableCell colSpan={4}>
-                        <Box sx={{display: 'flex', justifyContent: 'center'}}>
-                          <Pagination
-                            count={memberPageCount}
-                            page={memberPage}
-                            onChange={(_, value) => setMemberPage(value)}
-                            color="primary"
-                          />
-                        </Box>
-                      </TableCell>
-                    </TableRow>
-                  ) : (
-                    <TableRow />
-                  )}
-                </TableFooter>
-              </Table>
-            </TableContainer>
-          </Grid>
+                      )}
+                    </TableBody>
+                    <TableFooter>
+                      {memberPageCount > 1 ? (
+                        <TableRow>
+                          <TableCell colSpan={4}>
+                            <Box sx={{display: 'flex', justifyContent: 'center'}}>
+                              <Pagination
+                                count={memberPageCount}
+                                page={memberPage}
+                                onChange={(_, value) => setMemberPage(value)}
+                                color="primary"
+                              />
+                            </Box>
+                          </TableCell>
+                        </TableRow>
+                      ) : (
+                        <TableRow />
+                      )}
+                    </TableFooter>
+                  </Table>
+                </TableContainer>
+              </Grid>
+            </>
+          )}
         </Grid>
       </Container>
       {removeGroupsFromRoleDialogOpen ? (
