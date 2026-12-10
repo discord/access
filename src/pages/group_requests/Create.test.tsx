@@ -49,6 +49,8 @@ vi.mock('react-router-dom', () => ({
 }));
 
 let reasonRequired = false;
+// Whether only the owner side requires a reason.
+let ownerReasonRequired = false;
 
 vi.mock('../../constraints', () => ({
   timeLimitLabel: (seconds: number) => `${seconds / 86400} days`,
@@ -59,7 +61,7 @@ vi.mock('../../constraints', () => ({
       error: null,
       blocked: false,
       timeLimit: () => (reportLimit ? OWNER_LIMIT_SECONDS : null),
-      isReasonRequired: () => reasonRequired,
+      isReasonRequired: (ownership: boolean) => reasonRequired || (ownership && ownerReasonRequired),
       isSelfAddDisallowed: () => false,
       forGroup: () => ({timeLimit: () => null, isReasonRequired: () => false, isSelfAddDisallowed: () => false}),
     };
@@ -94,6 +96,7 @@ beforeEach(() => {
   constraintsAskedFor.mockClear();
   reportLimit = true;
   reasonRequired = false;
+  ownerReasonRequired = false;
 });
 
 const renderDialog = () => render(<CreateRequest currentUser={USER} open setOpen={vi.fn()} />);
@@ -273,5 +276,13 @@ describe('justifying the access a request names', () => {
 
     await waitFor(() => expect(createMutate).toHaveBeenCalledTimes(1));
     expect(createMutate.mock.calls[0][0].body?.access_reason).toEqual('They answer tickets');
+  });
+
+  it("requires it for the requester's own ownership once members are named", async () => {
+    ownerReasonRequired = true;
+    renderDialog();
+
+    await pick('Members', MEMBER_ROLE.name);
+    expect(screen.getByLabelText(/Why do the owners and members/)).toBeRequired();
   });
 });

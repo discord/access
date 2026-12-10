@@ -423,6 +423,17 @@ async def test_app_group_names_follow_the_group_name_pattern(db: Db, client: Asy
     assert rep.status_code == 400
 
 
+async def test_an_app_name_that_breaks_the_group_name_pattern_is_refused_for_initial_groups(
+    db: Db, client: AsyncClient
+) -> None:
+    rep = await client.post(
+        AR_URL, json={"requested_app_name": "Data_Lake", "requested_app_groups": [{"name": "Editors"}]}
+    )
+    assert rep.status_code == 400
+    assert "App-Data_Lake-Editors" in rep.json()["detail"]
+    assert (await client.get(AR_URL)).json()["total"] == 0
+
+
 async def test_no_membership_window_without_members(db: Db) -> None:
     tag = await TagFactory.create_async(constraints={Tag.MEMBER_TIME_LIMIT_CONSTRAINT_KEY: 86400})
     ar = await CreateAppRequest(
