@@ -44,7 +44,9 @@ layout at a glance. With no base to compare against, console errors and failed A
 already logs some on most pages) are counted and listed in `summary.json` without failing the run;
 it exits 1 when a page fails to render (an uncaught exception, the error or not-found page, a page
 still loading after 20 seconds, a case whose interaction failed, or a route with no case) or has a
-layout problem.
+layout problem. A page whose test fails outright, as when it stops responding and runs past the
+60-second timeout, gets one more attempt: the capture lists the pages that rendered only then, and
+fails on a page that fails both.
 
 `--serve` seeds and serves the current branch the same way and leaves it running until Ctrl-C, so
 you can click through it, or open it in a browser's device toolbar, signed in as the seeded Access
@@ -71,11 +73,12 @@ it.
 The Screenshots workflow (`.github/workflows/screenshots.yml`) runs
 `npm run visual-diff -- --capture --widths 375,768` on every pull request and push to `main`, and
 uploads the screenshots, `summary.json` and the logs as the `screenshots` artifact for 14 days. It
-fails as the capture does: on a page that doesn't render or has a layout problem. When Playwright
-itself fails, as when a page runs past its 60-second timeout and leaves no record,
-`logs/head-playwright.log` in the artifact names the page and the error. Both the seed and the
-cases come from the branch, so a new route with no case, or a model change that `seed.py` doesn't
-keep up with, fails it too.
+fails as the capture does: on a page that doesn't render or has a layout problem. For a page that
+needed a second attempt, `logs/head-playwright.log` in the artifact names the first attempt's error,
+and `test-results-head/` keeps that attempt's Playwright trace, with its console output, network
+requests, and screenshots up to the failure; open it with `npx playwright show-trace`. Both the seed
+and the cases come from the branch, so a new route with no case, or a model change that `seed.py`
+doesn't keep up with, fails it too.
 
 ## How it works
 

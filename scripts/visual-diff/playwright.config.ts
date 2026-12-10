@@ -22,6 +22,9 @@ const WIDTHS = {
 // `run.js --widths` picks which of them run; the first one also runs the route-coverage check.
 const widths = (process.env.VISUAL_DIFF_WIDTHS ?? '1440').split(',') as (keyof typeof WIDTHS)[];
 
+// Set by `run.js --capture`, which saves screenshots instead of comparing them.
+const capturing = process.env.VISUAL_DIFF_CAPTURE_DIR != null;
+
 export default defineConfig({
   testDir: import.meta.dirname,
   testMatch: 'pages.spec.ts',
@@ -31,7 +34,12 @@ export default defineConfig({
   snapshotPathTemplate: path.join(outDir, 'snapshots', '{projectName}', '{arg}{ext}'),
   fullyParallel: true,
   workers: 4,
-  retries: 0,
+  // A capture records what a page shows wrong rather than failing on it, so its test fails only
+  // when the page stops responding or throws, or a route has no case. A failed page gets one fresh
+  // attempt, since on CI a page's renderer occasionally stops responding partway through a run, a
+  // different page each time; run.js lists the pages that needed it. A diff makes no second
+  // attempt, since a changed screenshot fails its test too.
+  retries: capturing ? 1 : 0,
   timeout: 60_000,
   reporter:
     side === 'head' ? [['line'], ['html', {outputFolder: path.join(outDir, 'report'), open: 'never'}]] : [['line']],
@@ -47,7 +55,9 @@ export default defineConfig({
     timezoneId: 'UTC',
     colorScheme: 'light',
     contextOptions: {reducedMotion: 'reduce'},
-    trace: 'off',
+    // A capture on CI keeps the trace of a page's first attempt when it fails, so a page that stops
+    // responding leaves its console, network, and last render behind to look at.
+    trace: capturing && process.env.CI ? 'retain-on-first-failure' : 'off',
   },
   projects: widths.map((width) => ({
     name: width,

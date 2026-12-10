@@ -403,6 +403,8 @@ for (const c of PAGES) {
     const width = testInfo.project.name as Width;
     test.skip(c.widths != null && !c.widths.includes(width), `not shown at ${width}px`);
     const errors = watchForErrors(page);
+    // Only a capture makes a second attempt (see playwright.config.ts); run.js lists these apart.
+    if (testInfo.retry > 0) errors.push('retry: rendered on a second attempt; the first failed');
     await page.clock.setFixedTime(frozenNow);
     await page.addInitScript(disableMotion);
     await page.goto(c.url);

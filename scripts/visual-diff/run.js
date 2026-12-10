@@ -564,19 +564,24 @@ async function main() {
     // With no base to tell old errors from new ones, console output and failed API calls, which
     // main already has on many pages, are counted without failing the capture. What fails it is
     // a page that didn't render as captured: an exception, the error or not-found page, a page
-    // still loading, a case whose `open` step failed, or a route with no case.
+    // still loading, a case whose `open` step failed, or a route with no case. A page that
+    // rendered only on its second attempt is listed without failing it; a page that failed both
+    // leaves no record and fails the capture through Playwright's exit code.
     const isWarning = (error) => error.startsWith('console.error:') || error.startsWith('api:');
+    const isRetry = (error) => error.startsWith('retry:');
     const lines = (keep) =>
       records.flatMap(({name, errors}) => errors.filter(keep).map((error) => `${name}: ${error.split('\n')[0]}`));
-    const errors = lines((error) => !isWarning(error));
+    const errors = lines((error) => !isWarning(error) && !isRetry(error));
     const warnings = lines(isWarning);
+    const retried = records.filter(({errors}) => errors.some(isRetry)).map(({name}) => name);
     if (code !== 0) errors.push(`Playwright exited with ${code}; see ${path.relative(process.cwd(), logs)}`);
-    fs.writeFileSync(path.join(OUT_DIR, 'summary.json'), JSON.stringify({errors, warnings, records}, null, 2));
+    fs.writeFileSync(path.join(OUT_DIR, 'summary.json'), JSON.stringify({errors, warnings, retried, records}, null, 2));
 
     const captured = records.filter((r) => r.screenshot === 'captured').length;
     console.log('');
     console.log(`Captured ${captured} pages at ${widths.join(', ')}px, ${log.elapsed()}:`);
     printList('Errors', errors);
+    if (retried.length > 0) printList('Rendered on a second attempt (the first is in the logs)', retried);
     console.log(`  Console errors and failed API calls, listed in summary.json: ${warnings.length}`);
     console.log('');
     console.log(`Screenshots: ${path.relative(process.cwd(), screenshots)}`);

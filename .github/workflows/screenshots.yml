@@ -63,5 +63,6 @@ jobs:
             .visual-diff/screenshots/
             .visual-diff/summary.json
             .visual-diff/logs/
+            .visual-diff/test-results-head/
           if-no-files-found: ignore
           retention-days: 14
