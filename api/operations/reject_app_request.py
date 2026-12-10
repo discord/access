@@ -52,7 +52,13 @@ class RejectAppRequest:
     async def execute(self) -> AppRequest:
         """Reject the request and return it, or return it unchanged when the caller may not reject it."""
         app_request = (
-            await db.session.scalars(select(AppRequest).where(AppRequest.id == self.app_request_id).with_for_update())
+            await db.session.scalars(
+                select(AppRequest)
+                .where(AppRequest.id == self.app_request_id)
+                .with_for_update()
+                # The caller may have loaded the request already; read the locked row, not that copy.
+                .execution_options(populate_existing=True)
+            )
         ).first()
         if app_request is None:
             raise ResourceGoneError("App request not found")
