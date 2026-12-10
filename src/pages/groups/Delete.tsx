@@ -1,7 +1,6 @@
 import * as React from 'react';
 import {useNavigate} from 'react-router-dom';
 import Button from '@mui/material/Button';
-import IconButton from '@mui/material/IconButton';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
@@ -15,6 +14,7 @@ import {useGroupByIdDelete, GroupByIdDeleteError} from '../../api/apiComponents'
 import {GroupDetail, AppGroupDetail, DeleteMessage, OktaUserDetail} from '../../api/apiSchemas';
 import {canManageGroup} from '../../authorization';
 import {requestErrorMessage} from '../../helpers';
+import {HeaderAction} from '../../components/HeaderActions';
 
 interface GroupDialogProps {
   setOpen(open: boolean): void;
@@ -103,9 +103,13 @@ export default function DeleteGroup(props: DeleteGroupProps) {
 
   return (
     <>
-      <IconButton aria-label="delete" onClick={() => setOpen(true)}>
-        <DeleteIcon />
-      </IconButton>
+      <HeaderAction
+        label="Delete"
+        aria-label="delete"
+        icon={<DeleteIcon />}
+        onClick={() => setOpen(true)}
+        opensDialog
+      />
       {open ? <GroupDialog setOpen={setOpen} group={props.group}></GroupDialog> : null}
     </>
   );

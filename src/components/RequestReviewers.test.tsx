@@ -1,6 +1,10 @@
-import {describe, it, expect} from 'vitest';
+import {afterEach, beforeEach, describe, it, expect, vi} from 'vitest';
 import {render, screen, within} from '@testing-library/react';
 import {MemoryRouter} from 'react-router-dom';
+
+// Wide unless a test says the screen is narrow.
+const screenSize = vi.hoisted(() => ({narrow: false}));
+vi.mock('@mui/material/useMediaQuery', () => ({default: () => screenSize.narrow}));
 
 import RequestReviewers from './RequestReviewers';
 import {ACCESS_APP_RESERVED_NAME} from '../authorization';
@@ -78,5 +82,59 @@ describe('RequestReviewers', () => {
     renderPanel({reviewers_by_level: LEVELS});
     expect(screen.getByText(/assigned to the first group of reviewers below/)).toBeTruthy();
     expect(screen.getByText(/listed in order if you need to escalate/)).toBeTruthy();
+  });
+});
+
+describe('RequestReviewers on a narrow screen', () => {
+  beforeEach(() => {
+    screenSize.narrow = true;
+  });
+  afterEach(() => {
+    screenSize.narrow = false;
+  });
+
+  it('renders nothing while the reviewers are loading', () => {
+    const {container} = renderPanel(undefined);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it('gives each owner level a section of rows, in order, instead of a table', () => {
+    renderPanel({reviewers_by_level: LEVELS});
+    expect(screen.queryAllByRole('table')).toHaveLength(0);
+    const sections = screen.getAllByRole('region');
+    expect(sections.map((section) => section.getAttribute('aria-label'))).toEqual([
+      'App-Foo-Admin Owners',
+      'Foo App Owners',
+      `${ACCESS_APP_RESERVED_NAME} Admins`,
+    ]);
+    expect(within(sections[0]).getByRole('heading')).toHaveTextContent('App-Foo-Admin Owners · 2');
+  });
+
+  it('marks only the first level as assigned', () => {
+    renderPanel({reviewers_by_level: LEVELS});
+    const sections = screen.getAllByRole('region');
+    expect(within(sections[0]).getByText('Assigned')).toBeInTheDocument();
+    expect(within(sections[1]).queryByText('Assigned')).toBeNull();
+    expect(within(sections[2]).queryByText('Assigned')).toBeNull();
+  });
+
+  it("lists a level's reviewers by name, each row linking to the person with their email", () => {
+    renderPanel({reviewers_by_level: LEVELS});
+    const rows = within(screen.getByRole('list', {name: 'App-Foo-Admin Owners'})).getAllByRole('link');
+    expect(rows.map((row) => row.getAttribute('href'))).toEqual(['/users/amy@example.com', '/users/zed@example.com']);
+    expect(rows[0]).toHaveTextContent('Amy Tester');
+    expect(rows[0]).toHaveTextContent('amy@example.com');
+  });
+
+  it('keeps the note on who the request is assigned to', () => {
+    renderPanel({reviewers_by_level: LEVELS});
+    expect(screen.getByText(/assigned to the first group of reviewers below/)).toBeInTheDocument();
+  });
+
+  it('warns when no one is eligible, with no sections', () => {
+    renderPanel({reviewers_by_level: []});
+    expect(screen.getByText('No one is currently eligible to review this request.')).toBeInTheDocument();
+    expect(screen.queryAllByRole('region')).toHaveLength(0);
+    expect(screen.queryByText('Assigned')).toBeNull();
   });
 });

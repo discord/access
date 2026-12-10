@@ -28,9 +28,16 @@ import {useRoleRequests} from '../../api/apiComponents';
 import {emptyTableRows, displayUserName, perPage} from '../../helpers';
 import TablePaginationActions from '../../components/actions/TablePaginationActions';
 import TableTopBar, {TableTopBarAutocomplete} from '../../components/TableTopBar';
-import StatusFilter, {StatusFilterValue} from '../../components/StatusFilter';
+import StatusFilter, {StatusFilterChips, StatusFilterValue} from '../../components/StatusFilter';
 import {OktaUserGroupMemberDetail, RoleRequestSummary} from '../../api/apiSchemas';
 import {useSearchInput} from '../../useSearchInput';
+import useMediaQuery from '@mui/material/useMediaQuery';
+import {useTheme} from '@mui/material/styles';
+import {AccessRow, AccessRowList} from '../../components/rows/AccessRow';
+import {Deletable, RowBadge, RowStatus} from '../../components/rows/RowChips';
+import {RowsPagination} from '../../components/rows/RowsPagination';
+import {RowsFallback} from '../../components/rows/EmptyRows';
+import {requestStatusTint, tintBackground} from '../../components/rows/tints';
 
 dayjs.extend(RelativeTime);
 
@@ -45,6 +52,8 @@ export default function ListRoleRequests() {
   const enableCreateRequest = userOwnsRoles(currentUser.active_group_ownerships ?? []);
 
   const navigate = useNavigate();
+  // Below `md` the table, at least 650px wide, becomes rows.
+  const compact = useMediaQuery(useTheme().breakpoints.down('md'), {noSsr: true});
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [requesterRoleId, setRequesterRoleId] = React.useState<string | null>(null);
@@ -70,7 +79,7 @@ export default function ListRoleRequests() {
     setRowsPerPage(parseInt(searchParams.get('size') ?? '20', 10));
   }, [searchParams]);
 
-  const {data} = useRoleRequests({
+  const {data, error} = useRoleRequests({
     queryParams: {
       page: page + 1,
       size: rowsPerPage,
@@ -139,7 +148,10 @@ export default function ListRoleRequests() {
   };
 
   const handleStatusFilter = (event: SelectChangeEvent<StatusFilterValue>) => {
-    const newValue = event.target.value;
+    setStatus(event.target.value);
+  };
+
+  const setStatus = (newValue: StatusFilterValue) => {
     if (newValue === 'ALL') {
       setSearchParams((params) => {
         params.delete('status');
@@ -157,6 +169,107 @@ export default function ListRoleRequests() {
     setStatusFilter(newValue);
   };
 
+  const search = (
+    <TableTopBarAutocomplete
+      options={searchRows.map(
+        (row: RoleRequestSummary) =>
+          row.id +
+          ';' +
+          displayUserName(row.requester) +
+          ';' +
+          row.request_ownership +
+          ';' +
+          (row.requested_group?.name ?? '') +
+          ';' +
+          (row.status ?? '') +
+          ';' +
+          displayUserName(row.resolver),
+      )}
+      onChange={handleSearchSubmit}
+      onInputChange={(event, newInputValue) => {
+        setSearchInput(newInputValue?.split(';')[0] ?? '');
+      }}
+      defaultValue={searchQuery}
+      renderOption={(props, option) => {
+        const [id, displayName, ownership, group, status, resolver] = option.split(';');
+        return (
+          <li {...props} key={id}>
+            <Grid
+              container
+              sx={{
+                alignItems: 'center',
+              }}>
+              <Grid>
+                <Box>
+                  {displayName} {ownership == 'true' ? 'ownership of' : 'membership to'} {group}
+                </Box>
+                <Typography
+                  variant="body2"
+                  sx={{
+                    color: 'text.secondary',
+                  }}>
+                  {status} {status == 'PENDING' || resolver == '' ? '' : 'by ' + resolver}
+                </Typography>
+              </Grid>
+            </Grid>
+          </li>
+        );
+      }}
+    />
+  );
+
+  if (compact) {
+    return (
+      <>
+        <ChangeTitle title="Role-Based Access Requests" />
+        <Paper>
+          <TableTopBar title="Role-Based Access Requests" search={search}>
+            <CreateRoleRequest currentUser={currentUser} enabled={enableCreateRequest}></CreateRoleRequest>
+          </TableTopBar>
+          <Box sx={{px: 2, pb: 1}}>
+            <StatusFilterChips value={statusFilter} onChange={setStatus} />
+          </Box>
+          <AccessRowList aria-label="role requests">
+            {rows.map((row: RoleRequestSummary) => (
+              <AccessRow
+                key={row.id}
+                to={`/role-requests/${row.id}`}
+                tint={requestStatusTint(row.status)}
+                primary={
+                  <Deletable name={row.requester_role?.name ?? ''} deleted={row.requester_role?.deleted_at != null} />
+                }
+                badge={
+                  <>
+                    <RowBadge label={row.request_ownership ? 'Owner' : 'Member'} />
+                    <RowStatus status={row.status} />
+                  </>
+                }
+                secondary={
+                  <>
+                    <Deletable
+                      name={row.requested_group?.name ?? ''}
+                      deleted={row.requested_group?.deleted_at != null}
+                    />{' '}
+                    ·{' '}
+                    <span title={row.created_at ?? undefined}>{dayjs(row.created_at).startOf('second').fromNow()}</span>
+                  </>
+                }
+              />
+            ))}
+          </AccessRowList>
+          <RowsFallback data={data} error={error} />
+          <RowsPagination
+            count={totalRows}
+            rowsPerPage={rowsPerPage}
+            page={page}
+            onPageChange={handleChangePage}
+            onRowsPerPageChange={handleChangeRowsPerPage}
+          />
+        </Paper>
+      </>
+    );
+  }
+
   return (
     <>
       <ChangeTitle title="Role-Based Access Requests" />
@@ -164,52 +277,7 @@ export default function ListRoleRequests() {
         <TableTopBar title="Role-Based Access Requests">
           <CreateRoleRequest currentUser={currentUser} enabled={enableCreateRequest}></CreateRoleRequest>
           <StatusFilter value={statusFilter} onChange={handleStatusFilter} />
-          <TableTopBarAutocomplete
-            options={searchRows.map(
-              (row: RoleRequestSummary) =>
-                row.id +
-                ';' +
-                displayUserName(row.requester) +
-                ';' +
-                row.request_ownership +
-                ';' +
-                (row.requested_group?.name ?? '') +
-                ';' +
-                (row.status ?? '') +
-                ';' +
-                displayUserName(row.resolver),
-            )}
-            onChange={handleSearchSubmit}
-            onInputChange={(event, newInputValue) => {
-              setSearchInput(newInputValue?.split(';')[0] ?? '');
-            }}
-            defaultValue={searchQuery}
-            renderOption={(props, option) => {
-              const [id, displayName, ownership, group, status, resolver] = option.split(';');
-              return (
-                <li {...props} key={id}>
-                  <Grid
-                    container
-                    sx={{
-                      alignItems: 'center',
-                    }}>
-                    <Grid>
-                      <Box>
-                        {displayName} {ownership == 'true' ? 'ownership of' : 'membership to'} {group}
-                      </Box>
-                      <Typography
-                        variant="body2"
-                        sx={{
-                          color: 'text.secondary',
-                        }}>
-                        {status} {status == 'PENDING' || resolver == '' ? '' : 'by ' + resolver}
-                      </Typography>
-                    </Grid>
-                  </Grid>
-                </li>
-              );
-            }}
-          />
+          {search}
         </TableTopBar>
         <Table sx={{minWidth: 650}} size="small" aria-label="roles">
           <TableHead>
@@ -224,16 +292,7 @@ export default function ListRoleRequests() {
           </TableHead>
           <TableBody>
             {rows.map((row: RoleRequestSummary) => (
-              <TableRow
-                key={row.id}
-                sx={{
-                  bgcolor: ({palette: {highlight}}) =>
-                    row.status == 'APPROVED'
-                      ? highlight.success.main
-                      : row.status == 'REJECTED'
-                        ? highlight.danger.main
-                        : 'inherit',
-                }}>
+              <TableRow key={row.id} sx={{bgcolor: tintBackground(requestStatusTint(row.status))}}>
                 <TableCell>
                   {(row.requester_role?.deleted_at ?? null) != null ? (
                     <Link

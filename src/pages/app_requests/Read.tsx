@@ -1,32 +1,18 @@
 import React from 'react';
-import {Link as RouterLink, useNavigate, useParams} from 'react-router-dom';
+import {useNavigate, useParams} from 'react-router-dom';
 
-import ApprovedIcon from '@mui/icons-material/CheckCircleOutlineOutlined';
 import AppRequestIcon from '@mui/icons-material/AddBox';
-import PendingIcon from '@mui/icons-material/HelpOutlineOutlined';
-import RejectedIcon from '@mui/icons-material/HighlightOff';
-import Timeline from '@mui/lab/Timeline';
-import TimelineConnector from '@mui/lab/TimelineConnector';
-import TimelineContent from '@mui/lab/TimelineContent';
-import TimelineDot from '@mui/lab/TimelineDot';
-import TimelineItem from '@mui/lab/TimelineItem';
-import TimelineOppositeContent, {timelineOppositeContentClasses} from '@mui/lab/TimelineOppositeContent';
-import TimelineSeparator from '@mui/lab/TimelineSeparator';
 import Alert from '@mui/material/Alert';
-import Avatar from '@mui/material/Avatar';
 import Box from '@mui/material/Box';
-import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
-import CircularProgress from '@mui/material/CircularProgress';
 import Container from '@mui/material/Container';
 import Divider from '@mui/material/Divider';
 import FormControl from '@mui/material/FormControl';
 import Grid from '@mui/material/Grid';
-import Link from '@mui/material/Link';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
-import {FormContainer, TextFieldElement} from 'react-hook-form-mui';
+import {FormContainer} from 'react-hook-form-mui';
 import {DatePickerElement} from 'react-hook-form-mui/date-pickers';
 
 import dayjs, {Dayjs} from 'dayjs';
@@ -45,11 +31,17 @@ import PrincipalLink, {principalName} from '../../components/PrincipalLink';
 import {PrincipalChips, pickByIds} from '../../components/Principals';
 import {AccessEndingField, untilIdFor} from '../../components/AccessDuration';
 import {useTagsByIds} from '../../useTagsByIds';
+import {requestedDuration} from '../../components/requests/until';
 import ServicePrincipalOwners from '../../components/ServicePrincipalOwners';
 import ChangeTitle from '../../tab-title';
 import NotFound from '../NotFound';
 import {pluginDataEntry, requestErrorMessage} from '../../helpers';
 import PluginConfigDisplay from '../group_requests/PluginConfigDisplay';
+import RequestHeader from '../../components/requests/RequestHeader';
+import RequestTimeline from '../../components/requests/RequestTimeline';
+import RequestResolution, {RequestReason} from '../../components/requests/RequestResolution';
+import {ReasonField, ResolveButtons} from '../../components/requests/ResolveRequestForm';
+import {InlineLink} from '../../components/requests/RequestLinks';
 
 dayjs.extend(RelativeTime);
 dayjs.extend(IsSameOrBefore);
@@ -63,14 +55,6 @@ interface NamedPrincipals {
   label: string;
   userIds: string[];
   roleIds: string[];
-}
-
-// The seconds from `askedAt` to `endingAt`, rounded as `untilIdFor` rounds, or null for no end.
-function requestedSeconds(endingAt: string | null | undefined, askedAt: string | null | undefined): number | null {
-  if (!endingAt) {
-    return null;
-  }
-  return Math.round(dayjs(endingAt).diff(dayjs(askedAt), 'second') / 100) * 100;
 }
 
 function minLimit(a: number | null, b: number | null): number | null {
@@ -186,11 +170,11 @@ export default function ReadAppRequest() {
   // The approver may shorten a requested end date but not lift it, as sending no date keeps the requested one.
   const ownershipFieldLimit = minLimit(
     ownershipTimeLimit,
-    requestedSeconds(appRequest.requested_ownership_ending_at, appRequest.created_at),
+    requestedDuration(appRequest.created_at, appRequest.requested_ownership_ending_at || null),
   );
   const membershipFieldLimit = minLimit(
     membershipTimeLimit,
-    requestedSeconds(appRequest.requested_membership_ending_at, appRequest.created_at),
+    requestedDuration(appRequest.created_at, appRequest.requested_membership_ending_at || null),
   );
 
   const appOwners: NamedPrincipals = {
@@ -286,12 +270,9 @@ export default function ReadAppRequest() {
   const requesterDisplayName = principalName(appRequest.requester, appRequest.requester_service_principal);
   const appName = appRequest.requested_app_name ?? 'Unknown App';
   const appLink = (
-    <Link
-      to={`/apps/${appName}`}
-      sx={{textDecoration: 'none', color: 'inherit', fontWeight: 500}}
-      component={RouterLink}>
+    <InlineLink to={`/apps/${appName}`} sx={{fontWeight: 500}}>
       {appName}
-    </Link>
+    </InlineLink>
   );
 
   return (
@@ -299,110 +280,36 @@ export default function ReadAppRequest() {
       <ChangeTitle title={`App Request: ${requesterDisplayName} - ${appName}`} />
       <Container maxWidth="lg" sx={{mt: 4, mb: 4}}>
         <Grid container spacing={3}>
-          <Grid
-            size={{
-              xs: 12,
-              md: 5,
-              lg: 3,
-            }}>
-            <Paper
-              sx={{
-                p: 2,
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                justifyContent: 'center',
-                height: 240,
-              }}>
-              <Avatar
-                alt={appRequest.status}
-                sx={{
-                  bgcolor:
-                    appRequest.status == 'PENDING'
-                      ? 'primary.main'
-                      : appRequest.status == 'APPROVED'
-                        ? 'success.main'
-                        : 'error.main',
-                  width: 220,
-                  height: 220,
-                }}
-                variant={'rounded'}>
-                {appRequest.status == 'PENDING' ? (
-                  <PendingIcon sx={{width: 220, height: 220}} />
-                ) : appRequest.status == 'APPROVED' ? (
-                  <ApprovedIcon sx={{width: 220, height: 220}} />
-                ) : (
-                  <RejectedIcon sx={{width: 220, height: 220}} />
-                )}
-              </Avatar>
-            </Paper>
-          </Grid>
-          <Grid
-            size={{
-              xs: 12,
-              md: 7,
-              lg: 9,
-            }}>
-            <Paper
-              sx={{
-                p: 2,
-                height: 240,
-                display: 'flex',
-                flexDirection: 'column',
-                justifyContent: 'center',
-              }}>
-              <Grid container>
-                <Grid sx={{textAlign: 'center', wordBreak: 'break-word'}} size={8}>
-                  <Typography variant="h4">
-                    <PrincipalLink
-                      user={appRequest.requester}
-                      servicePrincipal={appRequest.requester_service_principal}
-                      fontWeight={500}
-                    />
+          <RequestHeader
+            status={appRequest.status}
+            subject={
+              <PrincipalLink
+                user={appRequest.requester}
+                servicePrincipal={appRequest.requester_service_principal}
+                fontWeight={500}
+              />
+            }
+            subjectNote={
+              appRequest.requester_service_principal != null && (
+                <Stack direction="row" sx={{justifyContent: 'center', alignItems: 'center', gap: 1, my: 1}}>
+                  <Typography variant="body2" color="text.secondary">
+                    Owned by
                   </Typography>
-                  {appRequest.requester_service_principal != null && (
-                    <Stack direction="row" sx={{justifyContent: 'center', alignItems: 'center', gap: 1, my: 1}}>
-                      <Typography variant="body2" color="text.secondary">
-                        Owned by
-                      </Typography>
-                      <ServicePrincipalOwners owners={appRequest.requester_service_principal.owners} />
-                    </Stack>
-                  )}
-                  <Typography variant="h5">
-                    {appRequest.status == 'PENDING' ? 'is requesting' : 'requested'} the creation of app
-                  </Typography>
-                  <Typography variant="h4" sx={{fontWeight: 500}}>
-                    {appRequest.status == 'APPROVED' ? appLink : appName}
-                  </Typography>
-                </Grid>
-                <Divider orientation="vertical" flexItem sx={{mr: '-1px'}} />
-                <Grid
-                  sx={{display: 'flex', flexDirection: 'column', justifyContent: 'center', textAlign: 'center'}}
-                  size={4}>
-                  <Typography variant="h6">Status</Typography>
-                  <Typography variant="h4">
-                    <b>{appRequest.status}</b>
-                  </Typography>
-                </Grid>
-              </Grid>
-            </Paper>
-          </Grid>
+                  <ServicePrincipalOwners owners={appRequest.requester_service_principal.owners} />
+                </Stack>
+              )
+            }
+            action={<>{appRequest.status == 'PENDING' ? 'is requesting' : 'requested'} the creation of app</>}
+            target={appRequest.status == 'APPROVED' ? appLink : appName}
+          />
           <Grid size={12}>
-            <Timeline sx={{[`& .${timelineOppositeContentClasses.root}`]: {flex: 0.1}}}>
-              <TimelineItem>
-                <TimelineOppositeContent sx={{m: 'auto 0'}} align="right">
-                  <span title={appRequest.created_at ?? undefined}>
-                    {dayjs(appRequest.created_at).startOf('second').fromNow()}
-                  </span>
-                </TimelineOppositeContent>
-                <TimelineSeparator>
-                  <TimelineConnector />
-                  <TimelineDot color="primary">
-                    <AppRequestIcon />
-                  </TimelineDot>
-                  <TimelineConnector />
-                </TimelineSeparator>
-                <TimelineContent>
+            <RequestTimeline
+              status={appRequest.status}
+              createdAt={appRequest.created_at}
+              resolvedAt={appRequest.resolved_at}
+              icon={<AppRequestIcon />}
+              request={
+                <>
                   <Paper sx={{p: 2, my: 1}}>
                     <Typography variant="body1">
                       <b>
@@ -416,9 +323,7 @@ export default function ReadAppRequest() {
                       {'the creation of app '}
                       <b>{appRequest.status == 'APPROVED' ? appLink : appName}</b>
                     </Typography>
-                    <Typography variant="body2" sx={{pt: 1}}>
-                      <b>Reason:</b> {appRequest.request_reason ? appRequest.request_reason : 'No reason given'}
-                    </Typography>
+                    <RequestReason reason={appRequest.request_reason} sx={{pt: 1}} />
                     {appRequest.access_reason ? (
                       <Typography variant="body2" sx={{pt: 1}}>
                         <b>Access justification:</b> {appRequest.access_reason}
@@ -513,251 +418,180 @@ export default function ReadAppRequest() {
                       ))}
                     </Grid>
                   </Paper>
-                </TimelineContent>
-              </TimelineItem>
-              <TimelineItem>
-                <TimelineOppositeContent sx={{m: 'auto 0'}} align="right">
-                  {appRequest.resolved_at != null ? (
-                    <span title={appRequest.resolved_at}>
-                      {dayjs(appRequest.resolved_at).startOf('second').fromNow()}
-                    </span>
-                  ) : null}
-                </TimelineOppositeContent>
-                <TimelineSeparator>
-                  <TimelineConnector />
-                  {appRequest.status == 'PENDING' ? (
-                    <TimelineDot color="primary">
-                      <PendingIcon />
-                    </TimelineDot>
-                  ) : appRequest.status == 'APPROVED' ? (
-                    <TimelineDot color="success">
-                      <ApprovedIcon />
-                    </TimelineDot>
-                  ) : (
-                    <TimelineDot color="error">
-                      <RejectedIcon />
-                    </TimelineDot>
-                  )}
-                  <TimelineConnector />
-                </TimelineSeparator>
-                <TimelineContent>
-                  {appRequest.status == 'PENDING' ? (
-                    canResolve ? (
-                      <Box sx={{my: 2}}>
-                        <Paper sx={{p: 2}}>
-                          <Typography variant="body1">
-                            {ownRequest ? (
-                              <>
-                                Request is <b>pending</b>. You may withdraw your request by rejecting it below.
-                              </>
-                            ) : (
-                              <>
-                                Request is <b>pending</b>. Review the requested app above, optionally change the end
-                                dates, then approve or reject.
-                              </>
-                            )}
-                          </Typography>
-                        </Paper>
-                        <Paper sx={{p: 2, mt: 1}}>
-                          <FormContainer<ResolveRequestForm>
-                            defaultValues={defaultFormValues}
-                            onSuccess={(formData) => submit(formData)}>
-                            {requestError != '' ? (
-                              <Alert severity="error" sx={{my: 1}}>
-                                {requestError}
-                              </Alert>
-                            ) : null}
-                            {canApprove && (
-                              <DepartedPrincipalsWarning
-                                places={departedPlaces}
-                                hint={
-                                  noAppOwnerActive
-                                    ? 'At least one app owner must still be active to approve it.'
-                                    : 'They will be skipped on approval.'
-                                }
-                              />
-                            )}
-                            {canApprove && (
-                              <>
-                                <ConstraintsUnavailableAlert constraints={tagConstraints} action="approval" />
+                </>
+              }
+              resolution={
+                appRequest.status == 'PENDING' ? (
+                  canResolve ? (
+                    <Box sx={{my: 2}}>
+                      <Paper sx={{p: 2}}>
+                        <Typography variant="body1">
+                          {ownRequest ? (
+                            <>
+                              Request is <b>pending</b>. You may withdraw your request by rejecting it below.
+                            </>
+                          ) : (
+                            <>
+                              Request is <b>pending</b>. Review the requested app above, optionally change the end
+                              dates, then approve or reject.
+                            </>
+                          )}
+                        </Typography>
+                      </Paper>
+                      <Paper sx={{p: 2, mt: 1}}>
+                        <FormContainer<ResolveRequestForm>
+                          defaultValues={defaultFormValues}
+                          onSuccess={(formData) => submit(formData)}>
+                          {requestError != '' ? (
+                            <Alert severity="error" sx={{my: 1}}>
+                              {requestError}
+                            </Alert>
+                          ) : null}
+                          {canApprove && (
+                            <DepartedPrincipalsWarning
+                              places={departedPlaces}
+                              hint={
+                                noAppOwnerActive
+                                  ? 'At least one app owner must still be active to approve it.'
+                                  : 'They will be skipped on approval.'
+                              }
+                            />
+                          )}
+                          {canApprove && (
+                            <>
+                              <ConstraintsUnavailableAlert constraints={tagConstraints} action="approval" />
+                              <Grid container columnSpacing={2} rowSpacing={0} sx={{alignItems: 'flex-start'}}>
+                                {ownershipTimeLimit != null && (
+                                  <Grid size={12}>
+                                    <Typography variant="subtitle2" sx={{color: 'text.accent', pt: 1}}>
+                                      {'Ownership is limited to ' +
+                                        timeLimitLabel(ownershipTimeLimit) +
+                                        ' by a tag constraint.'}
+                                    </Typography>
+                                  </Grid>
+                                )}
+                                <Grid size={{xs: 12, sm: 6}}>
+                                  <AccessEndingField
+                                    name="resolved_ownership_ending_at"
+                                    label="Ownership Ending At"
+                                    timeLimit={ownershipFieldLimit}
+                                    constraintsBlocked={tagConstraints.blocked}
+                                    setUntil={setOwnershipUntil}
+                                  />
+                                </Grid>
+                                <Grid size={{xs: 12, sm: 6}}>
+                                  {ownershipUntil == 'custom' ? (
+                                    <FormControl margin="normal" fullWidth>
+                                      <DatePickerElement
+                                        label="Custom End Date"
+                                        name="resolved_ownership_ending_at_custom"
+                                        shouldDisableDate={(date: Dayjs) => date.isSameOrBefore(dayjs(), 'day')}
+                                        maxDate={customMaxDate(
+                                          ownershipTimeLimit,
+                                          appRequest.requested_ownership_ending_at,
+                                        )}
+                                      />
+                                    </FormControl>
+                                  ) : null}
+                                </Grid>
+                              </Grid>
+                              {namesMembers && (
                                 <Grid container columnSpacing={2} rowSpacing={0} sx={{alignItems: 'flex-start'}}>
-                                  {ownershipTimeLimit != null && (
+                                  {membershipTimeLimit != null && (
                                     <Grid size={12}>
                                       <Typography variant="subtitle2" sx={{color: 'text.accent', pt: 1}}>
-                                        {'Ownership is limited to ' +
-                                          timeLimitLabel(ownershipTimeLimit) +
+                                        {'Membership is limited to ' +
+                                          timeLimitLabel(membershipTimeLimit) +
                                           ' by a tag constraint.'}
                                       </Typography>
                                     </Grid>
                                   )}
-                                  <Grid size={6}>
+                                  <Grid size={{xs: 12, sm: 6}}>
                                     <AccessEndingField
-                                      name="resolved_ownership_ending_at"
-                                      label="Ownership Ending At"
-                                      timeLimit={ownershipFieldLimit}
+                                      name="resolved_membership_ending_at"
+                                      label="Membership Ending At"
+                                      timeLimit={membershipFieldLimit}
                                       constraintsBlocked={tagConstraints.blocked}
-                                      setUntil={setOwnershipUntil}
+                                      setUntil={setMembershipUntil}
                                     />
                                   </Grid>
-                                  <Grid size={6}>
-                                    {ownershipUntil == 'custom' ? (
+                                  <Grid size={{xs: 12, sm: 6}}>
+                                    {membershipUntil == 'custom' ? (
                                       <FormControl margin="normal" fullWidth>
                                         <DatePickerElement
-                                          label="Custom End Date"
-                                          name="resolved_ownership_ending_at_custom"
+                                          label="Custom Membership End Date"
+                                          name="resolved_membership_ending_at_custom"
                                           shouldDisableDate={(date: Dayjs) => date.isSameOrBefore(dayjs(), 'day')}
                                           maxDate={customMaxDate(
-                                            ownershipTimeLimit,
-                                            appRequest.requested_ownership_ending_at,
+                                            membershipTimeLimit,
+                                            appRequest.requested_membership_ending_at,
                                           )}
                                         />
                                       </FormControl>
                                     ) : null}
                                   </Grid>
                                 </Grid>
-                                {namesMembers && (
-                                  <Grid container columnSpacing={2} rowSpacing={0} sx={{alignItems: 'flex-start'}}>
-                                    {membershipTimeLimit != null && (
-                                      <Grid size={12}>
-                                        <Typography variant="subtitle2" sx={{color: 'text.accent', pt: 1}}>
-                                          {'Membership is limited to ' +
-                                            timeLimitLabel(membershipTimeLimit) +
-                                            ' by a tag constraint.'}
-                                        </Typography>
-                                      </Grid>
-                                    )}
-                                    <Grid size={6}>
-                                      <AccessEndingField
-                                        name="resolved_membership_ending_at"
-                                        label="Membership Ending At"
-                                        timeLimit={membershipFieldLimit}
-                                        constraintsBlocked={tagConstraints.blocked}
-                                        setUntil={setMembershipUntil}
-                                      />
-                                    </Grid>
-                                    <Grid size={6}>
-                                      {membershipUntil == 'custom' ? (
-                                        <FormControl margin="normal" fullWidth>
-                                          <DatePickerElement
-                                            label="Custom Membership End Date"
-                                            name="resolved_membership_ending_at_custom"
-                                            shouldDisableDate={(date: Dayjs) => date.isSameOrBefore(dayjs(), 'day')}
-                                            maxDate={customMaxDate(
-                                              membershipTimeLimit,
-                                              appRequest.requested_membership_ending_at,
-                                            )}
-                                          />
-                                        </FormControl>
-                                      ) : null}
-                                    </Grid>
-                                  </Grid>
-                                )}
-                                <Divider sx={{my: 2}} />
-                              </>
-                            )}
-                            <FormControl margin="normal" fullWidth>
-                              <TextFieldElement
-                                label={
-                                  ownRequest
-                                    ? 'Why? (provide a reason)'
-                                    : 'Why is this app creation approved or rejected? (provide a reason)'
-                                }
-                                name="reason"
-                                multiline
-                                rows={4}
-                                rules={{maxLength: 1024}}
-                                parseError={(error) => {
-                                  if (error?.message != '') return error?.message ?? '';
-                                  if (error.type == 'maxLength')
-                                    return 'Reason can be at most 1024 characters in length';
-                                  return '';
-                                }}
-                              />
-                            </FormControl>
-                            <FormControl margin="normal" style={{flexDirection: 'row'}}>
-                              {canApprove && (
-                                <Button
-                                  variant="contained"
-                                  color="success"
-                                  size="large"
-                                  type="submit"
-                                  startIcon={<ApprovedIcon />}
-                                  sx={{mx: 2}}
-                                  disabled={submitting || tagConstraints.blocked || noAppOwnerActive}
-                                  onClick={() => setApproved(true)}>
-                                  Approve
-                                </Button>
                               )}
-                              <Button
-                                variant="contained"
-                                color="error"
-                                size="large"
-                                type="submit"
-                                startIcon={<RejectedIcon />}
-                                sx={{mx: 2}}
-                                disabled={submitting}
-                                onClick={() => setApproved(false)}>
-                                {ownRequest ? 'Withdraw' : 'Reject'}
-                              </Button>
-                              {submitting ? <CircularProgress sx={{mx: 2}} size={40} /> : null}
-                            </FormControl>
-                          </FormContainer>
-                        </Paper>
-                      </Box>
-                    ) : (
-                      <Paper sx={{p: 2, my: 2}}>
-                        <Typography variant="body1">
-                          Request is <b>pending</b> and can be reviewed by Access admins.
-                        </Typography>
+                              <Divider sx={{my: 2}} />
+                            </>
+                          )}
+                          <ReasonField
+                            label={
+                              ownRequest
+                                ? 'Why? (provide a reason)'
+                                : 'Why is this app creation approved or rejected? (provide a reason)'
+                            }
+                          />
+                          <ResolveButtons
+                            canApprove={canApprove}
+                            approveDisabled={tagConstraints.blocked || noAppOwnerActive}
+                            submitting={submitting}
+                            setApproved={setApproved}
+                            rejectLabel={ownRequest ? 'Withdraw' : 'Reject'}
+                          />
+                        </FormContainer>
                       </Paper>
-                    )
+                    </Box>
                   ) : (
                     <Paper sx={{p: 2, my: 2}}>
                       <Typography variant="body1">
-                        {appRequest.resolver_service_principal != null ? (
-                          <b>
-                            <PrincipalLink servicePrincipal={appRequest.resolver_service_principal} />
-                          </b>
-                        ) : appRequest.resolver == null ? (
-                          <b>Access</b>
-                        ) : (
-                          <Link
-                            to={`/users/${appRequest.resolver?.email.toLowerCase()}`}
-                            sx={{textDecoration: 'none', color: 'inherit'}}
-                            component={RouterLink}>
-                            <b>{appRequest.resolver?.email.toLowerCase()}</b>
-                          </Link>
-                        )}
-                        {appRequest.status == 'APPROVED' ? (
-                          <>
-                            {' approved the request and created app '}
-                            <b>{appLink}</b>
-                            {'.'}
-                          </>
-                        ) : (
-                          ' rejected the request.'
-                        )}
+                        Request is <b>pending</b> and can be reviewed by Access admins.
                       </Typography>
-                      <Typography variant="body2" sx={{py: 1}}>
-                        <b>Reason:</b> {appRequest.resolution_reason ? appRequest.resolution_reason : 'No reason given'}
-                      </Typography>
-                      {appRequest.status == 'APPROVED' && (
-                        <>
-                          <Typography variant="body2">
-                            <b>Ownership Ending:</b> {endingLabel(appRequest.resolved_ownership_ending_at)}
-                          </Typography>
-                          {namesMembers && (
-                            <Typography variant="body2">
-                              <b>Membership Ending:</b> {endingLabel(appRequest.resolved_membership_ending_at)}
-                            </Typography>
-                          )}
-                        </>
-                      )}
                     </Paper>
-                  )}
-                </TimelineContent>
-              </TimelineItem>
-            </Timeline>
+                  )
+                ) : (
+                  <RequestResolution
+                    resolver={appRequest.resolver}
+                    resolverServicePrincipal={appRequest.resolver_service_principal}
+                    outcome={
+                      appRequest.status == 'APPROVED' ? (
+                        <>
+                          {' approved the request and created app '}
+                          <b>{appLink}</b>
+                          {'.'}
+                        </>
+                      ) : (
+                        ' rejected the request.'
+                      )
+                    }
+                    reason={appRequest.resolution_reason}
+                    reasonSx={{py: 1}}>
+                    {appRequest.status == 'APPROVED' && (
+                      <>
+                        <Typography variant="body2">
+                          <b>Ownership Ending:</b> {endingLabel(appRequest.resolved_ownership_ending_at)}
+                        </Typography>
+                        {namesMembers && (
+                          <Typography variant="body2">
+                            <b>Membership Ending:</b> {endingLabel(appRequest.resolved_membership_ending_at)}
+                          </Typography>
+                        )}
+                      </>
+                    )}
+                  </RequestResolution>
+                )
+              }
+            />
           </Grid>
         </Grid>
       </Container>

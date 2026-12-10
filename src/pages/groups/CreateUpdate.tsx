@@ -13,7 +13,6 @@ import DialogTitle from '@mui/material/DialogTitle';
 import EditIcon from '@mui/icons-material/Edit';
 import FormControl from '@mui/material/FormControl';
 import GroupAddIcon from '@mui/icons-material/GroupAdd';
-import IconButton from '@mui/material/IconButton';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 
@@ -44,6 +43,7 @@ import {canManageGroup, isAccessAdmin, isAppOwnerGroupOwner} from '../../authori
 import accessConfig, {requireDescriptions} from '../../config/accessConfig';
 import AppGroupLifecyclePluginConfigurationForm from '../../components/AppGroupLifecyclePluginConfigurationForm';
 import {requestErrorMessage, pluginDataEntry} from '../../helpers';
+import {HeaderAction} from '../../components/HeaderActions';
 
 interface GroupButtonProps {
   defaultGroupType: 'okta_group' | 'app_group' | 'role_group';
@@ -60,9 +60,13 @@ function GroupButton(props: GroupButtonProps) {
     );
   } else {
     return (
-      <IconButton aria-label="edit" onClick={() => props.setOpen(true)}>
-        <EditIcon />
-      </IconButton>
+      <HeaderAction
+        label="Edit"
+        aria-label="edit"
+        icon={<EditIcon />}
+        onClick={() => props.setOpen(true)}
+        opensDialog
+      />
     );
   }
 }

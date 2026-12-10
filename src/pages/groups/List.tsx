@@ -25,9 +25,17 @@ import TableTopBar, {TableTopBarAutocomplete} from '../../components/TableTopBar
 import LinkTableRow from '../../components/LinkTableRow';
 import MarkdownDescription from '../../components/MarkdownDescription';
 import {useSearchInput} from '../../useSearchInput';
+import useMediaQuery from '@mui/material/useMediaQuery';
+import {useTheme} from '@mui/material/styles';
+import {AccessRow, AccessRowList} from '../../components/rows/AccessRow';
+import {RowsPagination} from '../../components/rows/RowsPagination';
+import {RowsFallback} from '../../components/rows/EmptyRows';
+import {RowBadge} from '../../components/rows/RowChips';
 
 export default function ListGroups() {
   const navigate = useNavigate();
+  // Below `md` the table, at least 650px wide, becomes rows.
+  const compact = useMediaQuery(useTheme().breakpoints.down('md'), {noSsr: true});
   const currentUser = useCurrentUser();
 
   const [searchParams, setSearchParams] = useSearchParams();
@@ -44,7 +52,7 @@ export default function ListGroups() {
     setRowsPerPage(parseInt(searchParams.get('size') ?? '20', 10));
   }, [searchParams]);
 
-  const {data} = useGroups({
+  const {data, error} = useGroups({
     queryParams: Object.assign({page: page + 1, size: rowsPerPage}, searchQuery == null ? null : {q: searchQuery}),
   });
 
@@ -102,6 +110,50 @@ export default function ListGroups() {
     setSearchQuery(newValue);
   };
 
+  const search = (
+    <TableTopBarAutocomplete
+      options={searchRows.map((row: GroupSummary) => row.name)}
+      onChange={handleSearchSubmit}
+      onInputChange={(event, newInputValue) => setSearchInput(newInputValue)}
+      defaultValue={searchQuery}
+    />
+  );
+
+  if (compact) {
+    return (
+      <>
+        <ChangeTitle title="Groups" />
+        <Paper>
+          <TableTopBar title="Groups" search={search}>
+            <Button variant="contained" onClick={() => void navigate('/tags/')} endIcon={<TagIcon />}>
+              Tags
+            </Button>
+            <CreateUpdateGroup currentUser={currentUser}></CreateUpdateGroup>
+          </TableTopBar>
+          <AccessRowList aria-label="groups">
+            {rows.map((row: GroupSummary) => (
+              <AccessRow
+                key={row.id}
+                to={`/groups/${row.name}`}
+                primary={row.name}
+                badge={row.type === 'okta_group' ? undefined : <RowBadge label={displayGroupType(row)} />}
+                secondary={<MarkdownDescription description={row.description} inline />}
+              />
+            ))}
+          </AccessRowList>
+          <RowsFallback data={data} error={error} />
+          <RowsPagination
+            count={totalRows}
+            rowsPerPage={rowsPerPage}
+            page={page}
+            onPageChange={handleChangePage}
+            onRowsPerPageChange={handleChangeRowsPerPage}
+          />
+        </Paper>
+      </>
+    );
+  }
+
   return (
     <>
       <ChangeTitle title="Groups" />
@@ -111,12 +163,7 @@ export default function ListGroups() {
             Tags
           </Button>
           <CreateUpdateGroup currentUser={currentUser}></CreateUpdateGroup>
-          <TableTopBarAutocomplete
-            options={searchRows.map((row: GroupSummary) => row.name)}
-            onChange={handleSearchSubmit}
-            onInputChange={(event, newInputValue) => setSearchInput(newInputValue)}
-            defaultValue={searchQuery}
-          />
+          {search}
         </TableTopBar>
         <Table sx={{minWidth: 650}} size="small" aria-label="groups">
           <TableHead>
