@@ -132,10 +132,14 @@ export function PrincipalsField(props: PrincipalsFieldProps) {
       role,
     })),
   ];
-  const value: PrincipalOption[] = [
-    ...props.users.map((user): PrincipalOption => ({kind: 'user', user})),
-    ...props.roles.map((role): PrincipalOption => ({kind: 'role', role})),
-  ];
+  // Memoized because Autocomplete clears the typed search whenever `value` changes identity.
+  const value = React.useMemo(
+    (): PrincipalOption[] => [
+      ...props.users.map((user): PrincipalOption => ({kind: 'user', user})),
+      ...props.roles.map((role): PrincipalOption => ({kind: 'role', role})),
+    ],
+    [props.users, props.roles],
+  );
   const helperText = rolesError ? ROLES_IN_ROLE_ERROR : props.helperText;
 
   return (
