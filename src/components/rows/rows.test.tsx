@@ -5,6 +5,7 @@ import {MemoryRouter} from 'react-router-dom';
 import {ThemeProvider, createTheme} from '@mui/material/styles';
 
 import {AccessRow, AccessRowList} from './AccessRow';
+import {RowsFallback} from './EmptyRows';
 import {ConfirmIconButton, InlineConfirm} from './InlineConfirm';
 import {AccessPathChip, RowBadge, TagChip} from './RowChips';
 
@@ -94,6 +95,26 @@ describe('AccessRow', () => {
     await userEvent.click(screen.getByRole('button', {name: 'Review'}));
     expect(review).toHaveBeenCalledOnce();
     expect(screen.getByRole('link')).not.toContainElement(screen.getByRole('button', {name: 'Review'}));
+  });
+});
+
+describe('RowsFallback', () => {
+  it('says nothing while the page loads, so the list never reads as empty early', () => {
+    const {container} = render(<RowsFallback data={undefined} error={null} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it('says None once an empty page arrives, and nothing beside rows', () => {
+    const {container, rerender} = render(<RowsFallback data={{items: []}} error={null} />);
+    expect(container).toHaveTextContent(/^None$/);
+    rerender(<RowsFallback data={{items: [{id: 'group-1'}]}} error={null} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it('shows why the page failed to load instead of None', () => {
+    render(<RowsFallback data={undefined} error={{payload: 'Network error (Failed to fetch)'}} />);
+    expect(screen.getByRole('alert')).toHaveTextContent('Network error (Failed to fetch)');
+    expect(screen.queryByText('None')).not.toBeInTheDocument();
   });
 });
 

@@ -1,3 +1,4 @@
+import Box from '@mui/material/Box';
 import Chip, {ChipProps} from '@mui/material/Chip';
 import TagIcon from '@mui/icons-material/LocalOffer';
 
@@ -45,4 +46,19 @@ export function TagChip({name, fromApp, enabled = true, size = 'small', sx, ...p
       {...props}
     />
   );
+}
+
+// A request's status in words, beside its tint.
+export function RowStatus({status}: {status: string | null | undefined}) {
+  if (status == null) return null;
+  return (
+    <Box component="span" sx={{typography: 'caption', fontWeight: 600, color: 'text.secondary', flexShrink: 0}}>
+      {status.charAt(0) + status.slice(1).toLowerCase()}
+    </Box>
+  );
+}
+
+// A name struck through when what it names has been deleted, as the tables show it.
+export function Deletable({name, deleted}: {name: string; deleted: boolean}) {
+  return deleted ? <s>{name}</s> : <>{name}</>;
 }

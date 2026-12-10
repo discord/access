@@ -21,9 +21,28 @@ export function latestMembership(memberships: Array<MembershipLike>): Membership
   return memberships.reduce(selectLastTime);
 }
 
-// Reads within a sentence: "never ends" or "ends in 3 months".
+// Reads within a sentence: "never ends", "ends in 3 months" or "ended 2 days ago".
 export function endingPhrase(endedAt: string | null | undefined): string {
-  return endedAt == null ? 'never ends' : `ends ${dayjs(endedAt).startOf('second').fromNow()}`;
+  if (endedAt == null) return 'never ends';
+  const when = dayjs(endedAt).startOf('second');
+  return `${when.isBefore(dayjs()) ? 'ended' : 'ends'} ${when.fromNow()}`;
+}
+
+/**
+ * When expiring access ends, within a row's line, and whether it was reviewed and left to end.
+ *
+ * @param props.endedAt - when the access ends or ended, or null for never
+ * @param props.reviewed - whether an owner reviewed it and chose not to renew it
+ * @returns the phrase, with the exact time on hover
+ */
+export function ExpiringPhrase({endedAt, reviewed}: {endedAt: string | null | undefined; reviewed?: boolean | null}) {
+  // One element, so a row's line wraps within the phrase rather than before its second half.
+  return (
+    <span>
+      <span title={endedAt ?? undefined}>{endingPhrase(endedAt)}</span>
+      {reviewed && ' · reviewed, not renewed'}
+    </span>
+  );
 }
 
 interface EndingProps {

@@ -25,9 +25,16 @@ import TableTopBar, {TableTopBarAutocomplete} from '../../components/TableTopBar
 import LinkTableRow from '../../components/LinkTableRow';
 import MarkdownDescription from '../../components/MarkdownDescription';
 import {useSearchInput} from '../../useSearchInput';
+import useMediaQuery from '@mui/material/useMediaQuery';
+import {useTheme} from '@mui/material/styles';
+import {AccessRow, AccessRowList} from '../../components/rows/AccessRow';
+import {RowsPagination} from '../../components/rows/RowsPagination';
+import {RowsFallback} from '../../components/rows/EmptyRows';
 
 export default function ListRoles() {
   const navigate = useNavigate();
+  // Below `md` the table, at least 650px wide, becomes rows.
+  const compact = useMediaQuery(useTheme().breakpoints.down('md'), {noSsr: true});
   const currentUser = useCurrentUser();
 
   const [searchParams, setSearchParams] = useSearchParams();
@@ -44,7 +51,7 @@ export default function ListRoles() {
     setRowsPerPage(parseInt(searchParams.get('size') ?? '20', 10));
   }, [searchParams]);
 
-  const {data} = useRoles({
+  const {data, error} = useRoles({
     queryParams: Object.assign({page: page + 1, size: rowsPerPage}, searchQuery == null ? null : {q: searchQuery}),
   });
 
@@ -102,6 +109,49 @@ export default function ListRoles() {
     setSearchQuery(newValue);
   };
 
+  const search = (
+    <TableTopBarAutocomplete
+      options={searchRows.map((row: RoleGroupListItem) => row.name)}
+      onChange={handleSearchSubmit}
+      onInputChange={(event, newInputValue) => setSearchInput(newInputValue)}
+      defaultValue={searchQuery}
+    />
+  );
+
+  if (compact) {
+    return (
+      <>
+        <ChangeTitle title="Roles" />
+        <Paper>
+          <TableTopBar title="Roles" search={search}>
+            <Button variant="contained" onClick={() => void navigate('/tags/')} endIcon={<SellIcon />}>
+              Tags
+            </Button>
+            <CreateUpdateGroup defaultGroupType="role_group" currentUser={currentUser}></CreateUpdateGroup>
+          </TableTopBar>
+          <AccessRowList aria-label="roles">
+            {rows.map((row: RoleGroupListItem) => (
+              <AccessRow
+                key={row.id}
+                to={`/roles/${row.name}`}
+                primary={row.name}
+                secondary={<MarkdownDescription description={row.description} inline />}
+              />
+            ))}
+          </AccessRowList>
+          <RowsFallback data={data} error={error} />
+          <RowsPagination
+            count={totalRows}
+            rowsPerPage={rowsPerPage}
+            page={page}
+            onPageChange={handleChangePage}
+            onRowsPerPageChange={handleChangeRowsPerPage}
+          />
+        </Paper>
+      </>
+    );
+  }
+
   return (
     <>
       <ChangeTitle title="Roles" />
@@ -111,12 +161,7 @@ export default function ListRoles() {
             Tags
           </Button>
           <CreateUpdateGroup defaultGroupType="role_group" currentUser={currentUser}></CreateUpdateGroup>
-          <TableTopBarAutocomplete
-            options={searchRows.map((row: RoleGroupListItem) => row.name)}
-            onChange={handleSearchSubmit}
-            onInputChange={(event, newInputValue) => setSearchInput(newInputValue)}
-            defaultValue={searchQuery}
-          />
+          {search}
         </TableTopBar>
         <Table sx={{minWidth: 650}} size="small" aria-label="roles">
           <TableHead>

@@ -28,9 +28,16 @@ import {useGroupRequests} from '../../api/apiComponents';
 import {emptyTableRows, displayUserName, perPage} from '../../helpers';
 import TablePaginationActions from '../../components/actions/TablePaginationActions';
 import TableTopBar, {TableTopBarAutocomplete} from '../../components/TableTopBar';
-import StatusFilter, {StatusFilterValue} from '../../components/StatusFilter';
+import StatusFilter, {StatusFilterChips, StatusFilterValue} from '../../components/StatusFilter';
 import {GroupRequestDetail} from '../../api/apiSchemas';
 import {useSearchInput} from '../../useSearchInput';
+import useMediaQuery from '@mui/material/useMediaQuery';
+import {useTheme} from '@mui/material/styles';
+import {AccessRow, AccessRowList} from '../../components/rows/AccessRow';
+import {Deletable, RowStatus} from '../../components/rows/RowChips';
+import {RowsPagination} from '../../components/rows/RowsPagination';
+import {RowsFallback} from '../../components/rows/EmptyRows';
+import {requestStatusTint, tintBackground} from '../../components/rows/tints';
 
 dayjs.extend(RelativeTime);
 
@@ -38,6 +45,8 @@ export default function ListGroupRequests() {
   const currentUser = useCurrentUser();
 
   const navigate = useNavigate();
+  // Below `md` the table, at least 650px wide, becomes rows.
+  const compact = useMediaQuery(useTheme().breakpoints.down('md'), {noSsr: true});
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [requesterUserId, setRequesterUserId] = React.useState<string | null>(null);
@@ -61,7 +70,7 @@ export default function ListGroupRequests() {
     setRowsPerPage(parseInt(searchParams.get('size') ?? '20', 10));
   }, [searchParams]);
 
-  const {data} = useGroupRequests({
+  const {data, error} = useGroupRequests({
     queryParams: {
       page: page + 1,
       size: rowsPerPage,
@@ -129,7 +138,10 @@ export default function ListGroupRequests() {
   };
 
   const handleStatusFilter = (event: SelectChangeEvent<StatusFilterValue>) => {
-    const newValue = event.target.value;
+    setStatus(event.target.value);
+  };
+
+  const setStatus = (newValue: StatusFilterValue) => {
     if (newValue === 'ALL') {
       setSearchParams((params) => {
         params.delete('status');
@@ -147,6 +159,98 @@ export default function ListGroupRequests() {
     setStatusFilter(newValue);
   };
 
+  const search = (
+    <TableTopBarAutocomplete
+      options={searchRows.map(
+        (row: GroupRequestDetail) =>
+          row.id +
+          ';' +
+          displayUserName(row.requester) +
+          ';' +
+          (row.requested_group_name ?? '') +
+          ';' +
+          (row.status ?? '') +
+          ';' +
+          displayUserName(row.resolver),
+      )}
+      onChange={handleSearchSubmit}
+      onInputChange={(event, newInputValue) => {
+        setSearchInput(newInputValue?.split(';')[0] ?? '');
+      }}
+      defaultValue={searchQuery}
+      renderOption={(props, option) => {
+        const [id, displayName, group_name, status, resolver] = option.split(';');
+        return (
+          <li {...props} key={id}>
+            <Grid
+              container
+              sx={{
+                alignItems: 'center',
+              }}>
+              <Grid>
+                <Box>
+                  {displayName} is requesting the creation of {group_name}
+                </Box>
+                <Typography
+                  variant="body2"
+                  sx={{
+                    color: 'text.secondary',
+                  }}>
+                  {status} {status == 'PENDING' || resolver == '' ? '' : 'by ' + resolver}
+                </Typography>
+              </Grid>
+            </Grid>
+          </li>
+        );
+      }}
+    />
+  );
+
+  if (compact) {
+    return (
+      <>
+        <ChangeTitle title="Group Requests" />
+        <Paper>
+          <TableTopBar title="Group Requests" search={search}>
+            <CreateGroupRequest currentUser={currentUser}></CreateGroupRequest>
+          </TableTopBar>
+          <Box sx={{px: 2, pb: 1}}>
+            <StatusFilterChips value={statusFilter} onChange={setStatus} />
+          </Box>
+          <AccessRowList aria-label="group requests">
+            {rows.map((row: GroupRequestDetail) => (
+              <AccessRow
+                key={row.id}
+                to={`/group-requests/${row.id}`}
+                tint={requestStatusTint(row.status)}
+                primary={row.requested_group_name}
+                badge={
+                  <>
+                    <RowStatus status={row.status} />
+                  </>
+                }
+                secondary={
+                  <>
+                    <Deletable name={displayUserName(row.requester)} deleted={row.requester?.deleted_at != null} /> ·{' '}
+                    <span title={row.created_at ?? undefined}>{dayjs(row.created_at).startOf('second').fromNow()}</span>
+                  </>
+                }
+              />
+            ))}
+          </AccessRowList>
+          <RowsFallback data={data} error={error} />
+          <RowsPagination
+            count={totalRows}
+            rowsPerPage={rowsPerPage}
+            page={page}
+            onPageChange={handleChangePage}
+            onRowsPerPageChange={handleChangeRowsPerPage}
+          />
+        </Paper>
+      </>
+    );
+  }
+
   return (
     <>
       <ChangeTitle title="Group Requests" />
@@ -154,50 +258,7 @@ export default function ListGroupRequests() {
         <TableTopBar title="Group Requests">
           <CreateGroupRequest currentUser={currentUser}></CreateGroupRequest>
           <StatusFilter value={statusFilter} onChange={handleStatusFilter} />
-          <TableTopBarAutocomplete
-            options={searchRows.map(
-              (row: GroupRequestDetail) =>
-                row.id +
-                ';' +
-                displayUserName(row.requester) +
-                ';' +
-                (row.requested_group_name ?? '') +
-                ';' +
-                (row.status ?? '') +
-                ';' +
-                displayUserName(row.resolver),
-            )}
-            onChange={handleSearchSubmit}
-            onInputChange={(event, newInputValue) => {
-              setSearchInput(newInputValue?.split(';')[0] ?? '');
-            }}
-            defaultValue={searchQuery}
-            renderOption={(props, option) => {
-              const [id, displayName, group_name, status, resolver] = option.split(';');
-              return (
-                <li {...props} key={id}>
-                  <Grid
-                    container
-                    sx={{
-                      alignItems: 'center',
-                    }}>
-                    <Grid>
-                      <Box>
-                        {displayName} is requesting the creation of {group_name}
-                      </Box>
-                      <Typography
-                        variant="body2"
-                        sx={{
-                          color: 'text.secondary',
-                        }}>
-                        {status} {status == 'PENDING' || resolver == '' ? '' : 'by ' + resolver}
-                      </Typography>
-                    </Grid>
-                  </Grid>
-                </li>
-              );
-            }}
-          />
+          {search}
         </TableTopBar>
         <Table sx={{minWidth: 650}} size="small" aria-label="groups">
           <TableHead>
@@ -211,16 +272,7 @@ export default function ListGroupRequests() {
           </TableHead>
           <TableBody>
             {rows.map((row: GroupRequestDetail) => (
-              <TableRow
-                key={row.id}
-                sx={{
-                  bgcolor: ({palette: {highlight}}) =>
-                    row.status == 'APPROVED'
-                      ? highlight.success.main
-                      : row.status == 'REJECTED'
-                        ? highlight.danger.main
-                        : 'inherit',
-                }}>
+              <TableRow key={row.id} sx={{bgcolor: tintBackground(requestStatusTint(row.status))}}>
                 <TableCell>
                   {row.status != 'APPROVED' ? (
                     <>{row.requested_group_name}</>
