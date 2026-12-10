@@ -35,10 +35,10 @@ export default defineConfig({
   fullyParallel: true,
   workers: 4,
   // A capture records what a page shows wrong rather than failing on it, so its test fails only
-  // when the page stops responding or throws, or a route has no case. A failed page gets one fresh
-  // attempt, since on CI a page's renderer occasionally stops responding partway through a run, a
-  // different page each time; run.js lists the pages that needed it. A diff makes no second
-  // attempt, since a changed screenshot fails its test too.
+  // when it times out or throws, or a route has no case. A failed page gets one fresh attempt, so a
+  // one-off stall doesn't fail the job, and run.js lists the pages that needed it, so a stall that
+  // keeps happening still shows. A diff makes no second attempt, since a changed screenshot fails
+  // its test too.
   retries: capturing ? 1 : 0,
   timeout: 60_000,
   reporter:
@@ -55,8 +55,9 @@ export default defineConfig({
     timezoneId: 'UTC',
     colorScheme: 'light',
     contextOptions: {reducedMotion: 'reduce'},
-    // A capture on CI keeps the trace of a page's first attempt when it fails, so a page that stops
-    // responding leaves its console, network, and last render behind to look at.
+    // A capture on CI keeps the trace of a page's first attempt when it fails, even if the second
+    // attempt renders the page, so the uploaded artifact holds that attempt's console output,
+    // network requests, and screenshots up to the failure.
     trace: capturing && process.env.CI ? 'retain-on-first-failure' : 'off',
   },
   projects: widths.map((width) => ({

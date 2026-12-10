@@ -44,9 +44,9 @@ layout at a glance. With no base to compare against, console errors and failed A
 already logs some on most pages) are counted and listed in `summary.json` without failing the run;
 it exits 1 when a page fails to render (an uncaught exception, the error or not-found page, a page
 still loading after 20 seconds, a case whose interaction failed, or a route with no case) or has a
-layout problem. A page whose test fails outright, as when it stops responding and runs past the
-60-second timeout, gets one more attempt: the capture lists the pages that rendered only then, and
-fails on a page that fails both.
+layout problem. A page whose test fails outright, as when it runs past the 60-second timeout, gets
+one more attempt: the capture lists the pages that rendered only then, and fails on a page that
+fails both.
 
 `--serve` seeds and serves the current branch the same way and leaves it running until Ctrl-C, so
 you can click through it, or open it in a browser's device toolbar, signed in as the seeded Access

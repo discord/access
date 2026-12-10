@@ -11,7 +11,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import {expect, test, type Page} from '@playwright/test';
+import {expect, test, type Page, type Request} from '@playwright/test';
 
 import {layoutProblems} from './layout';
 
@@ -383,11 +383,49 @@ async function fitViewportToContent(page: Page): Promise<void> {
   }
 }
 
+/** The requests a page has open, and when the last one to end did; see watchNetwork. */
+interface NetworkWatch {
+  open: Set<Request>;
+  lastEnded: number;
+}
+
+/** Starts tracking the page's requests for waitForQuietNetwork; call it before the first goto. */
+function watchNetwork(page: Page): NetworkWatch {
+  const watch: NetworkWatch = {open: new Set(), lastEnded: Date.now()};
+  page.on('request', (request) => watch.open.add(request));
+  const end = (request: Request) => {
+    watch.open.delete(request);
+    watch.lastEnded = Date.now();
+  };
+  page.on('requestfinished', end);
+  page.on('requestfailed', end);
+  return watch;
+}
+
+/**
+ * Waits until the page has had no request open for half a second, and throws after 20 seconds,
+ * naming the requests still open. It stands in for Playwright's `networkidle` (as of 1.65), which
+ * can be withdrawn for good once it has fired: if requests then start and all end before the
+ * page's load event, that event withdraws it, and only a later request would fire it again. On CI
+ * the app can take over half a second to start fetching, so `networkidle` fires first, and on a
+ * page whose requests all end before its load event a wait for it never returns.
+ */
+async function waitForQuietNetwork(watch: NetworkWatch): Promise<void> {
+  const deadline = Date.now() + 20_000;
+  while (watch.open.size > 0 || Date.now() - watch.lastEnded < 500) {
+    if (Date.now() > deadline) {
+      const open = [...watch.open].map((request) => request.url()).join(', ');
+      throw new Error(`requests still open: ${open || 'none, but new ones kept starting'}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
 /** Waits until the page has no requests in flight and no spinner, skeleton, or progress bar. */
-async function waitForData(page: Page): Promise<void> {
-  await page.waitForLoadState('networkidle');
+async function waitForData(page: Page, network: NetworkWatch): Promise<void> {
+  await waitForQuietNetwork(network);
   await expect(page.locator('[role="progressbar"], .MuiSkeleton-root')).toHaveCount(0, {timeout: 20_000});
-  await page.waitForLoadState('networkidle');
+  await waitForQuietNetwork(network);
   await page.evaluate(() => document.fonts.ready);
 }
 
@@ -405,13 +443,14 @@ for (const c of PAGES) {
     const errors = watchForErrors(page);
     // Only a capture makes a second attempt (see playwright.config.ts); run.js lists these apart.
     if (testInfo.retry > 0) errors.push('retry: rendered on a second attempt; the first failed');
+    const network = watchNetwork(page);
     await page.clock.setFixedTime(frozenNow);
     await page.addInitScript(disableMotion);
     await page.goto(c.url);
     try {
-      await waitForData(page);
-    } catch {
-      errors.push('page was still loading after 20s');
+      await waitForData(page, network);
+    } catch (error) {
+      errors.push(`page was still loading after 20s: ${firstLine(error)}`);
     }
 
     const notFound = await page.getByRole('heading', {name: 'Not Found', exact: true}).isVisible();
@@ -423,7 +462,7 @@ for (const c of PAGES) {
     if (c.open && opened) {
       try {
         await c.open(page);
-        await waitForData(page);
+        await waitForData(page, network);
       } catch (error) {
         opened = false;
         errors.push(`open: ${firstLine(error)}`);
