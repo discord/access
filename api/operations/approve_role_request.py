@@ -89,8 +89,6 @@ class ApproveRoleRequest:
         if not role_request.active_requested_group.is_managed:
             raise InvalidRequestError("Groups not managed by Access cannot be modified")
 
-        await db.session.commit()
-
         # Audit logging
         group = (
             await db.session.scalars(

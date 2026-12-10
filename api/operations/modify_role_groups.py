@@ -416,16 +416,24 @@ class ModifyRoleGroups:
                 .execution_options(synchronize_session="fetch")
             )
 
-        # Commit all changes so far
-        await db.session.commit()
-
-        # Now that the removals are durable, tell the lifecycle plugin about them.
-        for affected_group, lost_members in members_lost_by_group.items():
-            await defer_or_invoke_lifecycle_hook(
-                AppGroupLifecycleHook.GROUP_MEMBERS_REMOVED,
-                group=affected_group,
-                members=lost_members,
-            )
+        # Publish removals before their lifecycle hook, which reads committed
+        # rows. A pure add has nothing to publish. An empty commit here would
+        # drop a caller's FOR UPDATE on a role request while that request is
+        # still pending, and the waiting approver would attach the role again.
+        if (
+            members_lost_by_group
+            or groups_to_remove
+            or owner_groups_to_remove
+            or groups_should_expire
+            or owner_groups_should_expire
+        ):
+            await db.session.commit()
+            for affected_group, lost_members in members_lost_by_group.items():
+                await defer_or_invoke_lifecycle_hook(
+                    AppGroupLifecycleHook.GROUP_MEMBERS_REMOVED,
+                    group=affected_group,
+                    members=lost_members,
+                )
 
         # Add new groups to role and owner groups to role
         if len(groups_to_add) > 0 or len(owner_groups_to_add) > 0:
@@ -625,19 +633,12 @@ class ModifyRoleGroups:
                         [self.role.id], end_at=datetime.now(UTC) + timedelta(seconds=seconds_limit)
                     )
 
-            # The associations, the access they confer and the cap on the
-            # role's members commit together: a cap that cannot be applied must
-            # not leave the associations that require it durable. The committed
-            # OktaUserGroupMember ids are referenced below.
-            await db.session.commit()
-
-            # Now that the additions are durable, tell the lifecycle plugin about them.
-            for affected_group, gained_members in members_gained_by_group.items():
-                await defer_or_invoke_lifecycle_hook(
-                    AppGroupLifecycleHook.GROUP_MEMBERS_ADDED,
-                    group=affected_group,
-                    members=gained_members,
-                )
+            # Map and membership ids for the approval rows below. flush does
+            # not end the transaction. The commit after those rows are marked
+            # approved stores the associations and the request together, so a
+            # cap that cannot be applied does not leave the associations
+            # durable, and a waiting approver does not attach the role again.
+            await db.session.flush()
 
             # Approve any pending access requests for access granted by this operation
             pending_requests_query = (
@@ -718,8 +719,15 @@ class ModifyRoleGroups:
 
             await db.session.commit()
 
-        # Commit all changes
-        await db.session.commit()
+            for affected_group, gained_members in members_gained_by_group.items():
+                await defer_or_invoke_lifecycle_hook(
+                    AppGroupLifecycleHook.GROUP_MEMBERS_ADDED,
+                    group=affected_group,
+                    members=gained_members,
+                )
+        else:
+            # should_expire with nothing added still has to be stored.
+            await db.session.commit()
 
         # Resolve everything the notification hooks need on the main coroutine
         # before spawning tasks: spawned tasks must only perform network I/O,

@@ -386,7 +386,15 @@ class ApproveGroupRequest:
                 # immutable request record.
                 new_group_plugin_data = copy.deepcopy(resolved_plugin_data)
 
-        await db.session.commit()
+        # CreateGroup commits the new group, and that commit ends the
+        # FOR UPDATE lock taken above. A second approver is waiting on
+        # that lock (two owners, or one Approve submitted twice). The
+        # request has to already be approved in that commit, or the
+        # waiter creates a second group with this name.
+        group_request.status = AccessRequestStatus.APPROVED
+        group_request.resolved_at = datetime.now(UTC)
+        group_request.resolver_user_id = approver_id
+        group_request.resolution_reason = self.approval_reason
 
         group_to_create = new_group(resolved_type, resolved_name, resolved_description, resolved_app_id)
         # Carry the config resolved and validated above onto the group so the
