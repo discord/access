@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 
 from sqlalchemy import func, or_, select
@@ -14,6 +15,7 @@ from api.operations._active_ids import require_active_ids
 from api.operations.approve_group_request import require_access_reason
 from api.operations.constraints import prospective_group
 from api.schemas.app_requests import AppRequestGroup
+from api.schemas.requests_schemas import _GROUP_NAME_PATTERN_STR
 
 # The width of `OktaGroup.name`.
 _GROUP_NAME_MAX_LENGTH = 255
@@ -126,8 +128,9 @@ async def validate_app_groups(app_name: str, app_groups: Sequence[AppRequestGrou
         The groups with full names and each one's named ids deduplicated.
 
     Raises:
-        InvalidRequestError: A name names the app's owners group, repeats, or is too
-            long, or a named owner or member is unknown.
+        InvalidRequestError: A name names the app's owners group, repeats, is too long,
+            or fails the group name pattern once prefixed, or a named owner or member is
+            unknown.
         ConflictError: A group with one of the names already exists.
     """
     prefix = AppGroup.prefix_for(app_name)
@@ -137,6 +140,10 @@ async def validate_app_groups(app_name: str, app_groups: Sequence[AppRequestGrou
     for group in app_groups:
         name = group.name if group.name.startswith(prefix) else prefix + group.name
         require_group_name_fits(name)
+        # The schema checked only the name as sent. App names follow no pattern, so the prefix can
+        # make a name that fails it, which every later read of the request would reject.
+        if not re.search(_GROUP_NAME_PATTERN_STR, name):
+            raise InvalidRequestError(f"App group name {name} doesn't match the group name pattern")
         if name.lower() == owners_group_name.lower():
             raise InvalidRequestError(f"{owners_group_name} is created with the app; name its owners on the app")
         if name.lower() in seen:
