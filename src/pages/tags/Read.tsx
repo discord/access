@@ -1,5 +1,4 @@
 import React from 'react';
-import ActionTooltip from '../../components/ActionTooltip';
 
 import {Link as RouterLink, useNavigate, useParams} from 'react-router-dom';
 
@@ -47,6 +46,7 @@ import DeleteTag from './Delete';
 import {EmptyListEntry} from '../../components/EmptyListEntry';
 import {ConfirmIconButton} from '../../components/rows/InlineConfirm';
 import MarkdownDescription from '../../components/MarkdownDescription';
+import {HeaderActionBar} from '../../components/HeaderActions';
 import TagConstraintList from './TagConstraintList';
 import {NO_CONSTRAINTS_NOTE, SCOPE_LABELS, byConstraintOrder, isConstraintInForce} from '../../constraintCopy';
 
@@ -182,18 +182,10 @@ export default function ReadTag() {
                 {hasActions && (
                   <>
                     <Divider />
-                    <Stack
-                      direction="row"
-                      sx={{
-                        justifyContent: 'center',
-                      }}>
-                      <ActionTooltip title="Edit">
-                        <CreateUpdateTag currentUser={currentUser} tag={tag} />
-                      </ActionTooltip>
-                      <ActionTooltip title="Delete">
-                        <DeleteTag currentUser={currentUser} tag={tag} />
-                      </ActionTooltip>
-                    </Stack>
+                    <HeaderActionBar>
+                      <CreateUpdateTag currentUser={currentUser} tag={tag} />
+                      <DeleteTag currentUser={currentUser} tag={tag} />
+                    </HeaderActionBar>
                   </>
                 )}
               </Stack>
