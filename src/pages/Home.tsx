@@ -12,7 +12,7 @@ import Button from '@mui/material/Button';
 import Grid from '@mui/material/Grid';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
-import {alpha, useTheme} from '@mui/material';
+import {alpha, useMediaQuery, useTheme} from '@mui/material';
 
 import AdminIcon from '@mui/icons-material/ManageAccounts';
 import AppOwnerIcon from '@mui/icons-material/AppShortcut';
@@ -56,6 +56,14 @@ interface StatConfig {
 
 // Number of sections shown when the card is at full width
 const INITIAL_SECTIONS = 5;
+
+// Below `md`, the narrowest a section gets in the one-row layout, so a card
+// first measured on a tablet doesn't squeeze every section into one row. From
+// `md` up, the sections share the card's first measured width.
+const MIN_SECTION_WIDTH = 180;
+
+// Number of sections shown on phones, two to a row.
+const COMPACT_SECTIONS = 6;
 
 // Ordered list of stats that can appear in the summary bar.
 // Items with a count of 0 are skipped; action items (isAction) always show.
@@ -509,18 +517,20 @@ export default function Home() {
   // The per-section width, locked from the card's first non-zero measurement
   // of the initial 5-section layout.
   const [sectionW, setSectionW] = React.useState(0);
+  const belowMd = useMediaQuery(theme.breakpoints.down('md'), {noSsr: true});
 
   React.useEffect(() => {
     const el = cardRef.current;
     if (!el) return;
     const ro = new ResizeObserver(([entry]) => {
       const w = entry.contentRect.width;
-      setSectionW((locked) => (locked === 0 && w > 0 ? w / INITIAL_SECTIONS : locked));
+      const floor = belowMd ? MIN_SECTION_WIDTH : 0;
+      setSectionW((locked) => (locked === 0 && w > 0 ? Math.max(w / INITIAL_SECTIONS, floor) : locked));
       setCardWidth(w);
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [belowMd]);
 
   // Filter out items with zero counts (action items always show)
   const userOwnsRoles =
@@ -541,6 +551,87 @@ export default function Home() {
   const visibleStats = filteredStats.slice(0, sectionsPerRow * rows);
   const row1Stats = visibleStats.slice(0, sectionsPerRow);
   const row2Stats = rows === 2 ? visibleStats.slice(sectionsPerRow) : [];
+  const compact = useMediaQuery(theme.breakpoints.down('sm'), {noSsr: true});
+  const compactStats = filteredStats.slice(0, COMPACT_SECTIONS);
+
+  const renderStat = (stat: StatConfig, compactLayout = false) => {
+    const color = stat.isAction
+      ? theme.palette.text.accent
+      : (statColors[stat.id] ?? stat.color ?? theme.palette.text.secondary);
+    return (
+      <Box
+        onClick={() => {
+          if (stat.id === 'make-access-request') setOpenDialog('access');
+          else if (stat.id === 'make-role-request') setOpenDialog('role');
+          else if (stat.id === 'make-group-request') setOpenDialog('group');
+          else if (stat.id === 'explore-user-docs') handleSectionChange('users');
+          else if (stat.id === 'explore-group-owner-docs') handleSectionChange('people-lead');
+          else if (stat.path) void navigate(stat.path);
+        }}
+        sx={{
+          ...(compactLayout ? {height: '100%'} : sectionW > 0 ? {width: sectionW, flexShrink: 0} : {flex: 1}),
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          py: compactLayout ? 2 : 2.5,
+          px: compactLayout ? 2 : 3,
+          cursor: 'pointer',
+          transition: 'background-color 0.15s',
+          '&:hover': {bgcolor: alpha(color, 0.04)},
+        }}>
+        <Box
+          sx={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: stat.isAction ? 'center' : 'flex-start',
+            width: '100%',
+          }}>
+          {stat.isAction ? (
+            <Typography
+              variant="body2"
+              sx={{
+                fontWeight: 600,
+                color,
+              }}>
+              {stat.label}
+            </Typography>
+          ) : (
+            <Box>
+              <Typography
+                variant="h4"
+                sx={{
+                  fontWeight: 700,
+                  color,
+                  lineHeight: 1,
+                }}>
+                {statCounts[stat.id] ?? 0}
+              </Typography>
+              <Typography
+                variant="caption"
+                sx={{
+                  color: 'text.secondary',
+                  mt: 0.5,
+                  display: 'block',
+                }}>
+                {statCounts[stat.id] === 1 ? (stat.singularLabel ?? stat.label) : stat.label}
+              </Typography>
+            </Box>
+          )}
+          <Box
+            sx={{
+              p: 1,
+              borderRadius: 2,
+              backgroundColor: alpha(color, 0.1),
+              color,
+              display: 'flex',
+              flexShrink: 0,
+            }}>
+            <stat.Icon />
+          </Box>
+        </Box>
+      </Box>
+    );
+  };
 
   useEffect(() => {
     if (!hashSlug) return;
@@ -575,89 +666,34 @@ export default function Home() {
   return (
     <React.Fragment>
       <Paper ref={cardRef} sx={{mb: 3, display: 'flex', flexDirection: 'column', overflow: 'hidden'}}>
-        {[row1Stats, row2Stats].map((rowStats, rowIndex) =>
+        {compact ? (
+          <Box sx={{display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))'}}>
+            {compactStats.map((stat, i) => (
+              <Box
+                key={stat.id}
+                sx={{
+                  borderColor: 'divider',
+                  borderTopStyle: i >= 2 ? 'solid' : 'none',
+                  borderLeftStyle: i % 2 == 1 ? 'solid' : 'none',
+                  borderWidth: '1px',
+                  // A lone last section takes the whole row.
+                  gridColumn: i == compactStats.length - 1 && i % 2 == 0 ? 'span 2' : undefined,
+                }}>
+                {renderStat(stat, true)}
+              </Box>
+            ))}
+          </Box>
+        ) : null}
+        {(compact ? [] : [row1Stats, row2Stats]).map((rowStats, rowIndex) =>
           rowStats.length === 0 ? null : (
             <React.Fragment key={rowIndex}>
               {rowIndex > 0 && <Divider />}
               <Box sx={{display: 'flex', alignItems: 'stretch', justifyContent: 'center', minHeight: 98}}>
                 {rowStats.map((stat, i) => {
-                  const color = stat.isAction
-                    ? theme.palette.text.accent
-                    : (statColors[stat.id] ?? stat.color ?? theme.palette.text.secondary);
                   return (
                     <React.Fragment key={stat.id}>
                       {i > 0 && <Divider orientation="vertical" flexItem sx={{my: 1.5}} />}
-                      <Box
-                        onClick={() => {
-                          if (stat.id === 'make-access-request') setOpenDialog('access');
-                          else if (stat.id === 'make-role-request') setOpenDialog('role');
-                          else if (stat.id === 'make-group-request') setOpenDialog('group');
-                          else if (stat.id === 'explore-user-docs') handleSectionChange('users');
-                          else if (stat.id === 'explore-group-owner-docs') handleSectionChange('people-lead');
-                          else if (stat.path) void navigate(stat.path);
-                        }}
-                        sx={{
-                          ...(sectionW > 0 ? {width: sectionW, flexShrink: 0} : {flex: 1}),
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          py: 2.5,
-                          px: 3,
-                          cursor: 'pointer',
-                          transition: 'background-color 0.15s',
-                          '&:hover': {bgcolor: alpha(color, 0.04)},
-                        }}>
-                        <Box
-                          sx={{
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: stat.isAction ? 'center' : 'flex-start',
-                            width: '100%',
-                          }}>
-                          {stat.isAction ? (
-                            <Typography
-                              variant="body2"
-                              sx={{
-                                fontWeight: 600,
-                                color,
-                              }}>
-                              {stat.label}
-                            </Typography>
-                          ) : (
-                            <Box>
-                              <Typography
-                                variant="h4"
-                                sx={{
-                                  fontWeight: 700,
-                                  color,
-                                  lineHeight: 1,
-                                }}>
-                                {statCounts[stat.id] ?? 0}
-                              </Typography>
-                              <Typography
-                                variant="caption"
-                                sx={{
-                                  color: 'text.secondary',
-                                  mt: 0.5,
-                                  display: 'block',
-                                }}>
-                                {statCounts[stat.id] === 1 ? (stat.singularLabel ?? stat.label) : stat.label}
-                              </Typography>
-                            </Box>
-                          )}
-                          <Box
-                            sx={{
-                              p: 1,
-                              borderRadius: 2,
-                              backgroundColor: alpha(color, 0.1),
-                              color,
-                              display: 'flex',
-                              flexShrink: 0,
-                            }}>
-                            <stat.Icon />
-                          </Box>
-                        </Box>
-                      </Box>
+                      {renderStat(stat)}
                     </React.Fragment>
                   );
                 })}
@@ -704,7 +740,7 @@ export default function Home() {
                     variant="contained"
                     size="large"
                     startIcon={icon}
-                    sx={{width: '100%', height: '50px'}}
+                    sx={{width: '100%', height: {xs: '100%', sm: '50px'}, minHeight: '50px'}}
                     onClick={() => handleSectionChange(key)}>
                     {buttonTitle}
                   </Button>
