@@ -11,6 +11,8 @@ import TableFooter from '@mui/material/TableFooter';
 import TableHead from '@mui/material/TableHead';
 import TablePagination from '@mui/material/TablePagination';
 import TableRow from '@mui/material/TableRow';
+import useMediaQuery from '@mui/material/useMediaQuery';
+import {useTheme} from '@mui/material/styles';
 
 import {useCurrentUser} from '../../authentication';
 import ChangeTitle from '../../tab-title';
@@ -22,9 +24,15 @@ import TableTopBar, {TableTopBarAutocomplete} from '../../components/TableTopBar
 import CreateUpdateServicePrincipal from './CreateUpdate';
 import MarkdownDescription from '../../components/MarkdownDescription';
 import ServicePrincipalOwners from '../../components/ServicePrincipalOwners';
+import {AccessRow, AccessRowList} from '../../components/rows/AccessRow';
+import {RowsPagination} from '../../components/rows/RowsPagination';
+import {RowsFallback} from '../../components/rows/EmptyRows';
+import {RowBadge} from '../../components/rows/RowChips';
 
 export default function ListServicePrincipals() {
   const currentUser = useCurrentUser();
+  // Below `md` the table, at least 650px wide, becomes rows.
+  const compact = useMediaQuery(useTheme().breakpoints.down('md'), {noSsr: true});
   const [searchParams, setSearchParams] = useSearchParams();
 
   const searchQuery = searchParams.get('q');
@@ -32,7 +40,7 @@ export default function ListServicePrincipals() {
   const rowsPerPage = parseInt(searchParams.get('size') ?? '20', 10);
   const [searchInput, setSearchInput] = React.useState(searchQuery ?? '');
 
-  const {data} = useServicePrincipals({
+  const {data, error} = useServicePrincipals({
     queryParams: Object.assign({page: page + 1, size: rowsPerPage}, searchQuery == null ? null : {q: searchQuery}),
   });
   const {data: searchData} = useServicePrincipals({queryParams: {page: 1, size: 10, q: searchInput}});
@@ -47,27 +55,71 @@ export default function ListServicePrincipals() {
       return params;
     });
 
+  const handleChangePage = (event: React.MouseEvent<HTMLButtonElement> | null, newPage: number) =>
+    setParams((params) => params.set('page', newPage.toString(10)));
+  const handleChangeRowsPerPage = (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+    setParams((params) => {
+      params.set('page', '0');
+      params.set('size', event.target.value);
+    });
+
+  const search = (
+    <TableTopBarAutocomplete
+      options={(searchData?.items ?? []).map((row: ServicePrincipalDetail) => row.display_name)}
+      onChange={(event, newValue) =>
+        setParams((params) => {
+          params.set('page', '0');
+          if (newValue == null) {
+            params.delete('q');
+          } else {
+            params.set('q', newValue);
+          }
+        })
+      }
+      onInputChange={(event, newInputValue) => setSearchInput(newInputValue)}
+      defaultValue={searchQuery}
+    />
+  );
+
+  if (compact) {
+    return (
+      <>
+        <ChangeTitle title="Service Principals" />
+        <Paper>
+          <TableTopBar title="Service Principals" search={search}>
+            <CreateUpdateServicePrincipal currentUser={currentUser} />
+          </TableTopBar>
+          <AccessRowList aria-label="service principals">
+            {rows.map((row: ServicePrincipalDetail) => (
+              <AccessRow
+                key={row.id}
+                to={`/service-principals/${row.id}`}
+                primary={row.display_name}
+                badge={<RowBadge label={row.provider} />}
+                secondary={<MarkdownDescription description={row.description} inline />}
+              />
+            ))}
+          </AccessRowList>
+          <RowsFallback data={data} error={error} />
+          <RowsPagination
+            count={totalRows}
+            rowsPerPage={rowsPerPage}
+            page={page}
+            onPageChange={handleChangePage}
+            onRowsPerPageChange={handleChangeRowsPerPage}
+          />
+        </Paper>
+      </>
+    );
+  }
+
   return (
     <>
       <ChangeTitle title="Service Principals" />
       <TableContainer component={Paper}>
         <TableTopBar title="Service Principals">
           <CreateUpdateServicePrincipal currentUser={currentUser} />
-          <TableTopBarAutocomplete
-            options={(searchData?.items ?? []).map((row: ServicePrincipalDetail) => row.display_name)}
-            onChange={(event, newValue) =>
-              setParams((params) => {
-                params.set('page', '0');
-                if (newValue == null) {
-                  params.delete('q');
-                } else {
-                  params.set('q', newValue);
-                }
-              })
-            }
-            onInputChange={(event, newInputValue) => setSearchInput(newInputValue)}
-            defaultValue={searchQuery}
-          />
+          {search}
         </TableTopBar>
         <Table sx={{minWidth: 650}} size="small" aria-label="service principals">
           <TableHead>
@@ -112,13 +164,8 @@ export default function ListServicePrincipals() {
                 count={totalRows}
                 rowsPerPage={rowsPerPage}
                 page={page}
-                onPageChange={(event, newPage) => setParams((params) => params.set('page', newPage.toString(10)))}
-                onRowsPerPageChange={(event) =>
-                  setParams((params) => {
-                    params.set('page', '0');
-                    params.set('size', event.target.value);
-                  })
-                }
+                onPageChange={handleChangePage}
+                onRowsPerPageChange={handleChangeRowsPerPage}
                 ActionsComponent={TablePaginationActions}
                 slotProps={{select: {inputProps: {'aria-label': 'rows per page'}, native: true}}}
               />

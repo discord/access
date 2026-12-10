@@ -161,3 +161,8 @@ Separate CI jobs already enforce the following, so findings about them are noise
   leak only when it is behavioral, which a string scan cannot see.
 - Migration linting (squawk) for lock-heavy DDL.
 - Generated-client drift in `src/api/`.
+- At 375 and 768px (the Screenshots workflow): a page that throws or renders the error or
+  not-found page; a page, main column, or dialog wider than the screen; a table that scrolls
+  sideways below `md`; an icon button, button, toggle button, or list row under 44px on a touch
+  screen; and a `<Route>` with no visual-diff case. Still report a layout problem in a state no
+  case opens, such as a folded section or an unopened dialog.

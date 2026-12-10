@@ -4,11 +4,7 @@ import IsSameOrBefore from 'dayjs/plugin/isSameOrBefore';
 import {useNavigate} from 'react-router-dom';
 import Button from '@mui/material/Button';
 import Dialog from '@mui/material/Dialog';
-import DialogActions from '@mui/material/DialogActions';
-import DialogContent from '@mui/material/DialogContent';
-import DialogTitle from '@mui/material/DialogTitle';
 import UserAddIcon from '@mui/icons-material/PersonAdd';
-import Alert from '@mui/material/Alert';
 import FormControl from '@mui/material/FormControl';
 import Grid from '@mui/material/Grid';
 import Typography from '@mui/material/Typography';
@@ -20,7 +16,6 @@ import ListItemText from '@mui/material/ListItemText';
 import IconButton from '@mui/material/IconButton';
 import InputLabel from '@mui/material/InputLabel';
 import DeleteIcon from '@mui/icons-material/Close';
-import CircularProgress from '@mui/material/CircularProgress';
 
 import {FormContainer, SelectElement, AutocompleteElement, TextFieldElement} from 'react-hook-form-mui';
 import {DatePickerElement} from 'react-hook-form-mui/date-pickers';
@@ -31,6 +26,7 @@ import {canManageGroup, isAccessAdmin} from '../../authorization';
 import {displayUserName, requestErrorMessage} from '../../helpers';
 import {carriedConstraints, timeLimitLabel} from '../../constraints';
 import accessConfig from '../../config/accessConfig';
+import {AddDialogLayout, countOf} from '../../components/AddDialogLayout';
 
 dayjs.extend(IsSameOrBefore);
 
@@ -175,167 +171,190 @@ function AddUsersDialog(props: AddUsersDialogProps) {
   const addUsersText = props.owner ? 'Owners' : 'Members';
   const ownerOrMember = props.owner ? 'owner' : 'member';
 
+  const notices = (
+    <>
+      <Typography
+        variant="subtitle1"
+        sx={{
+          color: 'text.accent',
+        }}>
+        {timeLimit
+          ? (props.owner ? 'Ownership of ' : 'Membership to ') +
+            'this group is limited to ' +
+            timeLimitLabel(timeLimit) +
+            '.'
+          : null}
+      </Typography>
+      <Typography
+        variant="subtitle1"
+        sx={{
+          color: 'text.accent',
+        }}>
+        {selfAddDisallowed && !isAccessAdmin(props.currentUser) ? (
+          <>
+            You cannot add yourself to this group due to the{' '}
+            <strong>owner can't add themselves as {ownerOrMember}</strong> tag constraint. Please get another owner to
+            add you or make an access request instead.
+          </>
+        ) : null}
+      </Typography>
+    </>
+  );
+
+  const details = (
+    <>
+      <FormControl size="small" margin="normal" fullWidth>
+        <SelectElement
+          label="For how long?"
+          name="until"
+          options={labels ?? UNTIL_OPTIONS}
+          onChange={(value: string) => setUntil(value)}
+          required
+        />
+      </FormControl>
+      {until == 'custom' ? (
+        <FormControl margin="normal" fullWidth required>
+          <DatePickerElement
+            label="Custom End Date"
+            name="customUntil"
+            shouldDisableDate={(date: Dayjs) => date.isSameOrBefore(dayjs(), 'day')}
+            maxDate={timeLimit ? dayjs().add(timeLimit, 'second') : undefined}
+            required
+          />
+        </FormControl>
+      ) : null}
+      <FormControl fullWidth sx={{margin: '2px 0'}}>
+        <TextFieldElement
+          label="Why? (provide a reason)"
+          name="reason"
+          multiline
+          rows={4}
+          required={reason}
+          rules={{maxLength: 1024}}
+          parseError={(error) => {
+            if (error?.message != '') {
+              return error?.message ?? '';
+            }
+            if (error.type == 'maxLength') {
+              return 'Reason can be at most 1024 characters in length';
+            }
+            return '';
+          }}
+        />
+      </FormControl>
+    </>
+  );
+
+  const search = (
+    <FormControl fullWidth sx={{margin: '8px 0'}}>
+      <AutocompleteElement<(typeof userSearchOptions)[number]>
+        label={'Search for ' + addUsersText + ' to Add'}
+        name="user"
+        options={userSearchOptions}
+        autocompleteProps={{
+          getOptionLabel: (option) => displayUserName(option),
+          isOptionEqualToValue: (option, value) => option.id == value?.id,
+          filterOptions: (options) =>
+            options.filter((option) => {
+              const userIds = users.map((user) => user.id);
+              return (
+                !userIds.includes(option.id) &&
+                (selfAddDisallowed && !isAccessAdmin(props.currentUser) ? !(option.id == props.currentUser.id) : true)
+              );
+            }),
+          onInputChange: (event, newInputValue, reason) => {
+            if (reason != 'reset') {
+              setUserSearchInput(newInputValue);
+            }
+          },
+          onChange: (event, value) => {
+            if (value != null) {
+              setUsers([value, ...users]);
+              setUserSearchInput('');
+            }
+          },
+          inputValue: userSearchInput,
+          renderOption: (props, option) => {
+            return (
+              <li {...props}>
+                <Grid
+                  container
+                  sx={{
+                    alignItems: 'center',
+                  }}>
+                  <Grid>
+                    <Box>{displayUserName(option)}</Box>
+                    <Typography
+                      variant="body2"
+                      sx={{
+                        color: 'text.secondary',
+                      }}>
+                      {option.email.toLowerCase()}
+                    </Typography>
+                  </Grid>
+                </Grid>
+              </li>
+            );
+          },
+        }}
+      />
+    </FormControl>
+  );
+
+  const picked = (
+    <FormControl fullWidth sx={{marginTop: '5px'}}>
+      <InputLabel shrink={users.length > 0}>{addUsersText} to Add</InputLabel>
+      <List
+        sx={{
+          overflow: 'auto',
+          minHeight: 200,
+          maxHeight: 400,
+          backgroundColor: (theme) =>
+            theme.palette.mode === 'light' ? theme.palette.grey[100] : theme.palette.grey[900],
+        }}
+        dense={true}>
+        {users.map((user) => (
+          <React.Fragment key={user.id}>
+            <ListItem
+              sx={{py: 0}}
+              secondaryAction={
+                <IconButton edge="end" aria-label="delete" onClick={() => removeUserFromList(user.id)}>
+                  <DeleteIcon />
+                </IconButton>
+              }>
+              <ListItemText primary={displayUserName(user)} secondary={user.email.toLowerCase()} />
+            </ListItem>
+            <Divider />
+          </React.Fragment>
+        ))}
+      </List>
+    </FormControl>
+  );
+
   return (
     <Dialog open fullWidth onClose={() => props.setOpen(false)}>
       <FormContainer<AddUsersForm>
         defaultValues={timeLimit ? {until: timeLimitUntil!} : {until: accessConfig.DEFAULT_ACCESS_TIME}}
         onSuccess={(formData) => submit(formData)}>
-        <DialogTitle>Add {addUsersText}</DialogTitle>
-        <DialogContent>
-          <Typography
-            variant="subtitle1"
-            sx={{
-              color: 'text.accent',
-            }}>
-            {timeLimit
-              ? (props.owner ? 'Ownership of ' : 'Membership to ') +
-                'this group is limited to ' +
-                timeLimitLabel(timeLimit) +
-                '.'
-              : null}
-          </Typography>
-          <Typography
-            variant="subtitle1"
-            sx={{
-              color: 'text.accent',
-            }}>
-            {selfAddDisallowed && !isAccessAdmin(props.currentUser) ? (
-              <>
-                You cannot add yourself to this group due to the{' '}
-                <strong>owner can't add themselves as {ownerOrMember}</strong> tag constraint. Please get another owner
-                to add you or make an access request instead.
-              </>
-            ) : null}
-          </Typography>
-          {requestError != '' ? <Alert severity="error">{requestError}</Alert> : null}
-          <FormControl size="small" margin="normal" fullWidth>
-            <SelectElement
-              label="For how long?"
-              name="until"
-              options={labels ?? UNTIL_OPTIONS}
-              onChange={(value: string) => setUntil(value)}
-              required
-            />
-          </FormControl>
-          {until == 'custom' ? (
-            <FormControl margin="normal" fullWidth required>
-              <DatePickerElement
-                label="Custom End Date"
-                name="customUntil"
-                shouldDisableDate={(date: Dayjs) => date.isSameOrBefore(dayjs(), 'day')}
-                maxDate={timeLimit ? dayjs().add(timeLimit, 'second') : undefined}
-                required
-              />
-            </FormControl>
-          ) : null}
-          <FormControl fullWidth sx={{margin: '2px 0'}}>
-            <TextFieldElement
-              label="Why? (provide a reason)"
-              name="reason"
-              multiline
-              rows={4}
-              required={reason}
-              rules={{maxLength: 1024}}
-              parseError={(error) => {
-                if (error?.message != '') {
-                  return error?.message ?? '';
-                }
-                if (error.type == 'maxLength') {
-                  return 'Reason can be at most 1024 characters in length';
-                }
-                return '';
-              }}
-            />
-          </FormControl>
-          <FormControl fullWidth sx={{margin: '8px 0'}}>
-            <AutocompleteElement<(typeof userSearchOptions)[number]>
-              label={'Search for ' + addUsersText + ' to Add'}
-              name="user"
-              options={userSearchOptions}
-              autocompleteProps={{
-                getOptionLabel: (option) => displayUserName(option),
-                isOptionEqualToValue: (option, value) => option.id == value?.id,
-                filterOptions: (options) =>
-                  options.filter((option) => {
-                    const userIds = users.map((user) => user.id);
-                    return (
-                      !userIds.includes(option.id) &&
-                      (selfAddDisallowed && !isAccessAdmin(props.currentUser)
-                        ? !(option.id == props.currentUser.id)
-                        : true)
-                    );
-                  }),
-                onInputChange: (event, newInputValue, reason) => {
-                  if (reason != 'reset') {
-                    setUserSearchInput(newInputValue);
-                  }
-                },
-                onChange: (event, value) => {
-                  if (value != null) {
-                    setUsers([value, ...users]);
-                    setUserSearchInput('');
-                  }
-                },
-                inputValue: userSearchInput,
-                renderOption: (props, option) => {
-                  return (
-                    <li {...props}>
-                      <Grid
-                        container
-                        sx={{
-                          alignItems: 'center',
-                        }}>
-                        <Grid>
-                          <Box>{displayUserName(option)}</Box>
-                          <Typography
-                            variant="body2"
-                            sx={{
-                              color: 'text.secondary',
-                            }}>
-                            {option.email.toLowerCase()}
-                          </Typography>
-                        </Grid>
-                      </Grid>
-                    </li>
-                  );
-                },
-              }}
-            />
-          </FormControl>
-          <FormControl fullWidth sx={{marginTop: '5px'}}>
-            <InputLabel shrink={users.length > 0}>{addUsersText} to Add</InputLabel>
-            <List
-              sx={{
-                overflow: 'auto',
-                minHeight: 200,
-                maxHeight: 400,
-                backgroundColor: (theme) =>
-                  theme.palette.mode === 'light' ? theme.palette.grey[100] : theme.palette.grey[900],
-              }}
-              dense={true}>
-              {users.map((user) => (
-                <React.Fragment key={user.id}>
-                  <ListItem
-                    sx={{py: 0}}
-                    secondaryAction={
-                      <IconButton edge="end" aria-label="delete" onClick={() => removeUserFromList(user.id)}>
-                        <DeleteIcon />
-                      </IconButton>
-                    }>
-                    <ListItemText primary={displayUserName(user)} secondary={user.email.toLowerCase()} />
-                  </ListItem>
-                  <Divider />
-                </React.Fragment>
-              ))}
-            </List>
-          </FormControl>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => props.setOpen(false)}>Cancel</Button>
-          <Button type="submit" disabled={submitting || users.length === 0}>
-            {submitting ? <CircularProgress size={24} /> : 'Add'}
-          </Button>
-        </DialogActions>
+        <AddDialogLayout
+          title={<>Add {addUsersText}</>}
+          notices={notices}
+          error={requestError}
+          details={details}
+          search={search}
+          picked={picked}
+          pickedItems={users.map((user) => ({
+            id: user.id,
+            name: displayUserName(user),
+            primary: displayUserName(user),
+            secondary: user.email.toLowerCase(),
+          }))}
+          onRemovePicked={removeUserFromList}
+          pickedLabel={`${addUsersText} to add`}
+          addLabel={`Add ${props.owner ? countOf(users.length, 'owner', 'owners') : countOf(users.length, 'member', 'members')}`}
+          onCancel={() => props.setOpen(false)}
+          submitting={submitting}
+        />
       </FormContainer>
     </Dialog>
   );
