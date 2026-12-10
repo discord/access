@@ -14,7 +14,7 @@ from starlette.requests import Request
 
 from api.auth.dependencies import CurrentRequester, CurrentUserId
 from api.database import DbSession
-from api.models import AccessRequestStatus, App, GroupRequest, OktaUser, RoleGroup, ServicePrincipal, Tag
+from api.models import AccessRequestStatus, App, GroupRequest, OktaUser, Tag
 from api.models.request_reviewers import is_assigned_reviewer
 from api.operations import ApproveGroupRequest, CreateGroupRequest, RejectGroupRequest
 from api.operations._ending_at import KEEP, Keep
@@ -26,14 +26,14 @@ from api.plugins.app_group_lifecycle import (
 )
 from api.routers._eager import service_principal_options
 from api.routers._fan_out import defer_fan_out
+from api.routers._named_principals import attach_named_principals
+from api.routers._requests import filter_by_requester, join_requester_for_search, withdraw_prior_requests
 from api.routers._reviewers import request_reviewers_response
 from api.schemas import (
     CreateGroupRequestBody,
     GroupRequestDetail,
-    OktaUserSummary,
     RequestReviewers,
     ResolveGroupRequestBody,
-    RoleGroupRef,
     SearchGroupRequestQuery,
 )
 from api.schemas.requests_schemas import _AppGroupRequestBody
@@ -57,36 +57,13 @@ def _load_options() -> tuple:
 
 
 async def _attach_named_principals(db: DbSession, details: Sequence[GroupRequestDetail]) -> None:
-    """Fill each detail's `named_users` / `named_roles` with two queries for the whole batch."""
-    user_ids = {uid for d in details for uid in d.requested_grants.user_ids + d.resolved_grants.user_ids}
-    role_ids = {rid for d in details for rid in d.requested_grants.role_ids + d.resolved_grants.role_ids}
-    users = (
-        {
-            u.id: OktaUserSummary.model_validate(u, from_attributes=True)
-            for u in (
-                await db.scalars(select(OktaUser).where(OktaUser.id.in_(user_ids)).where(OktaUser.deleted_at.is_(None)))
-            ).all()
-        }
-        if user_ids
-        else {}
+    """Fill each detail's `named_users` / `named_roles` from its requested and resolved grants."""
+    await attach_named_principals(
+        db,
+        details,
+        lambda d: d.requested_grants.user_ids + d.resolved_grants.user_ids,
+        lambda d: d.requested_grants.role_ids + d.resolved_grants.role_ids,
     )
-    roles = (
-        {
-            r.id: RoleGroupRef.model_validate(r, from_attributes=True)
-            for r in (
-                await db.scalars(
-                    select(RoleGroup).where(RoleGroup.id.in_(role_ids)).where(RoleGroup.deleted_at.is_(None))
-                )
-            ).all()
-        }
-        if role_ids
-        else {}
-    )
-    for d in details:
-        wanted_users = dict.fromkeys(d.requested_grants.user_ids + d.resolved_grants.user_ids)
-        wanted_roles = dict.fromkeys(d.requested_grants.role_ids + d.resolved_grants.role_ids)
-        d.named_users = [users[u] for u in wanted_users if u in users]
-        d.named_roles = [roles[r] for r in wanted_roles if r in roles]
 
 
 async def _detail(db: DbSession, gr: GroupRequest) -> GroupRequestDetail:
@@ -114,22 +91,7 @@ async def list_group_requests(
         stmt = stmt.where(GroupRequest.status == q_args.status)
 
     if q_args.requester_user_id:
-        if q_args.requester_user_id == "@me":
-            stmt = stmt.where(GroupRequest.is_requested_by(current_user_id))
-        else:
-            requester_alias = aliased(OktaUser)
-            requester_sp_alias = aliased(ServicePrincipal)
-            stmt = (
-                stmt.outerjoin(GroupRequest.requester.of_type(requester_alias))
-                .outerjoin(GroupRequest.requester_service_principal.of_type(requester_sp_alias))
-                .where(
-                    or_(
-                        GroupRequest.is_requested_by(q_args.requester_user_id),
-                        requester_alias.email.ilike(q_args.requester_user_id),
-                        requester_sp_alias.display_name.ilike(q_args.requester_user_id),
-                    )
-                )
-            )
+        stmt = filter_by_requester(stmt, GroupRequest, q_args.requester_user_id, current_user_id)
 
     if q_args.requested_group_type:
         stmt = stmt.where(GroupRequest.requested_group_type == q_args.requested_group_type)
@@ -166,35 +128,24 @@ async def list_group_requests(
     # name+email, requested + resolved group name/description/type.
     if q_args.q:
         like = f"%{q_args.q}%"
-        q_requester_alias = aliased(OktaUser)
-        q_requester_sp_alias = aliased(ServicePrincipal)
         q_resolver_alias = aliased(OktaUser)
-        stmt = (
-            stmt.outerjoin(GroupRequest.requester.of_type(q_requester_alias))
-            .outerjoin(GroupRequest.requester_service_principal.of_type(q_requester_sp_alias))
-            .outerjoin(GroupRequest.resolver.of_type(q_resolver_alias))
-            .where(
-                or_(
-                    GroupRequest.id.like(f"{q_args.q}%"),
-                    cast(GroupRequest.status, String).ilike(like),
-                    q_requester_alias.email.ilike(like),
-                    q_requester_alias.first_name.ilike(like),
-                    q_requester_alias.last_name.ilike(like),
-                    q_requester_alias.display_name.ilike(like),
-                    (q_requester_alias.first_name + " " + q_requester_alias.last_name).ilike(like),
-                    q_requester_sp_alias.display_name.ilike(like),
-                    GroupRequest.requested_group_name.ilike(like),
-                    GroupRequest.requested_group_description.ilike(like),
-                    GroupRequest.requested_group_type.ilike(like),
-                    GroupRequest.resolved_group_name.ilike(like),
-                    GroupRequest.resolved_group_description.ilike(like),
-                    GroupRequest.resolved_group_type.ilike(like),
-                    q_resolver_alias.email.ilike(like),
-                    q_resolver_alias.first_name.ilike(like),
-                    q_resolver_alias.last_name.ilike(like),
-                    q_resolver_alias.display_name.ilike(like),
-                    (q_resolver_alias.first_name + " " + q_resolver_alias.last_name).ilike(like),
-                )
+        stmt, requester_clauses = join_requester_for_search(stmt, GroupRequest, like)
+        stmt = stmt.outerjoin(GroupRequest.resolver.of_type(q_resolver_alias)).where(
+            or_(
+                GroupRequest.id.like(f"{q_args.q}%"),
+                cast(GroupRequest.status, String).ilike(like),
+                *requester_clauses,
+                GroupRequest.requested_group_name.ilike(like),
+                GroupRequest.requested_group_description.ilike(like),
+                GroupRequest.requested_group_type.ilike(like),
+                GroupRequest.resolved_group_name.ilike(like),
+                GroupRequest.resolved_group_description.ilike(like),
+                GroupRequest.resolved_group_type.ilike(like),
+                q_resolver_alias.email.ilike(like),
+                q_resolver_alias.first_name.ilike(like),
+                q_resolver_alias.last_name.ilike(like),
+                q_resolver_alias.display_name.ilike(like),
+                (q_resolver_alias.first_name + " " + q_resolver_alias.last_name).ilike(like),
             )
         )
 
@@ -281,22 +232,21 @@ async def post_group_request(
     # Auto-cancel any prior PENDING request from the same user for the same
     # group name (and same app, for app-group requests). Without this a user
     # clicking "Request" twice produces multiple PENDING rows.
-    existing_stmt = (
-        select(GroupRequest)
-        .where(GroupRequest.requested_group_name == body.requested_group_name)
-        .where(GroupRequest.is_requested_by(current_user_id))
-        .where(GroupRequest.status == AccessRequestStatus.PENDING)
-        .where(GroupRequest.resolved_at.is_(None))
-    )
+    same_target = [GroupRequest.requested_group_name == body.requested_group_name]
     if body.requested_group_type == "app_group":
-        existing_stmt = existing_stmt.where(GroupRequest.requested_app_id == requested_app_id)
-    for prior in (await db.scalars(existing_stmt)).all():
-        await RejectGroupRequest(
+        same_target.append(GroupRequest.requested_app_id == requested_app_id)
+    await withdraw_prior_requests(
+        db,
+        GroupRequest,
+        requester,
+        same_target,
+        lambda prior: RejectGroupRequest(
             group_request=prior,
             rejection_reason="Closed due to duplicate group request creation",
             notify_requester=False,
             current_user_id=current_user_id,
-        ).execute()
+        ).execute(),
+    )
 
     # execute() may auto-approve (app-owner self-approval / conditional access), which
     # re-validates plugin config; a ValueError is bad input, while a filtering error

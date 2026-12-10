@@ -12,13 +12,8 @@ import Grid from '@mui/material/Grid';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
-import {AutocompleteElement, FormContainer, SelectElement, TextFieldElement, useFormContext} from 'react-hook-form-mui';
+import {AutocompleteElement, FormContainer, SelectElement, TextFieldElement} from 'react-hook-form-mui';
 import {DatePickerElement} from 'react-hook-form-mui/date-pickers';
-import InputLabel from '@mui/material/InputLabel';
-import MenuItem from '@mui/material/MenuItem';
-import Select from '@mui/material/Select';
-import {Controller, useWatch} from 'react-hook-form';
-import {useQueries} from '@tanstack/react-query';
 
 import dayjs, {Dayjs} from 'dayjs';
 import IsSameOrBefore from 'dayjs/plugin/isSameOrBefore';
@@ -27,7 +22,6 @@ import RelativeTime from 'dayjs/plugin/relativeTime';
 import {
   GroupRequestByIdPutError,
   useAppById,
-  tagByIdQuery,
   useApps,
   useGroupRequestById,
   useGroupRequestReviewers,
@@ -39,7 +33,6 @@ import {
   GroupRequestDetail,
   OktaUserSummary,
   ResolveGroupRequestBody,
-  TagDetail,
   TagListItem,
 } from '../../api/apiSchemas';
 import {useCurrentUser} from '../../authentication';
@@ -56,6 +49,8 @@ import accessConfig from '../../config/accessConfig';
 import {pluginIdForApp, extractRequestedPluginData} from './pluginConfig';
 import PluginConfigDisplay from './PluginConfigDisplay';
 import TagsField, {inheritedAppTags} from './TagsField';
+import {AccessEndingField} from '../../components/AccessDuration';
+import {useTagsByIds} from '../../useTagsByIds';
 import {PrincipalChips, PrincipalsField, RoleOption, pickByIds, sameIds} from '../../components/Principals';
 import PrincipalLink, {principalName} from '../../components/PrincipalLink';
 import ServicePrincipalOwners from '../../components/ServicePrincipalOwners';
@@ -66,7 +61,7 @@ import RequestTimeline from '../../components/requests/RequestTimeline';
 import RequestResolution, {RequestReason} from '../../components/requests/RequestResolution';
 import {ReasonField, ResolveButtons} from '../../components/requests/ResolveRequestForm';
 import {InlineLink} from '../../components/requests/RequestLinks';
-import {requestedDuration, requestedUntilId, untilOptions, untilOptionsWithin} from '../../components/requests/until';
+import {requestedDuration, requestedUntilId} from '../../components/requests/until';
 
 dayjs.extend(RelativeTime);
 dayjs.extend(IsSameOrBefore);
@@ -80,98 +75,10 @@ const GROUP_TYPE_ID_TO_LABELS: Record<string, string> = {
 const GROUP_TYPE_OPTIONS = Object.entries(GROUP_TYPE_ID_TO_LABELS).map(([id, label]) => ({id, label}));
 
 const UNTIL_ID_TO_LABELS: Record<string, string> = accessConfig.ACCESS_TIME_LABELS;
-const UNTIL_OPTIONS = untilOptions(UNTIL_ID_TO_LABELS);
 
 const APP_GROUP_PREFIX = 'App-';
 const APP_NAME_APP_GROUP_SEPARATOR = '-';
 const ROLE_GROUP_PREFIX = 'Role-';
-
-interface AccessEndingFieldProps {
-  name: 'resolved_ownership_ending_at' | 'resolved_membership_ending_at';
-  label: string;
-  timeLimit: number | null;
-  constraintsBlocked: boolean;
-  setUntil: (v: string | null) => void;
-}
-
-function AccessEndingField({name, label, timeLimit, constraintsBlocked, setUntil}: AccessEndingFieldProps) {
-  const {control, setValue} = useFormContext<ResolveRequestForm>();
-
-  const [availableUntilOptions, defaultUntilId] = React.useMemo<[Array<{id: string; label: string}>, string]>(() => {
-    // While the tag-mode answer is in flight the limit reads as null. Holding
-    // the narrower list rather than re-offering the full one keeps a duration
-    // the chosen tags forbid from being briefly clickable.
-    if (timeLimit == null) {
-      return constraintsBlocked
-        ? [[], accessConfig.DEFAULT_ACCESS_TIME]
-        : [UNTIL_OPTIONS, accessConfig.DEFAULT_ACCESS_TIME];
-    }
-    const [lastId, filtered] = untilOptionsWithin(UNTIL_ID_TO_LABELS, timeLimit);
-    return [filtered, lastId!];
-  }, [timeLimit, constraintsBlocked]);
-
-  const selectedUntil = useWatch({control, name});
-
-  React.useEffect(() => {
-    if (timeLimit == null) return;
-    // A limit drops Indefinite and every duration over it from the list. The
-    // field is seeded from the request, so it can be holding one of them: a
-    // Select whose value has no option renders blank, and submits as it stands
-    // for `ApproveGroupRequest` to shorten. Move it to the longest duration
-    // still offered instead.
-    if (!availableUntilOptions.some((option) => option.id === selectedUntil)) {
-      setUntil(defaultUntilId ?? null);
-      setValue(name, defaultUntilId ?? '');
-    }
-  }, [name, timeLimit, selectedUntil, availableUntilOptions, defaultUntilId, setValue, setUntil]);
-
-  return (
-    <FormControl margin="normal" fullWidth>
-      <InputLabel id={`${name}-label`}>{label}</InputLabel>
-      <Controller
-        name={name}
-        control={control}
-        render={({field}) => (
-          <Select
-            {...field}
-            labelId={`${name}-label`}
-            label={label}
-            onChange={(e) => {
-              field.onChange(e);
-              setUntil(e.target.value);
-            }}>
-            {availableUntilOptions.map(({id, label}) => (
-              <MenuItem key={id} value={id}>
-                {label}
-              </MenuItem>
-            ))}
-          </Select>
-        )}
-      />
-    </FormControl>
-  );
-}
-
-// Every tag named in `ids`, each fetched by its own id.
-//
-// Not by filtering a page of the tag list: a request can name a tag that no
-// single page of that list contains, and a partial match would drop it from
-// the approval -- and from the constraints answered for -- without saying so.
-function useTagsByIds(ids: string[]): {tags: TagListItem[]; settled: boolean} {
-  const results = useQueries({queries: ids.map((id) => tagByIdQuery({pathParams: {tagId: id}}))});
-  const signature = results.map((result) => `${result.status}:${result.dataUpdatedAt}`).join('|');
-  return React.useMemo(
-    () => ({
-      // A tag that no longer exists answers with an error rather than data. It
-      // cannot be applied either way, so it is left out of the list while
-      // still counting as settled.
-      tags: results.map((result) => result.data).filter((tag): tag is TagDetail => tag != null),
-      settled: results.every((result) => result.data !== undefined || result.error != null),
-    }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [signature],
-  );
-}
 
 interface ResolveRequestForm {
   resolved_group_name: string;

@@ -17,6 +17,8 @@ import TableRow from '@mui/material/TableRow';
 import {useCurrentUser} from '../../authentication';
 import ChangeTitle from '../../tab-title';
 import CreateUpdateApp from './CreateUpdate';
+import {isAccessAdmin} from '../../authorization';
+import CreateAppRequest from '../app_requests/Create';
 import {emptyTableRows, perPage} from '../../helpers';
 import {useApps} from '../../api/apiComponents';
 import {AppSummary} from '../../api/apiSchemas';
@@ -128,6 +130,7 @@ export default function ListApps() {
               Tags
             </Button>
             <CreateUpdateApp currentUser={currentUser}></CreateUpdateApp>
+            {!isAccessAdmin(currentUser) && <CreateAppRequest currentUser={currentUser} />}
           </TableTopBar>
           <AccessRowList aria-label="apps">
             {rows.map((row: AppSummary) => (
@@ -161,6 +164,7 @@ export default function ListApps() {
             Tags
           </Button>
           <CreateUpdateApp currentUser={currentUser}></CreateUpdateApp>
+          {!isAccessAdmin(currentUser) && <CreateAppRequest currentUser={currentUser} />}
           {search}
         </TableTopBar>
         <Table sx={{minWidth: 650}} size="small" aria-label="apps">

@@ -10,6 +10,7 @@ Each request has a list of owner levels, nearest first:
   group; then Access admins.
 - A group request (`GroupRequest`) to create G: the owners of the requested
   app, if G is an app group; then Access admins.
+- An app request (`AppRequest`) to create an app: Access admins.
 
 A user who owns at a level is an eligible reviewer, with three exceptions.
 The requester is not eligible. A deleted user is not eligible. And a user
@@ -44,6 +45,7 @@ from api.models.core_models import (
     AccessRequest,
     App,
     AppGroup,
+    AppRequest,
     GroupRequest,
     OktaGroup,
     OktaGroupTagMap,
@@ -54,8 +56,8 @@ from api.models.core_models import (
 )
 
 OwnerLevel = Literal["group_owners", "app_owners", "access_admins"]
-AnyRequest = AccessRequest | RoleRequest | GroupRequest
-RequestModel = type[AccessRequest] | type[RoleRequest] | type[GroupRequest]
+AnyRequest = AccessRequest | RoleRequest | GroupRequest | AppRequest
+RequestModel = type[AccessRequest] | type[RoleRequest] | type[GroupRequest] | type[AppRequest]
 ReviewerId = ColumnExpressionArgument[str] | str
 _OwnershipCondition = Callable[[RequestModel, ReviewerId], ColumnElement[bool]]
 
@@ -175,12 +177,12 @@ def _is_access_admin(_request_cls: RequestModel, reviewer_id: ReviewerId) -> Col
 
 
 def _has_live_group(request_cls: RequestModel) -> ColumnElement[bool]:
-    """The request's group is not deleted; always true for a group request, whose group doesn't exist yet.
+    """The request's group is not deleted; always true for a group or app request, which creates its target.
 
     Checked once per request row, outside the per-level conditions, so it
     adds a single lookup rather than one per candidate reviewer.
     """
-    if request_cls is GroupRequest:
+    if request_cls is GroupRequest or request_cls is AppRequest:
         return true()
     cls = cast(type[AccessRequest] | type[RoleRequest], request_cls)
     group = aliased(OktaGroup)
@@ -191,6 +193,8 @@ def _owner_levels(request_cls: RequestModel) -> list[tuple[OwnerLevel, _Ownershi
     """The owner levels for a kind of request, nearest first."""
     if request_cls is GroupRequest:
         return [("app_owners", _owns_app), ("access_admins", _is_access_admin)]
+    if request_cls is AppRequest:
+        return [("access_admins", _is_access_admin)]
     return [
         ("group_owners", _owns_group),
         ("app_owners", _owns_app),

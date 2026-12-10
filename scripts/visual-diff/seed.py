@@ -57,6 +57,8 @@ from api.models import (
 ServicePrincipal: Any = getattr(_models, "ServicePrincipal", None)
 ServicePrincipalOwner: Any = getattr(_models, "ServicePrincipalOwner", None)
 ServicePrincipalProvider: Any = getattr(_models, "ServicePrincipalProvider", None)
+AppRequest: Any = getattr(_models, "AppRequest", None)
+NamedGrants: Any = getattr(_models, "NamedGrants", None)
 
 FIXTURES = json.loads((Path(__file__).parent / "fixtures.json").read_text())
 # pages.spec.ts freezes the browser clock this long after the anchor, so the seed's "now" is the
@@ -754,6 +756,36 @@ def _rows(anchor: datetime) -> list[Any]:
             )
         )
 
+    if AppRequest is not None:
+        s.add(
+            AppRequest(
+                id=FIXTURES["appRequests"]["pending"],
+                status=pending,
+                requester_user_id=s.users["Diana Garcia"].id,
+                requested_app_name="Insights",
+                requested_app_description="Self-serve analytics dashboards",
+                requested_owners_group=NamedGrants(
+                    owner_user_ids=[s.users["Diana Garcia"].id, s.users["Amanda Phillips"].id]
+                ),
+                requested_app_groups=[
+                    {
+                        "name": _app_group("Insights", "Editors"),
+                        "description": "Build and publish dashboards",
+                        "grants": {
+                            "owner_user_ids": [],
+                            "owner_role_ids": [],
+                            "member_user_ids": [s.users["Kai Nakamura"].id],
+                            "member_role_ids": [],
+                        },
+                    }
+                ],
+                requested_membership_ending_at=ahead(days=30, hours=-2),
+                request_reason="The analytics team is launching self-serve dashboards",
+                access_reason="Kai builds the first dashboards",
+                **_stamps(ago(hours=2)),
+            )
+        )
+
     return s.rows
 
 
@@ -763,6 +795,8 @@ def _check_fixture_ids(rows: list[Any]) -> None:
     sections = ["users", "apps", "groups", "tags", "accessRequests", "roleRequests", "groupRequests"]
     if ServicePrincipal is not None:
         sections.append("servicePrincipals")
+    if AppRequest is not None:
+        sections.append("appRequests")
     wanted = {id_ for section in sections for id_ in FIXTURES[section].values()}
     if missing := sorted(wanted - seeded):
         sys.exit(f"seed.py: fixtures.json names ids that were not seeded: {', '.join(missing)}")

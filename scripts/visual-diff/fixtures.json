@@ -33,6 +33,9 @@
     "approved": "rr-approved",
     "rejected": "rr-rejected"
   },
+  "appRequests": {
+    "pending": "aq-pending"
+  },
   "groupRequests": {
     "pending": "gr-pending",
     "pending-app": "gr-pending-app",

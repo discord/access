@@ -54,9 +54,16 @@ interface ResolveButtonsProps {
   submitting: boolean;
   // Called as the button is pressed, before the form submits.
   setApproved: (approved: boolean) => void;
+  rejectLabel?: string;
 }
 
-export function ResolveButtons({canApprove = true, approveDisabled, submitting, setApproved}: ResolveButtonsProps) {
+export function ResolveButtons({
+  canApprove = true,
+  approveDisabled,
+  submitting,
+  setApproved,
+  rejectLabel = 'Reject',
+}: ResolveButtonsProps) {
   return (
     // On phones the buttons fill the width, one above the other.
     <FormControl
@@ -84,7 +91,7 @@ export function ResolveButtons({canApprove = true, approveDisabled, submitting, 
         sx={{mx: {xs: 0, sm: 2}}}
         disabled={submitting}
         onClick={() => setApproved(false)}>
-        Reject
+        {rejectLabel}
       </Button>
       {submitting ? <CircularProgress sx={{mx: 2, alignSelf: {xs: 'center', sm: 'auto'}}} size={40} /> : null}
     </FormControl>
