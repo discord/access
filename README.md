@@ -113,7 +113,7 @@ Under the hood these run `uv run pytest` / `uv run ruff` / `uv run ty`; the Make
 npm run visual-diff
 ```
 
-Renders every page of the frontend on your branch and on its merge base with `origin/main`, then lists the pages whose screenshots changed and any console, network, or render errors that only your branch has. Run it before opening a PR that upgrades a frontend dependency or changes layout or theming. It needs `uv` and an `npm ci --ignore-scripts` install, seeds its own throwaway databases (no Okta access), and leaves any dev server you have running alone. See [scripts/visual-diff/README.md](scripts/visual-diff/README.md) for details.
+Renders every page of the frontend on your branch and on its merge base with `origin/main`, then lists the pages whose screenshots changed and any console, network, or render errors that only your branch has. Run it before opening a PR that upgrades a frontend dependency or changes layout or theming. It needs `uv` and an `npm ci --ignore-scripts` install, seeds its own throwaway databases (no Okta access), and leaves any dev server you have running alone. Add `--widths all` to render at phone and tablet widths too, or `--capture` to save your branch's screenshots without diffing. CI captures every page at 375px and 768px on each pull request and fails on a page that doesn't render or has a layout problem, such as a table that scrolls sideways on a phone; the screenshots are uploaded as the `screenshots` artifact. See [scripts/visual-diff/README.md](scripts/visual-diff/README.md) for details.
 
 ## Linting
 

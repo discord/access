@@ -31,6 +31,24 @@ import Ending from '../../components/Ending';
 import TablePaginationActions from '../../components/actions/TablePaginationActions';
 import TableTopBar, {TableTopBarAutocomplete} from '../../components/TableTopBar';
 import {useSearchInput} from '../../useSearchInput';
+import useMediaQuery from '@mui/material/useMediaQuery';
+import {useTheme} from '@mui/material/styles';
+import Typography from '@mui/material/Typography';
+import {AccessRow, AccessRowList} from '../../components/rows/AccessRow';
+import {
+  AuditActor,
+  AuditDetails,
+  AuditSort,
+  AuditSummary,
+  auditDate,
+  auditSpan,
+  auditTint,
+  hasEnded,
+} from '../../components/rows/AuditRows';
+import {OpenPageLink} from '../../components/rows/DetailRows';
+import {RowsPagination} from '../../components/rows/RowsPagination';
+import {Deletable, RowBadge} from '../../components/rows/RowChips';
+import GroupIcon from '@mui/icons-material/People';
 
 type OrderBy = 'moniker' | 'created_at' | 'ended_at';
 type OrderDirection = 'asc' | 'desc';
@@ -85,6 +103,9 @@ export default function AuditRole() {
   const {data: searchData} = useGroups({
     queryParams: {page: 1, size: 10, q: searchInput},
   });
+
+  // Below `md` the audit is tinted rows that expand, in place of a table about 1,100px wide.
+  const compact = useMediaQuery(useTheme().breakpoints.down('md'), {noSsr: true});
 
   if (isError) {
     return <NotFound />;
@@ -180,6 +201,117 @@ export default function AuditRole() {
     setFilterOwner(newValue);
   };
 
+  const handleSortSelect = (property: OrderBy, direction: OrderDirection) => {
+    setSearchParams((params) => {
+      params.set('order_by', property);
+      params.set('order_desc', direction == 'desc' ? 'true' : 'false');
+      return params;
+    });
+    setOrderDirection(direction);
+    setOrderBy(property);
+  };
+
+  const filters = (
+    <>
+      <ToggleButtonGroup size="small" exclusive value={filterActive} onChange={handleActiveOrInactive}>
+        <ToggleButton value={true}>Active</ToggleButton>
+        <ToggleButton value={false}>Inactive</ToggleButton>
+      </ToggleButtonGroup>
+      <ToggleButtonGroup size="small" exclusive value={filterOwner} onChange={handleOwnerOrMember}>
+        <ToggleButton value={false}>Member</ToggleButton>
+        <ToggleButton value={true}>Owner</ToggleButton>
+      </ToggleButtonGroup>
+    </>
+  );
+
+  const search = (
+    <TableTopBarAutocomplete
+      options={searchRows.map((row: GroupSummary) => row.name)}
+      onChange={handleSearchSubmit}
+      onInputChange={(event, newInputValue) => setSearchInput(newInputValue)}
+      defaultValue={searchQuery}
+    />
+  );
+
+  if (compact) {
+    return (
+      <>
+        <ChangeTitle title={`${role.name} Role Audit`} />
+        <Paper>
+          <TableTopBar
+            title={`Role Audit: ${role.name}`}
+            link={role.deleted_at != null ? `/roles/${role.id}` : `/roles/${role.name}`}
+            search={search}>
+            {filters}
+            <AuditSort
+              orderBy={orderBy}
+              orderDirection={orderDirection}
+              nameLabel="Group name"
+              onChange={handleSortSelect}
+            />
+          </TableTopBar>
+          <AccessRowList aria-label="audit">
+            {rows.map((row) => (
+              <AccessRow
+                key={row.id}
+                tint={auditTint(row.ended_at)}
+                primary={
+                  <Deletable
+                    name={(row.group?.name as string | undefined) ?? ''}
+                    deleted={row.group?.deleted_at != null}
+                  />
+                }
+                badge={<RowBadge label={row.is_owner ? 'Owner' : 'Member'} />}
+                secondary={
+                  <>
+                    {row.group?.type != 'okta_group' && <span>{displayGroupType(row.group)} ·</span>}
+                    <span>{auditSpan(row.created_at, row.ended_at)}</span>
+                  </>
+                }>
+                <AuditSummary>
+                  Members of <b>{role.name}</b> added as {row.is_owner ? 'owners' : 'members'} of{' '}
+                  <b>{row.group?.name}</b>
+                  {hasEnded(row.ended_at) ? '; this access has ended.' : '.'}
+                </AuditSummary>
+                <AuditDetails
+                  details={[
+                    ['Group type', displayGroupType(row.group)],
+                    ['Started', auditDate(row.created_at, 'Unknown')],
+                    ['Added by', <AuditActor key="added" actor={row.created_actor} />],
+                    ['Ending', auditDate(row.ended_at)],
+                    ['Removed by', hasEnded(row.ended_at) ? <AuditActor key="removed" actor={row.ended_actor} /> : '—'],
+                    ['Justification', row.created_reason || '—'],
+                  ]}
+                />
+                <OpenPageLink
+                  to={
+                    row.group?.deleted_at != null
+                      ? `/groups/${row.group?.id ?? ''}`
+                      : `/groups/${row.group?.name ?? ''}`
+                  }
+                  icon={<GroupIcon />}>
+                  Open {row.group?.name}
+                </OpenPageLink>
+              </AccessRow>
+            ))}
+          </AccessRowList>
+          {rows.length === 0 && (
+            <Typography variant="body2" sx={{color: 'text.secondary', px: 2, py: 1.5}}>
+              None
+            </Typography>
+          )}
+          <RowsPagination
+            count={totalRows}
+            rowsPerPage={rowsPerPage}
+            page={page}
+            onPageChange={handleChangePage}
+            onRowsPerPageChange={handleChangeRowsPerPage}
+          />
+        </Paper>
+      </>
+    );
+  }
+
   return (
     <>
       <ChangeTitle title={`${role.name} Role Audit`} />
@@ -187,20 +319,8 @@ export default function AuditRole() {
         <TableTopBar
           title={`Role Audit: ${role.name}`}
           link={role.deleted_at != null ? `/roles/${role.id}` : `/roles/${role.name}`}>
-          <ToggleButtonGroup size="small" exclusive value={filterActive} onChange={handleActiveOrInactive}>
-            <ToggleButton value={true}>Active</ToggleButton>
-            <ToggleButton value={false}>Inactive</ToggleButton>
-          </ToggleButtonGroup>
-          <ToggleButtonGroup size="small" exclusive value={filterOwner} onChange={handleOwnerOrMember}>
-            <ToggleButton value={false}>Member</ToggleButton>
-            <ToggleButton value={true}>Owner</ToggleButton>
-          </ToggleButtonGroup>
-          <TableTopBarAutocomplete
-            options={searchRows.map((row: GroupSummary) => row.name)}
-            onChange={handleSearchSubmit}
-            onInputChange={(event, newInputValue) => setSearchInput(newInputValue)}
-            defaultValue={searchQuery}
-          />
+          {filters}
+          {search}
         </TableTopBar>
         <Table sx={{minWidth: 650}} size="small" aria-label="groups">
           <TableHead>

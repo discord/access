@@ -1,5 +1,5 @@
 import * as React from 'react';
-import {Link as RouterLink, Route, Routes, useSearchParams} from 'react-router-dom';
+import {Link as RouterLink, Route, Routes, useLocation, useSearchParams} from 'react-router-dom';
 
 import {createTheme, styled, Theme, ThemeProvider} from '@mui/material/styles';
 import Link from '@mui/material/Link';
@@ -67,6 +67,9 @@ import {ConfettiProvider, useConfetti} from './components/confetti/ConfettiConte
 import {appName} from './config/accessConfig';
 
 const drawerWidth: number = 240;
+
+// Touch screens, where a finger rather than a mouse picks what to press.
+const COARSE_POINTER = '@media (pointer: coarse)';
 
 const isMacPlatform =
   typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.platform ?? navigator.userAgent);
@@ -180,12 +183,102 @@ function ThemeToggle({setThemeMode, condensed}: {setThemeMode: (theme: PaletteMo
   );
 }
 
+function DrawerContents({
+  open,
+  onToggle,
+  setThemeMode,
+  temporary = false,
+}: {
+  open: boolean;
+  onToggle: () => void;
+  setThemeMode: (theme: PaletteMode) => void;
+  temporary?: boolean;
+}) {
+  return (
+    <>
+      <Toolbar
+        sx={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'flex-end',
+          px: [1],
+        }}>
+        <Link
+          to="/"
+          component={RouterLink}
+          sx={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'flex-start',
+            px: 2,
+            textDecoration: 'none',
+          }}>
+          <Avatar src="/logo-square.png" variant="square" />
+          <Typography
+            title={appName}
+            component="h1"
+            variant="h5"
+            noWrap
+            sx={{
+              color: 'text.accent',
+              px: 2,
+              maxWidth: 125,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}>
+            {appName.toUpperCase()}
+          </Typography>
+        </Link>
+        <IconButton onClick={onToggle} aria-label="close drawer">
+          <ChevronLeftIcon />
+        </IconButton>
+      </Toolbar>
+      <Divider />
+      <List component="nav">
+        <NavItems open={open} togglingSections={temporary} />
+      </List>
+      <Stack
+        direction={open ? 'row' : 'column'}
+        spacing={1}
+        sx={{
+          marginTop: 'auto',
+          p: 2,
+          alignItems: 'center',
+        }}>
+        <ThemeToggle setThemeMode={setThemeMode} condensed={!open} />
+        <ConfettiToggleButton />
+      </Stack>
+    </>
+  );
+}
+
 function Dashboard({setThemeMode}: {setThemeMode: (theme: PaletteMode) => void}) {
+  const theme = useTheme();
+  // Below `md` the navigation is a temporary drawer over the page, closed
+  // until opened from the app bar. Read synchronously so phones never render
+  // the permanent drawer first.
+  const compact = useMediaQuery(theme.breakpoints.down('md'), {noSsr: true});
   const [open, setOpen] = React.useState(true);
+  const [mobileOpen, setMobileOpen] = React.useState(false);
+  // Every navigation closes the phone drawer, including a tap on the page
+  // already open, which changes the location's key but not its path. Closed
+  // while rendering the new location, so the drawer never paints over it.
+  const location = useLocation();
+  const [drawerLocationKey, setDrawerLocationKey] = React.useState(location.key);
+  if (drawerLocationKey !== location.key) {
+    setDrawerLocationKey(location.key);
+    setMobileOpen(false);
+  }
   const [quickSwitcherOpen, setQuickSwitcherOpen] = React.useState(false);
   const toggleDrawer = () => {
-    setOpen(!open);
+    if (compact) {
+      setMobileOpen(!mobileOpen);
+    } else {
+      setOpen(!open);
+    }
   };
+  const drawerOpen = compact ? mobileOpen : open;
 
   // Global cmd/ctrl+K opens the quick switcher from anywhere in the app.
   React.useEffect(() => {
@@ -206,10 +299,11 @@ function Dashboard({setThemeMode}: {setThemeMode: (theme: PaletteMode) => void})
 
   return (
     <Box sx={{display: 'flex', minWidth: '20rem', overflowX: 'hidden'}}>
-      <AppBar position="absolute" open={open}>
+      {/* Above the permanent drawer, but under the temporary one and its backdrop. */}
+      <AppBar position="absolute" open={!compact && open} sx={compact ? {zIndex: 'appBar'} : undefined}>
         <Toolbar
           sx={{
-            pr: '24px', // keep right padding when drawer closed
+            pr: {xs: 1, sm: '24px'}, // keep right padding when drawer closed
           }}>
           <IconButton
             edge="start"
@@ -217,8 +311,8 @@ function Dashboard({setThemeMode}: {setThemeMode: (theme: PaletteMode) => void})
             aria-label="open drawer"
             onClick={toggleDrawer}
             sx={{
-              marginRight: '36px',
-              ...(open && {display: 'none'}),
+              marginRight: {xs: 1, sm: '36px'},
+              ...(drawerOpen && {display: 'none'}),
             }}>
             <MenuIcon />
           </IconButton>
@@ -227,14 +321,24 @@ function Dashboard({setThemeMode}: {setThemeMode: (theme: PaletteMode) => void})
             sx={(theme) => ({
               display: 'flex',
               alignItems: 'center',
-              width: `calc(${TABLE_SEARCH_WIDTH}px + ${theme.spacing(TABLE_TOP_BAR_PADDING_X)})`,
+              width: {xs: 'auto', sm: `calc(${TABLE_SEARCH_WIDTH}px + ${theme.spacing(TABLE_TOP_BAR_PADDING_X)})`},
             })}>
+            <Tooltip title="Search (users, groups, roles, apps)">
+              <IconButton
+                color="inherit"
+                aria-label="Search"
+                onClick={() => setQuickSwitcherOpen(true)}
+                sx={{display: {xs: 'inline-flex', sm: 'none'}, width: 44, height: 44}}>
+                <SearchIcon />
+              </IconButton>
+            </Tooltip>
             <Tooltip title="Search (users, groups, roles, apps)">
               <Button
                 color="inherit"
                 onClick={() => setQuickSwitcherOpen(true)}
                 startIcon={<SearchIcon />}
                 sx={{
+                  display: {xs: 'none', sm: 'inline-flex'},
                   flexGrow: 1,
                   mr: 1,
                   textTransform: 'none',
@@ -254,84 +358,57 @@ function Dashboard({setThemeMode}: {setThemeMode: (theme: PaletteMode) => void})
                     fontSize: '0.7rem',
                     lineHeight: 1.6,
                     backgroundColor: alpha('#fff', 0.15),
+                    // No keyboard shortcut to advertise on a touch screen.
+                    '@media (pointer: coarse)': {display: 'none'},
                   }}>
                   {isMacPlatform ? '⌘K' : 'Ctrl K'}
                 </Box>
               </Button>
             </Tooltip>
-            <IconButton color="inherit" component={RouterLink} to="/users/@me">
+            <IconButton color="inherit" component={RouterLink} to="/users/@me" aria-label="My profile">
               <AccountIcon />
             </IconButton>
           </Box>
         </Toolbar>
       </AppBar>
       <QuickSwitcher open={quickSwitcherOpen} onClose={() => setQuickSwitcherOpen(false)} />
-      <Drawer variant="permanent" open={open}>
-        <Toolbar
-          sx={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'flex-end',
-            px: [1],
-          }}>
-          <Link
-            to="/"
-            component={RouterLink}
-            sx={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'flex-start',
-              px: 2,
-              textDecoration: 'none',
-            }}>
-            <Avatar src="/logo-square.png" variant="square" />
-            <Typography
-              title={appName}
-              component="h1"
-              variant="h5"
-              noWrap
-              sx={{
-                color: 'text.accent',
-                px: 2,
-                maxWidth: 125,
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
-              }}>
-              {appName.toUpperCase()}
-            </Typography>
-          </Link>
-          <IconButton onClick={toggleDrawer}>
-            <ChevronLeftIcon />
-          </IconButton>
-        </Toolbar>
-        <Divider />
-        <List component="nav">
-          <NavItems open={open} />
-        </List>
-        <Stack
-          direction={open ? 'row' : 'column'}
-          spacing={1}
-          sx={{
-            marginTop: 'auto',
-            p: 2,
-            alignItems: 'center',
-          }}>
-          <ThemeToggle setThemeMode={setThemeMode} condensed={!open} />
-          <ConfettiToggleButton />
-        </Stack>
-      </Drawer>
+      {compact ? (
+        <MuiDrawer
+          variant="temporary"
+          open={mobileOpen}
+          onClose={() => setMobileOpen(false)}
+          ModalProps={{keepMounted: true}}
+          sx={{'& .MuiDrawer-paper': {width: drawerWidth, boxSizing: 'border-box'}}}>
+          <DrawerContents open temporary onToggle={toggleDrawer} setThemeMode={setThemeMode} />
+        </MuiDrawer>
+      ) : (
+        <Drawer variant="permanent" open={open}>
+          <DrawerContents open={open} onToggle={toggleDrawer} setThemeMode={setThemeMode} />
+        </Drawer>
+      )}
       <Box
         component="main"
         sx={{
           backgroundColor: (theme) =>
             theme.palette.mode === 'light' ? theme.palette.grey[200] : theme.palette.grey[800],
           flexGrow: 1,
+          minWidth: 0,
+          // The dynamic viewport height excludes browser toolbars that `vh`
+          // counts, which would otherwise hide the bottom of the page on phones.
           height: '100vh',
+          '@supports (height: 100dvh)': {height: '100dvh'},
           overflow: 'auto',
         }}>
         <Toolbar />
-        <Container maxWidth="xl" sx={{mt: 4, mb: 4}}>
+        <Container
+          maxWidth="xl"
+          sx={(theme) => ({
+            mt: {xs: 2, sm: 4},
+            mb: 4,
+            px: {xs: 1, sm: 3},
+            // Pages nest their own container; on phones this one's gutter is enough.
+            [theme.breakpoints.down('sm')]: {'& .MuiContainer-root': {px: 0, mt: 0}},
+          })}>
           <Routes>
             <Route path="/" element={<Home />} />
             <Route path="/users" element={<ListUsers />} />
@@ -409,6 +486,62 @@ export default function App() {
         },
       },
       components: {
+        // Dialogs fill the screen on phones, where a centred dialog leaves too
+        // little room for its form. Date pickers keep their own small dialog.
+        MuiDialog: {
+          styleOverrides: {
+            paper: ({theme}) => ({
+              [theme.breakpoints.down('sm')]: {
+                '&:not(:has(.MuiPickersLayout-root))': {
+                  margin: 0,
+                  width: '100%',
+                  maxWidth: '100%',
+                  height: '100%',
+                  maxHeight: '100%',
+                  borderRadius: 0,
+                  // A form inside fills the dialog too, so its actions sit at the bottom.
+                  '& > form': {display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0},
+                },
+              },
+            }),
+          },
+        },
+        // A finger needs a bigger target than a mouse pointer: on touch screens controls are at least
+        // 44px, and rows show when they are pressed.
+        MuiIconButton: {
+          styleOverrides: {
+            root: {[COARSE_POINTER]: {minWidth: 44, minHeight: 44}},
+          },
+        },
+        MuiButton: {
+          styleOverrides: {
+            root: {[COARSE_POINTER]: {minHeight: 44}},
+          },
+        },
+        MuiToggleButton: {
+          styleOverrides: {
+            root: {[COARSE_POINTER]: {minHeight: 44}},
+          },
+        },
+        MuiListItemButton: {
+          styleOverrides: {
+            root: ({theme}) => ({
+              [COARSE_POINTER]: {
+                minHeight: 44,
+                '&:active': {backgroundColor: theme.palette.action.selected},
+              },
+            }),
+          },
+        },
+        // The Autocomplete's clear and open buttons keep their size: the field leaves room for them
+        // as they are, so grown they would cover the typed text, and the field is the target a finger
+        // finds.
+        MuiAutocomplete: {
+          styleOverrides: {
+            clearIndicator: {[COARSE_POINTER]: {minWidth: 'auto', minHeight: 'auto'}},
+            popupIndicator: {[COARSE_POINTER]: {minWidth: 'auto', minHeight: 'auto'}},
+          },
+        },
         // MUI 9 defaults this to 36px; 56px keeps the nav labels in one column clear of their icons.
         MuiListItemIcon: {
           styleOverrides: {

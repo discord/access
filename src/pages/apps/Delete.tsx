@@ -1,7 +1,6 @@
 import * as React from 'react';
 import {useNavigate} from 'react-router-dom';
 import Button from '@mui/material/Button';
-import IconButton from '@mui/material/IconButton';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
@@ -15,6 +14,7 @@ import {useAppByIdDelete, AppByIdDeleteError} from '../../api/apiComponents';
 import {AppDetail, DeleteMessage, OktaUserDetail} from '../../api/apiSchemas';
 import {isAccessAdmin, isAppOwnerGroupOwner, ACCESS_APP_RESERVED_NAME} from '../../authorization';
 import {requestErrorMessage} from '../../helpers';
+import {HeaderAction} from '../../components/HeaderActions';
 
 interface AppDialogProps {
   setOpen(open: boolean): void;
@@ -84,9 +84,13 @@ export default function DeleteApp(props: DeleteAppProps) {
 
   return (
     <>
-      <IconButton aria-label="delete" onClick={() => setOpen(true)}>
-        <DeleteIcon />
-      </IconButton>
+      <HeaderAction
+        label="Delete"
+        aria-label="delete"
+        icon={<DeleteIcon />}
+        onClick={() => setOpen(true)}
+        opensDialog
+      />
       {open ? <AppDialog setOpen={setOpen} app={props.app}></AppDialog> : null}
     </>
   );
