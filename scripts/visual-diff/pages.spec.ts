@@ -308,6 +308,8 @@ const PAGES: PageCase[] = [
   ...requestCases('group-requests', fixtures.groupRequests),
   {route: '/app-requests', url: '/app-requests'},
   ...requestCases('app-requests', fixtures.appRequests),
+  {route: '/deletion-requests', url: '/deletion-requests'},
+  ...requestCases('deletion-requests', fixtures.deletionRequests),
   {route: '*', url: '/visual-diff-unknown-page', name: 'not-found', expectNotFound: true},
 ];
 

@@ -41,6 +41,7 @@ import ExpiringRoles from './pages/roles/Expiring';
 import Home from './pages/Home';
 import ListApps from './pages/apps/List';
 import ListAppRequests from './pages/app_requests/List';
+import ListDeletionRequests from './pages/deletion_requests/List';
 import ListGroups from './pages/groups/List';
 import ListGroupRequests from './pages/group_requests/List';
 import ListRequests from './pages/requests/List';
@@ -55,6 +56,7 @@ import {TABLE_SEARCH_WIDTH, TABLE_TOP_BAR_PADDING_X} from './components/TableTop
 import NotFound from './pages/NotFound';
 import ReadApp from './pages/apps/Read';
 import ReadAppRequest from './pages/app_requests/Read';
+import ReadDeletionRequest from './pages/deletion_requests/Read';
 import ReadGroup from './pages/groups/Read';
 import ReadGroupRequest from './pages/group_requests/Read';
 import ReadServicePrincipal from './pages/service_principals/Read';
@@ -438,6 +440,8 @@ function Dashboard({setThemeMode}: {setThemeMode: (theme: PaletteMode) => void})
             <Route path="/group-requests/:id" element={<ReadGroupRequest />} />
             <Route path="/app-requests" element={<ListAppRequests />} />
             <Route path="/app-requests/:id" element={<ReadAppRequest />} />
+            <Route path="/deletion-requests" element={<ListDeletionRequests />} />
+            <Route path="/deletion-requests/:id" element={<ReadDeletionRequest />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
         </Container>

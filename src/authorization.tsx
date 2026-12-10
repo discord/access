@@ -1,4 +1,4 @@
-import {OktaUserDetail, AppGroupDetail, AppRequestDetail, GroupDetail} from './api/apiSchemas';
+import {OktaUserDetail, AppGroupDetail, AppRequestDetail, DeletionRequestDetail, GroupDetail} from './api/apiSchemas';
 import {appName} from './config/accessConfig';
 
 export function isGroupOwner(currentUser: OktaUserDetail, groupId: string): boolean {
@@ -44,4 +44,29 @@ export function canManageGroup(currentUser: OktaUserDetail, group: GroupDetail |
 /** Whether the user may approve an app request: Access admins may, except their own. */
 export function canApproveAppRequest(currentUser: OktaUserDetail, appRequest: AppRequestDetail): boolean {
   return isAccessAdmin(currentUser) && appRequest.requester?.id != currentUser.id;
+}
+
+/**
+ * Whether the user may approve a deletion request: anyone who could delete its target directly
+ * (an owner of the group, an owner of its app, or an Access admin for a group; an owner of the app
+ * or an Access admin for an app), except the requester.
+ */
+export function canApproveDeletionRequest(
+  currentUser: OktaUserDetail,
+  deletionRequest: DeletionRequestDetail,
+): boolean {
+  if (deletionRequest.requester?.id == currentUser.id) {
+    return false;
+  }
+  if (isAccessAdmin(currentUser)) {
+    return true;
+  }
+  const group = deletionRequest.group;
+  if (group != null) {
+    return (
+      isGroupOwner(currentUser, group.id) ||
+      (group.type == 'app_group' && isAppOwnerGroupOwner(currentUser, group.app_id ?? ''))
+    );
+  }
+  return isAppOwnerGroupOwner(currentUser, deletionRequest.app?.id ?? '');
 }

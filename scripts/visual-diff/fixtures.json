@@ -36,6 +36,10 @@
   "appRequests": {
     "pending": "aq-pending"
   },
+  "deletionRequests": {
+    "pending": "dr-pending",
+    "pending-app": "dr-pending-app"
+  },
   "groupRequests": {
     "pending": "gr-pending",
     "pending-app": "gr-pending-app",

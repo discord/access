@@ -58,6 +58,7 @@ ServicePrincipal: Any = getattr(_models, "ServicePrincipal", None)
 ServicePrincipalOwner: Any = getattr(_models, "ServicePrincipalOwner", None)
 ServicePrincipalProvider: Any = getattr(_models, "ServicePrincipalProvider", None)
 AppRequest: Any = getattr(_models, "AppRequest", None)
+DeletionRequest: Any = getattr(_models, "DeletionRequest", None)
 NamedGrants: Any = getattr(_models, "NamedGrants", None)
 
 FIXTURES = json.loads((Path(__file__).parent / "fixtures.json").read_text())
@@ -786,6 +787,29 @@ def _rows(anchor: datetime) -> list[Any]:
             )
         )
 
+    if DeletionRequest is not None and ServicePrincipal is not None:
+        deletion_requests = FIXTURES["deletionRequests"]
+        s.add(
+            DeletionRequest(
+                id=deletion_requests["pending"],
+                status=pending,
+                requester_service_principal_id=FIXTURES["servicePrincipals"]["deploy"],
+                group_id=s.groups[_app_group("Grafana", "Editors")].id,
+                request_reason="Dashboard editing moved to role-based access",
+                **_stamps(ago(days=1)),
+            )
+        )
+        s.add(
+            DeletionRequest(
+                id=deletion_requests["pending-app"],
+                status=pending,
+                requester_service_principal_id=FIXTURES["servicePrincipals"]["deploy"],
+                app_id=s.apps["Grafana"].id,
+                request_reason="Dashboards moved to the new metrics platform",
+                **_stamps(ago(days=1)),
+            )
+        )
+
     return s.rows
 
 
@@ -797,6 +821,8 @@ def _check_fixture_ids(rows: list[Any]) -> None:
         sections.append("servicePrincipals")
     if AppRequest is not None:
         sections.append("appRequests")
+    if DeletionRequest is not None and ServicePrincipal is not None:
+        sections.append("deletionRequests")
     wanted = {id_ for section in sections for id_ in FIXTURES[section].values()}
     if missing := sorted(wanted - seeded):
         sys.exit(f"seed.py: fixtures.json names ids that were not seeded: {', '.join(missing)}")
