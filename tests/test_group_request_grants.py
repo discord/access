@@ -92,7 +92,7 @@ def _close(actual: datetime | None, expected: datetime) -> bool:
 async def test_request_without_owners_defaults_to_requester(db: Db) -> None:
     requester = await OktaUserFactory.create_async()
     gr = await CreateGroupRequest(
-        requester_user=requester, requested_group_name="Plain", requested_group_type="okta_group"
+        requester=requester, requested_group_name="Plain", requested_group_type="okta_group"
     ).execute()
     assert gr is not None
     assert gr.requested_grants.owner_user_ids == [requester.id]
@@ -116,7 +116,7 @@ async def test_approval_grants_named_owners_and_members(db: Db, client: AsyncCli
     member_end = datetime.now(UTC) + 10 * DAY
 
     gr = await CreateGroupRequest(
-        requester_user=requester,
+        requester=requester,
         requested_group_name="Named",
         requested_group_type="okta_group",
         request_reason="bootstrap",
@@ -159,7 +159,7 @@ async def test_approver_can_replace_named_grants(db: Db, client: AsyncClient) ->
     replacement = await OktaUserFactory.create_async()
     replacement_id = replacement.id
     gr = await CreateGroupRequest(
-        requester_user=requester,
+        requester=requester,
         requested_group_name="Replace",
         requested_group_type="okta_group",
         requested_grants=NamedGrants(member_user_ids=[member.id]),
@@ -178,7 +178,7 @@ async def test_approver_can_replace_named_grants(db: Db, client: AsyncClient) ->
 
 async def test_approver_cannot_remove_every_owner(db: Db, client: AsyncClient) -> None:
     gr = await CreateGroupRequest(
-        requester_user=await OktaUserFactory.create_async(),
+        requester=await OktaUserFactory.create_async(),
         requested_group_name="Ownerless",
         requested_group_type="okta_group",
     ).execute()
@@ -241,7 +241,7 @@ async def test_member_tag_time_limit_caps_member_grants(db: Db) -> None:
     admin = await _admin(db)
 
     gr = await CreateGroupRequest(
-        requester_user=requester,
+        requester=requester,
         requested_group_name=f"App-{app.name}-Capped",
         requested_group_type="app_group",
         requested_app_id=app.id,
@@ -283,7 +283,7 @@ async def test_plugin_membership_ending_at_caps_members(
     )
 
     gr = await CreateGroupRequest(
-        requester_user=requester,
+        requester=requester,
         requested_group_name="Plugin",
         requested_group_type="okta_group",
         requested_grants=NamedGrants(member_user_ids=[member.id]),
@@ -305,7 +305,7 @@ async def test_past_membership_window_blocks_approval(db: Db) -> None:
     requester = await OktaUserFactory.create_async()
     member = await OktaUserFactory.create_async()
     gr = await CreateGroupRequest(
-        requester_user=requester,
+        requester=requester,
         requested_group_name="Lapsed",
         requested_group_type="okta_group",
         requested_grants=NamedGrants(member_user_ids=[member.id]),
@@ -343,7 +343,7 @@ async def test_approver_cannot_approve_own_ownership_against_self_add_constraint
     requester = await OktaUserFactory.create_async()
 
     gr = await CreateGroupRequest(
-        requester_user=requester,
+        requester=requester,
         requested_group_name=f"App-{app.name}-SelfOwner",
         requested_group_type="app_group",
         requested_app_id=app.id,
@@ -366,7 +366,7 @@ async def test_approver_cannot_add_own_role_as_member_against_self_add_constrain
     requester = await OktaUserFactory.create_async()
 
     gr = await CreateGroupRequest(
-        requester_user=requester,
+        requester=requester,
         requested_group_name=f"App-{app.name}-SelfRole",
         requested_group_type="app_group",
         requested_app_id=app.id,
@@ -385,7 +385,7 @@ async def test_app_owner_auto_approval_skips_blocked_self_grant(db: Db) -> None:
     app_owner_id, other_owner_id = app_owner.id, other_owner.id
 
     gr = await CreateGroupRequest(
-        requester_user=app_owner,
+        requester=app_owner,
         requested_group_name=f"App-{app.name}-Auto",
         requested_group_type="app_group",
         requested_app_id=app.id,
@@ -407,7 +407,7 @@ async def test_admin_is_exempt_from_self_add_constraint(db: Db) -> None:
     requester = await OktaUserFactory.create_async()
 
     gr = await CreateGroupRequest(
-        requester_user=requester,
+        requester=requester,
         requested_group_name=f"App-{app.name}-Admin",
         requested_group_type="app_group",
         requested_app_id=app.id,
@@ -431,7 +431,7 @@ async def test_plugin_approval_grants_what_the_request_names(db: Db, mocker: Moc
     )
 
     named = await CreateGroupRequest(
-        requester_user=requester,
+        requester=requester,
         requested_group_name="Named-Approved",
         requested_group_type="okta_group",
         requested_grants=NamedGrants(member_user_ids=[member.id]),
@@ -447,7 +447,7 @@ async def test_no_membership_window_without_members(db: Db) -> None:
     tag = await TagFactory.create_async(constraints={Tag.MEMBER_TIME_LIMIT_CONSTRAINT_KEY: 86400})
     requester = await OktaUserFactory.create_async()
     gr = await CreateGroupRequest(
-        requester_user=requester,
+        requester=requester,
         requested_group_name="Ownerly",
         requested_group_type="okta_group",
         requested_group_tags=[tag.id],
@@ -469,7 +469,7 @@ async def test_approver_sets_membership_end_date(db: Db, client: AsyncClient) ->
     member = await OktaUserFactory.create_async()
     member_id = member.id
     gr = await CreateGroupRequest(
-        requester_user=requester,
+        requester=requester,
         requested_group_name="Approver-Dates",
         requested_group_type="okta_group",
         requested_grants=NamedGrants(member_user_ids=[member.id]),
@@ -495,7 +495,7 @@ async def test_app_owner_auto_approval_failure_leaves_request_pending(db: Db) ->
     # An already-passed membership window makes the auto-approval fail; the request
     # is saved, so it goes to reviewers instead of the caller getting an error.
     gr = await CreateGroupRequest(
-        requester_user=app_owner,
+        requester=app_owner,
         requested_group_name=f"App-{app.name}-Lapsed",
         requested_group_type="app_group",
         requested_app_id=app.id,
@@ -514,7 +514,7 @@ async def test_failed_grant_still_approves_with_the_rest(db: Db, mocker: MockerF
     bad_role = await RoleGroupFactory.create_async()
     ids = {"member": member.id, "good": good_role.id, "bad": bad_role.id}
     gr = await CreateGroupRequest(
-        requester_user=requester,
+        requester=requester,
         requested_group_name="Partial",
         requested_group_type="okta_group",
         requested_grants=NamedGrants(member_user_ids=[member.id], member_role_ids=[good_role.id, bad_role.id]),
@@ -553,7 +553,7 @@ async def test_approval_audit_records_what_was_granted(
     member = await OktaUserFactory.create_async()
     requester_id, member_id = requester.id, member.id
     gr = await CreateGroupRequest(
-        requester_user=requester,
+        requester=requester,
         requested_group_name="Audited",
         requested_group_type="okta_group",
         requested_grants=NamedGrants(member_user_ids=[member.id]),
@@ -593,7 +593,7 @@ async def test_named_grants_need_the_justification_the_tags_require(db: Db, clie
     assert "access justification" in rep.json()["detail"]
 
     gr = await CreateGroupRequest(
-        requester_user=await OktaUserFactory.create_async(),
+        requester=await OktaUserFactory.create_async(),
         requested_group_name="Justified",
         requested_group_type="okta_group",
         requested_group_tags=[tag_id],
@@ -616,7 +616,7 @@ async def test_named_grants_need_the_justification_the_tags_require(db: Db, clie
 async def test_requesters_own_ownership_needs_no_justification(db: Db) -> None:
     tag = await TagFactory.create_async(constraints={Tag.REQUIRE_OWNER_REASON_CONSTRAINT_KEY: True})
     gr = await CreateGroupRequest(
-        requester_user=await OktaUserFactory.create_async(),
+        requester=await OktaUserFactory.create_async(),
         requested_group_name="Self-Owned",
         requested_group_type="okta_group",
         requested_group_tags=[tag.id],
@@ -632,7 +632,7 @@ async def test_a_grant_its_constraints_block_counts_as_failed(db: Db, mocker: Mo
     member = await OktaUserFactory.create_async()
     member_id = member.id
     gr = await CreateGroupRequest(
-        requester_user=await OktaUserFactory.create_async(),
+        requester=await OktaUserFactory.create_async(),
         requested_group_name="Blocked",
         requested_group_type="okta_group",
         requested_grants=NamedGrants(member_user_ids=[member.id]),
@@ -665,7 +665,7 @@ async def test_indefinite_is_sent_as_null(db: Db, client: AsyncClient, send_null
     requester_id = requester.id
     requested = datetime.now(UTC) + 5 * DAY
     gr = await CreateGroupRequest(
-        requester_user=requester,
+        requester=requester,
         requested_group_name=f"Indefinite-{send_null}",
         requested_group_type="okta_group",
         requested_ownership_ending_at=requested,
@@ -727,7 +727,7 @@ async def test_request_saved_without_owners_makes_its_requester_the_owner(db: Db
     requester = await OktaUserFactory.create_async()
     requester_id = requester.id
     gr = await CreateGroupRequest(
-        requester_user=requester, requested_group_name="Legacy-Row", requested_group_type="okta_group"
+        requester=requester, requested_group_name="Legacy-Row", requested_group_type="okta_group"
     ).execute()
     assert gr is not None
     # As an older release, which knows no grants, would have saved it.
@@ -749,7 +749,7 @@ async def test_approver_supplies_the_justification_added_grants_need(
     requester = await OktaUserFactory.create_async()
     tag_id, member_id, requester_id = tag.id, member.id, requester.id
     gr = await CreateGroupRequest(
-        requester_user=requester,
+        requester=requester,
         requested_group_name="Approver-Justified",
         requested_group_type="okta_group",
         requested_group_tags=[tag_id],
@@ -791,7 +791,7 @@ async def test_approver_supplies_the_justification_added_grants_need(
 async def test_many_failed_grants_still_fit_the_resolution_reason(db: Db, mocker: MockerFixture) -> None:
     members = [await OktaUserFactory.create_async() for _ in range(3)]
     gr = await CreateGroupRequest(
-        requester_user=await OktaUserFactory.create_async(),
+        requester=await OktaUserFactory.create_async(),
         requested_group_name="Overflow",
         requested_group_type="okta_group",
         requested_grants=NamedGrants(member_user_ids=[m.id for m in members]),

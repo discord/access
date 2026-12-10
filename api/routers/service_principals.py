@@ -12,15 +12,15 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi_pagination.ext.sqlalchemy import apaginate
 from sqlalchemy import func, or_, select
-from sqlalchemy.orm import joinedload, selectinload
 
 from api.auth.dependencies import CurrentUserId
 from api.auth.permissions import is_access_admin, require_access_admin
 from api.database import DbSession
-from api.models import ServicePrincipal, ServicePrincipalOwner
+from api.models import ServicePrincipal
 from api.operations import CreateServicePrincipal, DeleteServicePrincipal, ModifyServicePrincipal
 from api.operations._service_principals import load_active_service_principal
 from api.pagination import Page, validated
+from api.routers._eager import service_principal_options
 from api.schemas import DeleteMessage
 from api.schemas.service_principals import (
     CreateServicePrincipalBody,
@@ -30,16 +30,6 @@ from api.schemas.service_principals import (
 )
 
 router = APIRouter(prefix="/api/service-principals", tags=["service-principals"])
-
-
-def _load_options() -> tuple:
-    """Eager-load each principal's owners and the users and roles they name, for the list route."""
-    return (
-        selectinload(ServicePrincipal.owners).options(
-            joinedload(ServicePrincipalOwner.active_user),
-            joinedload(ServicePrincipalOwner.active_role_group),
-        ),
-    )
 
 
 def _detail(service_principal: ServicePrincipal, show_subject: bool) -> ServicePrincipalDetail:
@@ -58,7 +48,7 @@ async def list_service_principals(
 ) -> Page[ServicePrincipalDetail]:
     stmt = (
         select(ServicePrincipal)
-        .options(*_load_options())
+        .options(*service_principal_options())
         .where(ServicePrincipal.deleted_at.is_(None))
         .order_by(func.lower(ServicePrincipal.display_name))
     )

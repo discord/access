@@ -4,7 +4,8 @@ import Paper from '@mui/material/Paper';
 import {SxProps, Theme} from '@mui/material/styles';
 import Typography from '@mui/material/Typography';
 
-import {OktaUserSummary} from '../../api/apiSchemas';
+import {OktaUserSummary, ServicePrincipalSummary} from '../../api/apiSchemas';
+import PrincipalLink from '../PrincipalLink';
 import {InlineLink} from './RequestLinks';
 
 export function RequestReason({reason, sx}: {reason?: string | null; sx?: SxProps<Theme>}) {
@@ -16,8 +17,9 @@ export function RequestReason({reason, sx}: {reason?: string | null; sx?: SxProp
 }
 
 interface RequestResolutionProps {
-  // Null when Access resolved the request itself.
+  // Null, with no service principal, when Access resolved the request itself.
   resolver?: OktaUserSummary | null;
+  resolverServicePrincipal?: ServicePrincipalSummary | null;
   // What the resolver did, following their name.
   outcome: React.ReactNode;
   reason?: string | null;
@@ -25,11 +27,22 @@ interface RequestResolutionProps {
   children?: React.ReactNode;
 }
 
-export default function RequestResolution({resolver, outcome, reason, reasonSx, children}: RequestResolutionProps) {
+export default function RequestResolution({
+  resolver,
+  resolverServicePrincipal,
+  outcome,
+  reason,
+  reasonSx,
+  children,
+}: RequestResolutionProps) {
   return (
     <Paper sx={{p: 2, my: 2}}>
       <Typography variant="body1">
-        {resolver == null ? (
+        {resolverServicePrincipal != null ? (
+          <b>
+            <PrincipalLink servicePrincipal={resolverServicePrincipal} />
+          </b>
+        ) : resolver == null ? (
           <b>Access</b>
         ) : (
           <InlineLink to={`/users/${resolver.email.toLowerCase()}`}>

@@ -8,12 +8,12 @@ from typing import Any
 
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import joinedload, selectinload
 
 from api.context import get_request_context
 from api.exceptions import ConflictError, InvalidRequestError
 from api.extensions import db
 from api.models import OktaUser, RoleGroup, ServicePrincipal, ServicePrincipalOwner, ServicePrincipalProvider
+from api.routers._eager import service_principal_options
 from api.schemas import AuditLogSchema, EventType
 
 _ID_ALPHABET = string.ascii_letters + string.digits
@@ -38,12 +38,7 @@ async def load_active_service_principal(service_principal_id: str) -> ServicePri
     return (
         await db.session.scalars(
             select(ServicePrincipal)
-            .options(
-                selectinload(ServicePrincipal.owners).options(
-                    joinedload(ServicePrincipalOwner.active_user),
-                    joinedload(ServicePrincipalOwner.active_role_group),
-                )
-            )
+            .options(*service_principal_options())
             .where(ServicePrincipal.id == service_principal_id)
             .where(ServicePrincipal.deleted_at.is_(None))
         )
@@ -180,6 +175,13 @@ def audit_snapshot(service_principal: ServicePrincipal) -> dict[str, Any]:
         "owner_user_ids": [o.user_id for o in service_principal.owners if o.user_id is not None],
         "owner_role_ids": [o.role_group_id for o in service_principal.owners if o.role_group_id is not None],
     }
+
+
+def audit_ref(service_principal: ServicePrincipal | None) -> dict[str, Any] | None:
+    """Identify a service principal acting as a requester in an audit-log entry."""
+    if service_principal is None:
+        return None
+    return {"id": service_principal.id, "display_name": service_principal.display_name}
 
 
 async def audit_log_entry(

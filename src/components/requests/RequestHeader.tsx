@@ -14,6 +14,8 @@ interface RequestHeaderProps {
   status?: string;
   // Who is asking, what they are asking for, and what of, one line each.
   subject: React.ReactNode;
+  // Shown under the subject, such as who owns a service making the request.
+  subjectNote?: React.ReactNode;
   action: React.ReactNode;
   target: React.ReactNode;
 }
@@ -24,7 +26,7 @@ const nameSx = (theme: Theme) => ({[theme.breakpoints.down('sm')]: {fontSize: '1
 // The status tile and summary card at the top of a request page. Renders two
 // items for the page's grid. Below `md` the tile gives way to a small icon in
 // the card, and on phones the status sits under the summary.
-export default function RequestHeader({status, subject, action, target}: RequestHeaderProps) {
+export default function RequestHeader({status, subject, subjectNote, action, target}: RequestHeaderProps) {
   const color = `${requestStatusColor(status)}.main`;
   return (
     <>
@@ -57,6 +59,7 @@ export default function RequestHeader({status, subject, action, target}: Request
               <Typography variant="h4" sx={nameSx}>
                 {subject}
               </Typography>
+              {subjectNote}
               <Typography variant="h5">{action}</Typography>
               <Typography variant="h4" sx={[{fontWeight: 500}, nameSx]}>
                 {target}

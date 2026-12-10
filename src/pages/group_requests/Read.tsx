@@ -44,7 +44,7 @@ import {
 } from '../../api/apiSchemas';
 import {useCurrentUser} from '../../authentication';
 import {isAccessAdmin, isAppOwnerGroupOwner} from '../../authorization';
-import {displayUserName, requestErrorMessage, pluginDataEntry} from '../../helpers';
+import {requestErrorMessage, pluginDataEntry} from '../../helpers';
 import {timeLimitLabel, useConstraintsForTags} from '../../constraints';
 import ConstraintsUnavailableAlert from '../../components/ConstraintsUnavailableAlert';
 import DepartedPrincipalsWarning, {departedIds, departedLabel} from '../../components/DepartedPrincipalsWarning';
@@ -57,13 +57,15 @@ import {pluginIdForApp, extractRequestedPluginData} from './pluginConfig';
 import PluginConfigDisplay from './PluginConfigDisplay';
 import TagsField, {inheritedAppTags} from './TagsField';
 import {PrincipalChips, PrincipalsField, RoleOption, pickByIds, sameIds} from '../../components/Principals';
+import PrincipalLink, {principalName} from '../../components/PrincipalLink';
+import ServicePrincipalOwners from '../../components/ServicePrincipalOwners';
 import ChangeTitle from '../../tab-title';
 import NotFound from '../NotFound';
 import RequestHeader from '../../components/requests/RequestHeader';
 import RequestTimeline from '../../components/requests/RequestTimeline';
 import RequestResolution, {RequestReason} from '../../components/requests/RequestResolution';
 import {ReasonField, ResolveButtons} from '../../components/requests/ResolveRequestForm';
-import {InlineLink, UserLink} from '../../components/requests/RequestLinks';
+import {InlineLink} from '../../components/requests/RequestLinks';
 import {requestedDuration, requestedUntilId, untilOptions, untilOptionsWithin} from '../../components/requests/until';
 
 dayjs.extend(RelativeTime);
@@ -224,7 +226,7 @@ export default function ReadGroupRequest() {
 
   const groupRequest = React.useMemo(() => data ?? ({} as GroupRequestDetail), [data]);
 
-  const ownRequest = groupRequest.requester?.id == currentUser.id;
+  const ownRequest = groupRequest.requester != null && groupRequest.requester.id == currentUser.id;
 
   const requestedGroupType = groupRequest.requested_group_type ?? 'okta_group';
   const requestedAppId = groupRequest.requested_app_id ?? null;
@@ -703,7 +705,7 @@ export default function ReadGroupRequest() {
     });
   };
 
-  const requesterName = displayUserName(groupRequest.requester);
+  const requesterDisplayName = principalName(groupRequest.requester, groupRequest.requester_service_principal);
   const requestedOwners = {
     users: pickByIds(groupRequest.requested_grants?.owner_user_ids, groupRequest.named_users),
     roles: pickByIds(groupRequest.requested_grants?.owner_role_ids, groupRequest.named_roles),
@@ -720,15 +722,27 @@ export default function ReadGroupRequest() {
 
   return (
     <React.Fragment>
-      <ChangeTitle title={`Group Request: ${requesterName} — ${titleGroupName}`} />
+      <ChangeTitle title={`Group Request: ${requesterDisplayName} — ${titleGroupName}`} />
       <Container maxWidth="lg" sx={{mt: 4, mb: 4}}>
         <Grid container spacing={3}>
           <RequestHeader
             status={groupRequest.status}
             subject={
-              <UserLink user={groupRequest.requester} sx={{fontWeight: 500}}>
-                {requesterName}
-              </UserLink>
+              <PrincipalLink
+                user={groupRequest.requester}
+                servicePrincipal={groupRequest.requester_service_principal}
+                fontWeight={500}
+              />
+            }
+            subjectNote={
+              groupRequest.requester_service_principal != null && (
+                <Stack direction="row" sx={{justifyContent: 'center', alignItems: 'center', gap: 1, my: 1}}>
+                  <Typography variant="body2" color="text.secondary">
+                    Owned by
+                  </Typography>
+                  <ServicePrincipalOwners owners={groupRequest.requester_service_principal.owners} />
+                </Stack>
+              )
             }
             action={<>{groupRequest.status == 'PENDING' ? 'is requesting' : 'requested'} the creation of</>}
             target={
@@ -751,9 +765,13 @@ export default function ReadGroupRequest() {
                 <>
                   <Paper sx={{p: 2, my: 1}}>
                     <Typography variant="body1">
-                      <UserLink user={groupRequest.requester}>
-                        <b>{groupRequest.requester?.email.toLowerCase()}</b>
-                      </UserLink>
+                      <b>
+                        <PrincipalLink
+                          user={groupRequest.requester}
+                          servicePrincipal={groupRequest.requester_service_principal}
+                          showEmail
+                        />
+                      </b>
                       {groupRequest.status == 'PENDING' ? ' is requesting ' : ' requested '}
                       {'the creation of group '}
                       {groupRequest.status == 'APPROVED' ? (
@@ -1263,6 +1281,7 @@ export default function ReadGroupRequest() {
                 ) : (
                   <RequestResolution
                     resolver={groupRequest.resolver}
+                    resolverServicePrincipal={groupRequest.resolver_service_principal}
                     outcome={
                       groupRequest.status == 'APPROVED' ? (
                         <>

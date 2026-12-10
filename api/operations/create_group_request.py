@@ -17,6 +17,7 @@ from api.models import (
     NamedGrants,
     OktaUser,
     RoleGroup,
+    ServicePrincipal,
     Tag,
 )
 from api.models.app_group import get_app_managers
@@ -25,6 +26,8 @@ from api.models.request_reviewers import get_assigned_reviewers
 from api.models.tag import coalesce_ended_at
 from api.operations._active_ids import require_active_ids
 from api.operations._fan_out import defer_notification
+from api.operations._requesters import load_active_requester, requester_graph, split_requester
+from api.operations._service_principals import audit_ref
 from api.operations.approve_group_request import ApproveGroupRequest, new_group, require_access_reason
 from api.operations.constraints import prospective_group
 from api.operations.reject_group_request import RejectGroupRequest
@@ -39,23 +42,35 @@ class ValidGroupRequest:
     """What `CreateGroupRequest.validate` loaded and checked.
 
     Attributes:
-        requester: The requesting user.
+        requester: The requesting user or service principal.
         app: The requested app, for an app group.
         tags: The requested tags.
         grants: The owners and members to grant, owners defaulted to the requester.
     """
 
-    requester: OktaUser
+    requester: OktaUser | ServicePrincipal
     app: App | None
     tags: list[Tag]
     grants: NamedGrants
 
 
 class CreateGroupRequest:
+    """Create a group request, then auto-approve, reject, or route it to its approvers.
+
+    The requester is a user or a service principal. A user's request that names
+    no owners makes the user the owner; a service principal's request must name
+    at least one owner, since a service principal is never made an owner.
+
+    Raises:
+        InvalidRequestError: A named owner or member is unknown, roles are named on a
+            role request, or a service principal's request names no owners.
+        ConflictError: A group with the requested name already exists.
+    """
+
     def __init__(
         self,
         *,
-        requester_user: OktaUser | str,
+        requester: OktaUser | ServicePrincipal | str,
         requested_group_name: str,
         requested_group_description: str = "",
         requested_group_type: str,
@@ -70,7 +85,7 @@ class CreateGroupRequest:
     ):
         self.id = self.__generate_id()
 
-        self.requester_user_id = requester_user if isinstance(requester_user, str) else requester_user.id
+        self.requester_id = requester if isinstance(requester, str) else requester.id
 
         self.requested_group_name = requested_group_name
         self.requested_group_description = requested_group_description
@@ -98,8 +113,10 @@ class CreateGroupRequest:
             InvalidRequestError: A named owner or member is unknown, a role names roles, or
                 the new group's tags require an access justification the request lacks.
         """
-        requester = await db.session.get(OktaUser, self.requester_user_id)
-        assert requester is not None
+        requester = await load_active_requester(self.requester_id)
+        if requester is None:
+            raise InvalidRequestError("The requester is not an active user or service principal")
+        requester_user, _ = split_requester(requester)
 
         # Don't allow creating groups with -Owners suffix (reserved for app owner groups)
         if self.requested_group_name.endswith(f"-{AppGroup.APP_OWNERS_GROUP_NAME_SUFFIX}"):
@@ -168,11 +185,14 @@ class CreateGroupRequest:
         )
         if self.requested_group_type == "role_group" and grants.role_ids:
             raise InvalidRequestError("Roles cannot be added to other Roles")
-        # A request that names no owners makes its requester the owner.
+        # A request that names no owners makes its requester the owner. A service
+        # principal is never an owner, so its request must name one.
         if not grants.has_owners:
-            grants.owner_user_ids = [requester.id]
-        # Grants beyond the requester's own ownership need the justification the new group's tags require.
-        if grants != NamedGrants(owner_user_ids=[requester.id]):
+            if requester_user is None:
+                raise InvalidRequestError("A service principal's group request must name at least one owner")
+            grants.owner_user_ids = [requester_user.id]
+        # Grants beyond a user requester's own ownership need the justification the new group's tags require.
+        if requester_user is None or grants != NamedGrants(owner_user_ids=[requester_user.id]):
             candidate = await prospective_group(
                 new_group(
                     self.requested_group_type,
@@ -192,6 +212,7 @@ class CreateGroupRequest:
         if valid is None:
             return None
         requester, app, tags, grants = valid.requester, valid.app, valid.tags, valid.grants
+        requester_user, requester_service_principal = split_requester(requester)
 
         # Apply tag ownership time constraints to requested_ownership_ending_at
         # Ensures that if tags have ownership time limits, they are enforced
@@ -216,7 +237,8 @@ class CreateGroupRequest:
         group_request = GroupRequest(
             id=self.id,
             status=AccessRequestStatus.PENDING,
-            requester_user_id=requester.id,
+            requester_user_id=requester_user.id if requester_user else None,
+            requester_service_principal_id=requester_service_principal.id if requester_service_principal else None,
             requested_group_name=self.requested_group_name,
             requested_group_description=self.requested_group_description,
             requested_group_type=self.requested_group_type,
@@ -234,15 +256,15 @@ class CreateGroupRequest:
         await db.session.commit()
 
         # If the requested group is an app group and the requester is the app owner, approve the request
-        if self.requested_group_type == "app_group" and app is not None:
+        if self.requested_group_type == "app_group" and app is not None and requester_user is not None:
             # Get app owners by checking active owner app groups
             app_owner_user_ids = {u.id for u in await get_app_managers(app.id)}
 
-            if requester.id in app_owner_user_ids:
+            if requester_user.id in app_owner_user_ids:
                 try:
                     await ApproveGroupRequest(
                         group_request=group_request,
-                        approver_user=requester,
+                        approver_user=requester_user,
                         approval_reason="Requester owns parent app and can create app groups",
                         notify=False,
                         bypass_self_approval=True,
@@ -278,9 +300,10 @@ class CreateGroupRequest:
                     "user_agent": _ctx.user_agent if _ctx else None,
                     "ip": _ctx.ip if _ctx else None,
                     "current_user_id": requester.id,
-                    "current_user_email": requester.email,
+                    "current_user_email": requester_user.email if requester_user else None,
                     "group_request": group_request,
-                    "requester": requester,
+                    "requester": requester_user,
+                    "requester_service_principal": audit_ref(requester_service_principal),
                 }
             )
         )
@@ -290,6 +313,7 @@ class CreateGroupRequest:
             ConditionalAccessHook.GROUP_REQUEST_CREATED,
             group_request=group_request,
             requester=requester,
+            app=app,
         )
 
         for response in conditional_access_responses:
@@ -327,7 +351,7 @@ class CreateGroupRequest:
             db.session,
             NotificationHook.ACCESS_GROUP_REQUEST_CREATED,
             # `app` too: hooks may read it via group_request.requested_app
-            detach=[group_request, app, requester, *approvers],
+            detach=[group_request, app, *requester_graph(requester), *approvers],
             group_request=group_request,
             requester=requester,
             approvers=approvers,
