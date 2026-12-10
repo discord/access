@@ -10,6 +10,7 @@ import Paper from '@mui/material/Paper';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
+import TableContainer from '@mui/material/TableContainer';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
@@ -75,52 +76,54 @@ export default function RequestReviewers({reviewers, groupName, appName}: Reques
       ) : null}
       {reviewers.reviewers_by_level.map(({owner_level, reviewers: users}, index) => (
         <Paper key={owner_level} sx={{p: 2, mt: 1}}>
-          <Table size="small" aria-label={owner_level}>
-            <TableHead>
-              <TableRow>
-                <TableCell colSpan={3}>
-                  <Box sx={{display: 'flex', alignItems: 'center', gap: 1}}>
-                    <Typography variant="h6" sx={{color: 'text.accent'}}>
-                      {levelTitle(owner_level, groupName, appName)}
-                    </Typography>
-                    {index == 0 ? <Chip label="Assigned" size="small" color="primary" /> : null}
-                  </Box>
-                </TableCell>
-              </TableRow>
-              <TableRow>
-                <TableCell>Name</TableCell>
-                <TableCell>Email</TableCell>
-                <TableCell>
-                  <Box sx={{display: 'flex', justifyContent: 'flex-end', alignItems: 'right'}}>
-                    <Divider sx={{mx: 2}} orientation="vertical" flexItem />
-                    Total Reviewers: {users.length}
-                  </Box>
-                </TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {[...users].sort(sortByName).map((user) => (
-                <TableRow key={user.id}>
-                  <TableCell>
-                    <Link
-                      to={`/users/${user.email.toLowerCase()}`}
-                      sx={{textDecoration: 'none', color: 'inherit'}}
-                      component={RouterLink}>
-                      {displayUserName(user)}
-                    </Link>
-                  </TableCell>
-                  <TableCell colSpan={2}>
-                    <Link
-                      to={`/users/${user.email.toLowerCase()}`}
-                      sx={{textDecoration: 'none', color: 'inherit'}}
-                      component={RouterLink}>
-                      {user.email.toLowerCase()}
-                    </Link>
+          <TableContainer>
+            <Table size="small" aria-label={owner_level}>
+              <TableHead>
+                <TableRow>
+                  <TableCell colSpan={3}>
+                    <Box sx={{display: 'flex', alignItems: 'center', gap: 1}}>
+                      <Typography variant="h6" sx={{color: 'text.accent'}}>
+                        {levelTitle(owner_level, groupName, appName)}
+                      </Typography>
+                      {index == 0 ? <Chip label="Assigned" size="small" color="primary" /> : null}
+                    </Box>
                   </TableCell>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+                <TableRow>
+                  <TableCell>Name</TableCell>
+                  <TableCell>Email</TableCell>
+                  <TableCell>
+                    <Box sx={{display: 'flex', justifyContent: 'flex-end', alignItems: 'right'}}>
+                      <Divider sx={{mx: 2}} orientation="vertical" flexItem />
+                      Total Reviewers: {users.length}
+                    </Box>
+                  </TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {[...users].sort(sortByName).map((user) => (
+                  <TableRow key={user.id}>
+                    <TableCell>
+                      <Link
+                        to={`/users/${user.email.toLowerCase()}`}
+                        sx={{textDecoration: 'none', color: 'inherit'}}
+                        component={RouterLink}>
+                        {displayUserName(user)}
+                      </Link>
+                    </TableCell>
+                    <TableCell colSpan={2}>
+                      <Link
+                        to={`/users/${user.email.toLowerCase()}`}
+                        sx={{textDecoration: 'none', color: 'inherit'}}
+                        component={RouterLink}>
+                        {user.email.toLowerCase()}
+                      </Link>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </TableContainer>
         </Paper>
       ))}
     </Box>

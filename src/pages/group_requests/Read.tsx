@@ -694,7 +694,7 @@ export default function ReadGroupRequest() {
                                 sx={{
                                   alignItems: 'center',
                                 }}>
-                                <Grid size={6}>
+                                <Grid size={{xs: 12, sm: 6}}>
                                   <FormControl size="small" margin="normal" fullWidth>
                                     <SelectElement
                                       label="Type"
@@ -717,7 +717,7 @@ export default function ReadGroupRequest() {
                                   </FormControl>
                                 </Grid>
                                 {groupType == 'app_group' ? (
-                                  <Grid size={6}>
+                                  <Grid size={{xs: 12, sm: 6}}>
                                     <FormControl margin="normal" fullWidth required>
                                       <AutocompleteElement<(typeof appSearchOptions)[number]>
                                         label="App"
@@ -750,9 +750,14 @@ export default function ReadGroupRequest() {
                                 ) : null}
                               </Grid>
                               <FormControl margin="normal" fullWidth>
-                                <Box sx={{display: 'flex', flexDirection: 'row', alignItems: 'center'}}>
+                                <Box
+                                  sx={{
+                                    display: 'flex',
+                                    flexDirection: {xs: 'column', sm: 'row'},
+                                    alignItems: {xs: 'flex-start', sm: 'center'},
+                                  }}>
                                   {groupType == 'app_group' || groupType == 'role_group' ? (
-                                    <Box sx={{mx: 1}}>
+                                    <Box sx={{mx: 1, maxWidth: {xs: '100%', sm: 'none'}}}>
                                       <Typography noWrap variant="h6">
                                         {groupType == 'role_group'
                                           ? ROLE_GROUP_PREFIX
@@ -841,14 +846,14 @@ export default function ReadGroupRequest() {
                                     </Typography>
                                   </Grid>
                                 )}
-                                <Grid size={6}>
+                                <Grid size={{xs: 12, sm: 6}}>
                                   <OwnershipEndingField
                                     ownershipTimeLimit={ownershipTimeLimit}
                                     constraintsBlocked={tagConstraints.blocked}
                                     setOwnershipUntil={setOwnershipUntil}
                                   />
                                 </Grid>
-                                <Grid size={6}>
+                                <Grid size={{xs: 12, sm: 6}}>
                                   <FormControl margin="normal" fullWidth>
                                     <TagsField
                                       options={tagSearchOptions}
@@ -862,7 +867,7 @@ export default function ReadGroupRequest() {
                               </Grid>
                               <Grid>
                                 {ownershipUntil == 'custom' ? (
-                                  <Grid sx={{pr: 1}} size={6}>
+                                  <Grid sx={{pr: {xs: 0, sm: 1}}} size={{xs: 12, sm: 6}}>
                                     <FormControl margin="normal" fullWidth>
                                       <DatePickerElement
                                         label="Custom End Date"

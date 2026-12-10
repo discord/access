@@ -7,6 +7,7 @@ import TimelineDot from '@mui/lab/TimelineDot';
 import TimelineItem from '@mui/lab/TimelineItem';
 import TimelineOppositeContent, {timelineOppositeContentClasses} from '@mui/lab/TimelineOppositeContent';
 import TimelineSeparator from '@mui/lab/TimelineSeparator';
+import Typography from '@mui/material/Typography';
 
 import dayjs from 'dayjs';
 import RelativeTime from 'dayjs/plugin/relativeTime';
@@ -17,6 +18,25 @@ dayjs.extend(RelativeTime);
 
 function When({at}: {at?: string | null}) {
   return <span title={at ?? undefined}>{dayjs(at).startOf('second').fromNow()}</span>;
+}
+
+// Phones have no room for the time column, so the time leads the step instead.
+const timeColumnSx = {m: 'auto 0', display: {xs: 'none', sm: 'block'}};
+// Long emails and group names break rather than widen the page. Tables keep
+// their words whole and scroll in their own container instead.
+const contentSx = {
+  minWidth: 0,
+  overflowWrap: {xs: 'anywhere', sm: 'normal'},
+  px: {xs: 1, sm: 2},
+  '& .MuiTableCell-root': {overflowWrap: 'normal'},
+};
+
+function InlineWhen({at}: {at?: string | null}) {
+  return (
+    <Typography variant="caption" sx={{display: {xs: 'block', sm: 'none'}, color: 'text.secondary', mt: 2}}>
+      <When at={at} />
+    </Typography>
+  );
 }
 
 interface RequestTimelineProps {
@@ -40,9 +60,9 @@ export default function RequestTimeline({
   resolution,
 }: RequestTimelineProps) {
   return (
-    <Timeline sx={{[`& .${timelineOppositeContentClasses.root}`]: {flex: 0.1}}}>
+    <Timeline sx={{[`& .${timelineOppositeContentClasses.root}`]: {flex: 0.1}, px: {xs: 0, sm: 2}}}>
       <TimelineItem>
-        <TimelineOppositeContent sx={{m: 'auto 0'}} align="right">
+        <TimelineOppositeContent sx={timeColumnSx} align="right">
           <When at={createdAt} />
         </TimelineOppositeContent>
         <TimelineSeparator>
@@ -50,10 +70,13 @@ export default function RequestTimeline({
           <TimelineDot color="primary">{icon}</TimelineDot>
           <TimelineConnector />
         </TimelineSeparator>
-        <TimelineContent>{request}</TimelineContent>
+        <TimelineContent sx={contentSx}>
+          <InlineWhen at={createdAt} />
+          {request}
+        </TimelineContent>
       </TimelineItem>
       <TimelineItem>
-        <TimelineOppositeContent sx={{m: 'auto 0'}} align="right">
+        <TimelineOppositeContent sx={timeColumnSx} align="right">
           {resolvedAt != null ? <When at={resolvedAt} /> : null}
         </TimelineOppositeContent>
         <TimelineSeparator>
@@ -63,7 +86,10 @@ export default function RequestTimeline({
           </TimelineDot>
           <TimelineConnector />
         </TimelineSeparator>
-        <TimelineContent>{resolution}</TimelineContent>
+        <TimelineContent sx={contentSx}>
+          {resolvedAt != null ? <InlineWhen at={resolvedAt} /> : null}
+          {resolution}
+        </TimelineContent>
       </TimelineItem>
     </Timeline>
   );

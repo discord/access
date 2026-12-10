@@ -189,7 +189,6 @@ export default function ReadRoleRequest() {
       <Container maxWidth="lg" sx={{mt: 4, mb: 4}}>
         <Grid container spacing={3}>
           <RequestHeader
-            summarySx={{position: 'relative'}}
             status={roleRequest.status}
             subject={
               <GroupLink group={role} sx={{fontWeight: 500}}>

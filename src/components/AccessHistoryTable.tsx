@@ -5,6 +5,7 @@ import Link from '@mui/material/Link';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
+import TableContainer from '@mui/material/TableContainer';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import TablePagination from '@mui/material/TablePagination';
@@ -65,63 +66,65 @@ export default function AccessHistoryTable({
 
   return (
     <>
-      <Table size="small" aria-label="access history">
-        <TableHead>
-          <TableRow>
-            {columns.map((col) => (
-              <TableCell key={col}>{col}</TableCell>
-            ))}
-          </TableRow>
-        </TableHead>
-        <TableBody>
-          {accessEntries.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage).map((access) => (
-            <TableRow
-              key={access.id}
-              sx={{
-                backgroundColor: highlightColor,
-              }}>
-              <TableCell>{access.is_owner ? 'Owner' : 'Member'}</TableCell>
-              <TableCell>
-                <AccessMethodChip
-                  roleGroupMapping={'role_group_mapping' in access ? access.role_group_mapping : undefined}
-                />
-              </TableCell>
-              <TableCell>
-                <Started memberships={[access]} />
-              </TableCell>
-              <TableCell>
-                <Ending memberships={[access]} />
-              </TableCell>
-              <TableCell>
-                {showEndedBy ? (
-                  access.ended_actor ? (
+      <TableContainer>
+        <Table size="small" aria-label="access history">
+          <TableHead>
+            <TableRow>
+              {columns.map((col) => (
+                <TableCell key={col}>{col}</TableCell>
+              ))}
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {accessEntries.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage).map((access) => (
+              <TableRow
+                key={access.id}
+                sx={{
+                  backgroundColor: highlightColor,
+                }}>
+                <TableCell>{access.is_owner ? 'Owner' : 'Member'}</TableCell>
+                <TableCell>
+                  <AccessMethodChip
+                    roleGroupMapping={'role_group_mapping' in access ? access.role_group_mapping : undefined}
+                  />
+                </TableCell>
+                <TableCell>
+                  <Started memberships={[access]} />
+                </TableCell>
+                <TableCell>
+                  <Ending memberships={[access]} />
+                </TableCell>
+                <TableCell>
+                  {showEndedBy ? (
+                    access.ended_actor ? (
+                      <Link
+                        to={`/users/${access.ended_actor?.email?.toLowerCase?.()}`}
+                        sx={{textDecoration: 'none', color: 'inherit'}}
+                        component={RouterLink}>
+                        {displayUserName(access.ended_actor)}
+                      </Link>
+                    ) : (
+                      'System'
+                    )
+                  ) : access.created_actor ? (
                     <Link
-                      to={`/users/${access.ended_actor?.email?.toLowerCase?.()}`}
+                      to={`/users/${access.created_actor?.email?.toLowerCase?.()}`}
                       sx={{textDecoration: 'none', color: 'inherit'}}
                       component={RouterLink}>
-                      {displayUserName(access.ended_actor)}
+                      {displayUserName(access.created_actor)}
                     </Link>
                   ) : (
                     'System'
-                  )
-                ) : access.created_actor ? (
-                  <Link
-                    to={`/users/${access.created_actor?.email?.toLowerCase?.()}`}
-                    sx={{textDecoration: 'none', color: 'inherit'}}
-                    component={RouterLink}>
-                    {displayUserName(access.created_actor)}
-                  </Link>
-                ) : (
-                  'System'
-                )}
-              </TableCell>
-              <TableCell>
-                {access.created_reason ? <InlineReason reason={access.created_reason} /> : <InlineReason />}
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+                  )}
+                </TableCell>
+                <TableCell>
+                  {access.created_reason ? <InlineReason reason={access.created_reason} /> : <InlineReason />}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </TableContainer>
       <TablePagination
         component="div"
         count={accessEntries.length}
