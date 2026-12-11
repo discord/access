@@ -171,16 +171,17 @@ async def evaluate_conditional_access(
 ) -> list[ConditionalAccessResponse | None]:
     """Run an async conditional-access hook and return each plugin's response.
 
-    This is the async replacement for the old ``@hookimpl(wrapper=True)``
-    wrappers: pluggy cannot wrap coroutines, so the run + error handling lives
-    here. Implementations run via ``run_hooks_to_completion`` (``asyncio.wait``,
-    not ``gather``) so one plugin's failure doesn't cancel the others; a failing
-    plugin is logged and simply omitted from the responses, leaving that decision
-    to manual approval/denial rather than breaking the request.
+    pluggy cannot wrap coroutines, so the run and error handling live here rather
+    than in a ``@hookimpl(wrapper=True)``. Implementations run via
+    ``run_hooks_to_completion`` (``asyncio.wait``, not ``gather``) so one plugin's
+    failure doesn't cancel the others; a failing plugin is logged and simply
+    omitted from the responses, leaving that decision to manual approval/denial
+    rather than breaking the request.
 
-    ``kwargs`` are forwarded verbatim; pluggy passes each implementation only the
-    parameters it declares, so extra kwargs (e.g. ``requester_role``) are ignored
-    safely.
+    ``kwargs`` are forwarded verbatim and must match the hookspec's parameters.
+    pluggy passes each implementation the keywords it declares, including one the
+    hookspec lacks if the implementation gives it a default, so an extra keyword
+    here quietly becomes part of the plugin interface.
     """
     relay = get_conditional_access_hook()
     results, _ = await run_hooks_to_completion(
