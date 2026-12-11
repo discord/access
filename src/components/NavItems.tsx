@@ -257,7 +257,7 @@ export default function NavItems(props: NavItemsProps) {
       </Collapse>
       <ListItemLink
         to={sectionLink('/deletion-requests')}
-        displayText="Deletion Requests"
+        displayText="Delete Requests"
         displayIcon={<DeletionRequestIcon />}
         open={openDeletionRequests}
         onClick={() => setOpenDeletionRequests(!openDeletionRequests)}
