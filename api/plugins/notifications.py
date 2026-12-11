@@ -19,7 +19,7 @@ from api.models import (
     RoleRequest,
     ServicePrincipal,
 )
-from api.plugins._async_dispatch import run_hooks_to_completion, verify_async_impls
+from api.plugins._async_dispatch import run_hooks_to_completion, verify_async_impls, verify_known_hooks
 from api.plugins.metrics_reporter import get_metrics_reporter_hook
 
 notification_plugin_name = "access_notifications"
@@ -314,6 +314,7 @@ def get_notification_hook() -> pluggy.HookRelay:
 
     count = pm.load_setuptools_entrypoints(notification_plugin_name)
     print(f"Count of loaded notification plugins: {count}")
+    verify_known_hooks(pm)
     verify_async_impls(pm, tuple(NotificationHook))
     _cached_notification_hook = pm.hook
 

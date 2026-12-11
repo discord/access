@@ -9,7 +9,8 @@ a list of coroutines that the application runs to completion via
 A stale *synchronous* implementation of an async hook would return a plain value
 instead of a coroutine, which then fails when scheduled as a task.
 ``verify_async_impls`` turns that into a clear, load-time error naming the
-offending plugin.
+offending plugin. ``verify_known_hooks`` does the same for an implementation of a
+hook Access does not define, which pluggy would otherwise load and never call.
 """
 
 import asyncio
@@ -43,6 +44,37 @@ def verify_async_impls(pm: pluggy.PluginManager, hook_names: tuple[str, ...]) ->
         raise RuntimeError(
             "The Access 2.0 plugin interface requires these hook implementations to be "
             "declared with 'async def', but they are synchronous: " + "; ".join(sorted(offenders))
+        )
+
+
+def verify_known_hooks(pm: pluggy.PluginManager) -> None:
+    """Raise if a registered plugin implements a hook that has no hookspec.
+
+    pluggy accepts an implementation of a hook it has no spec for and never calls it,
+    so a misspelled hook, or one Access has removed, would load clean and silently do
+    nothing. An implementation marked ``@hookimpl(optionalhook=True)`` is exempt, so a
+    plugin can implement a hook that only some Access versions define.
+
+    Args:
+        pm: The plugin manager whose registered implementations to inspect.
+
+    Raises:
+        RuntimeError: Naming every implementation of a hook the plugin manager has no
+            spec for.
+    """
+    offenders: set[str] = set()
+    for plugin in pm.get_plugins():
+        for caller in pm.get_hookcallers(plugin) or ():
+            if caller.has_spec():
+                continue
+            if any(impl.plugin is plugin and not impl.optionalhook for impl in caller.get_hookimpls()):
+                offenders.add(f"{pm.get_name(plugin)}.{caller.name}")
+    if offenders:
+        raise RuntimeError(
+            "These plugin hook implementations name hooks Access does not define: "
+            + "; ".join(sorted(offenders))
+            + ". Remove them, or mark them '@hookimpl(optionalhook=True)' to keep them for "
+            "an Access version that defines the hook."
         )
 
 

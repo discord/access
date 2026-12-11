@@ -9,7 +9,7 @@ from unittest.mock import MagicMock
 import pluggy
 import pytest
 
-from api.plugins._async_dispatch import run_hooks_to_completion, verify_async_impls
+from api.plugins._async_dispatch import run_hooks_to_completion, verify_async_impls, verify_known_hooks
 from api.plugins.metrics_reporter import (
     _ASYNC_HOOKS,
     MetricsReporterPluginSpec,
@@ -47,7 +47,7 @@ def test_plugin_matches_the_hookspec(monkeypatch: pytest.MonkeyPatch) -> None:
 
     pm = _manager_with(module.datadog_metrics_plugin)
 
-    pm.check_pending()
+    verify_known_hooks(pm)
     verify_async_impls(pm, _ASYNC_HOOKS)
 
 

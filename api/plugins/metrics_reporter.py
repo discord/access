@@ -2,7 +2,7 @@ import logging
 
 import pluggy
 
-from api.plugins._async_dispatch import verify_async_impls
+from api.plugins._async_dispatch import verify_async_impls, verify_known_hooks
 
 metrics_reporter_plugin_name = "access_metrics_reporter"
 hookspec = pluggy.HookspecMarker(metrics_reporter_plugin_name)
@@ -68,6 +68,7 @@ def get_metrics_reporter_hook() -> pluggy.HookRelay:
 
     count = pm.load_setuptools_entrypoints(metrics_reporter_plugin_name)
     logger.debug("Count of loaded metrics reporter plugins: %s", count)
+    verify_known_hooks(pm)
     verify_async_impls(pm, _ASYNC_HOOKS)
     _cached_metrics_reporter_hook = pm.hook
 

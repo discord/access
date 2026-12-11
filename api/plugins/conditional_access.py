@@ -20,7 +20,7 @@ from api.models import (
     ServicePrincipal,
     Tag,
 )
-from api.plugins._async_dispatch import run_hooks_to_completion, verify_async_impls
+from api.plugins._async_dispatch import run_hooks_to_completion, verify_async_impls, verify_known_hooks
 
 conditional_access_plugin_name = "access_conditional_access"
 hookspec = pluggy.HookspecMarker(conditional_access_plugin_name)
@@ -201,6 +201,7 @@ def get_conditional_access_hook() -> pluggy.HookRelay:
 
     count = pm.load_setuptools_entrypoints(conditional_access_plugin_name)
     print(f"Count of loaded conditional access plugins: {count}")
+    verify_known_hooks(pm)
     verify_async_impls(pm, tuple(ConditionalAccessHook))
     _cached_conditional_access_hook = pm.hook
 
