@@ -45,6 +45,9 @@ class ApproveRoleRequest:
                 .options(joinedload(RoleRequest.active_requested_group), joinedload(RoleRequest.active_requester_role))
                 .where(RoleRequest.id == self.role_request_id)
                 .with_for_update(of=RoleRequest)
+                # The route loads the request before calling us. Without this, the
+                # lock wait returns that cached PENDING row.
+                .execution_options(populate_existing=True)
             )
         ).first()
         assert role_request is not None

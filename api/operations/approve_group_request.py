@@ -29,7 +29,7 @@ from api.models.tag import effective_ended_at
 from api.operations._active_ids import require_active_ids
 from api.operations._ending_at import KEEP, Keep, resolve_ending_at
 from api.operations._fan_out import defer_notification
-from api.operations._grants import carry_out_grants, fit_resolution_reason, grants_on_group
+from api.operations._grants import GrantOutcome, carry_out_grants, fit_resolution_reason, grants_on_group
 from api.operations._requesters import load_active_requester, load_requester, requester_graph, split_requester
 from api.operations._service_principals import audit_ref
 from api.operations.constraints import CheckForReason, CheckForSelfAdd, prospective_group
@@ -112,6 +112,8 @@ class ApproveGroupRequest:
                 .options(joinedload(GroupRequest.active_requester))
                 .where(GroupRequest.id == self.group_request_id)
                 .with_for_update(of=GroupRequest)
+                # The caller may have loaded the request already; read the locked row, not that copy.
+                .execution_options(populate_existing=True)
             )
         ).first()
 
@@ -394,7 +396,11 @@ class ApproveGroupRequest:
         group_request.status = AccessRequestStatus.APPROVED
         group_request.resolved_at = datetime.now(UTC)
         group_request.resolver_user_id = approver_id
-        group_request.resolution_reason = self.approval_reason
+        # CreateGroup commits this row before the grants run. The column is 1024
+        # characters, so the raw reason cannot wait for the later fit. Flush so a
+        # read of this row in the same transaction sees the approved status.
+        group_request.resolution_reason = fit_resolution_reason(self.approval_reason, GrantOutcome())
+        await db.session.flush()
 
         group_to_create = new_group(resolved_type, resolved_name, resolved_description, resolved_app_id)
         # Carry the config resolved and validated above onto the group so the

@@ -466,7 +466,7 @@ async def test_overlapping_group_approval_during_okta_create_grants_once(
     await db.session.commit()
     owner = await _access_owner(db)
     request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name="Overlap Group",
         requested_group_description="created once",
         requested_group_type="okta_group",
@@ -502,6 +502,41 @@ async def test_overlapping_group_approval_during_okta_create_grants_once(
         )
         == 1
     )
+
+
+async def test_group_approval_fits_reason_before_the_group_commit(
+    db: Db, user: OktaUser, mocker: MockerFixture
+) -> None:
+    """The group commit writes the reason before grants run, so it must already fit."""
+    db.session.add(user)
+    await db.session.commit()
+    owner = await _access_owner(db)
+    request = await CreateGroupRequest(
+        requester=user,
+        requested_group_name="Long Reason Group",
+        requested_group_description="reason fits the column",
+        requested_group_type="okta_group",
+        request_reason="need a group",
+    ).execute()
+    assert request is not None
+
+    reason = "r" * 2000
+    seen: list[str] = []
+
+    async def create_group(name: str, description: str) -> Group:
+        row = await db.session.get(GroupRequest, request.id)
+        assert row is not None
+        seen.append(row.resolution_reason or "")
+        return Group.from_dict({"id": uuid.uuid4().hex})
+
+    mocker.patch.object(okta, "create_group", side_effect=create_group)
+    approved = await ApproveGroupRequest(
+        group_request=request.id, approver_user=owner, approval_reason=reason
+    ).execute()
+
+    assert seen == ["r" * 1024]
+    assert approved is not None
+    assert approved.resolution_reason == "r" * 1024
 
 
 # ---------------------------------------------------------------------------
@@ -616,6 +651,10 @@ async def test_postgres_overlapping_access_approval_grants_once(
         token = _session_scope.set("overlap-access")
         try:
             await holding.wait()
+            # The route loads the request, then approves it on that session.
+            loaded = await db.session.get(AccessRequest, request.id)
+            assert loaded is not None
+            assert loaded.status == AccessRequestStatus.PENDING
             try:
                 await ApproveAccessRequest(
                     access_request=request.id,
@@ -674,6 +713,10 @@ async def test_postgres_overlapping_role_approval_grants_once(
         token = _session_scope.set("overlap-role")
         try:
             await holding.wait()
+            # The route loads the request, then approves it on that session.
+            loaded = await db.session.get(RoleRequest, request.id)
+            assert loaded is not None
+            assert loaded.status == AccessRequestStatus.PENDING
             try:
                 await ApproveRoleRequest(
                     role_request=request.id,
@@ -706,7 +749,7 @@ async def test_postgres_overlapping_group_approval_grants_once(db: Db, user: Okt
     await db.session.commit()
     owner = await _access_owner(db)
     request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name="Overlap Group Postgres",
         requested_group_description="created once",
         requested_group_type="okta_group",
