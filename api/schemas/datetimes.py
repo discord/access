@@ -1,13 +1,10 @@
 """Datetime serializer + parser.
 
 All datetime fields cross the wire as ISO 8601 (e.g. `"2026-04-26T13:45:00Z"`),
-which is Pydantic's default. To smooth the cutover from the previous RFC 822
-wire format, `parse_datetime_value` is permissive on input — it still accepts
-RFC 822 / RFC 2822 strings as well as ISO 8601 strings — so any client still
-on the old format keeps working until it catches up.
+which is Pydantic's default.
 
-- `parse_datetime_value` accepts RFC 822 / RFC 2822 strings, ISO 8601 strings,
-  and existing `datetime` / `date` objects, returning a `datetime` (or None).
+- `parse_datetime_value` accepts ISO 8601 strings and existing `datetime` /
+  `date` objects, returning a `datetime` (or None).
 - `FlexibleDatetime` is a Pydantic Annotated type that applies
   `parse_datetime_value` as a `BeforeValidator` and serializes to ISO 8601
   with an explicit `Z` (UTC) marker. Use it in any Pydantic model that
@@ -27,7 +24,6 @@ a `datetime` before passing it to operations or SQLAlchemy columns.
 from __future__ import annotations
 
 from datetime import UTC, date, datetime
-from email.utils import parsedate_to_datetime
 from typing import Annotated, Any
 
 from pydantic import BeforeValidator, PlainSerializer
@@ -36,8 +32,8 @@ from pydantic import BeforeValidator, PlainSerializer
 def parse_datetime_value(value: Any) -> datetime | None:
     """Coerce an incoming wire value into a `datetime`.
 
-    Accepts None, an existing `datetime` (returned as-is), a `date` (promoted
-    to midnight UTC), or a string in RFC 822 / RFC 2822 / ISO 8601 form.
+    Accepts None, an existing `datetime` (normalized to naive UTC), a `date`
+    (promoted to midnight UTC), or an ISO 8601 string.
 
     Raises `ValueError` for unrecognized strings or types so Pydantic surfaces
     a clear validation error.
@@ -50,15 +46,10 @@ def parse_datetime_value(value: Any) -> datetime | None:
         return datetime(value.year, value.month, value.day)
     if not isinstance(value, str):
         raise ValueError(f"Cannot parse {value!r} as a datetime")  # noqa: TRY004 - pydantic reports only ValueError as a validation error
-    # Try ISO 8601 first; fall back to RFC 822 / RFC 2822.
     try:
         return _to_naive_utc(datetime.fromisoformat(value))
-    except ValueError:
-        pass
-    try:
-        return _to_naive_utc(parsedate_to_datetime(value))
-    except (TypeError, ValueError) as e:
-        raise ValueError(f"Cannot parse {value!r} as a datetime") from e
+    except ValueError as e:
+        raise ValueError(f"Cannot parse {value!r} as an ISO 8601 datetime") from e
 
 
 def _to_naive_utc(value: datetime) -> datetime:
