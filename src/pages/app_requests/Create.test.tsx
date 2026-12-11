@@ -130,6 +130,29 @@ describe('requesting an app', () => {
     expect(body?.requested_membership_ending_at).toEqual(expect.any(String));
   });
 
+  it("keeps users picked in a group's owners and members", async () => {
+    renderDialog();
+
+    await fillApp();
+    const row = await addGroup('Agents');
+    await pickIn(row, 'Owners', OWNER_USER.display_name);
+    await pickIn(row, 'Members', OWNER_USER.display_name);
+    await userEvent.click(screen.getByRole('button', {name: 'Submit'}));
+
+    await waitFor(() => expect(createMutate).toHaveBeenCalledTimes(1));
+    expect(createMutate.mock.calls[0][0].body?.requested_app_groups).toMatchObject([
+      {
+        name: 'Agents',
+        grants: {
+          owner_user_ids: [OWNER_USER.id],
+          owner_role_ids: [],
+          member_user_ids: [OWNER_USER.id],
+          member_role_ids: [],
+        },
+      },
+    ]);
+  });
+
   it('asks for a membership length only once a group names members', async () => {
     renderDialog();
 

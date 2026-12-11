@@ -98,7 +98,8 @@ interface AppGroupFieldsProps {
   row: AppGroupRow;
   appName: string;
   nameError: string | null;
-  onChange: (row: AppGroupRow) => void;
+  // Merged into the row as it is when the update applies, so two changes in one event both land.
+  onChange: (changes: Partial<AppGroupRow>) => void;
   onRemove: () => void;
 }
 
@@ -110,7 +111,7 @@ function AppGroupFields({row, appName, nameError, onChange, onRemove}: AppGroupF
           fullWidth
           label="Group name"
           value={row.suffix}
-          onChange={(e) => onChange({...row, suffix: e.target.value})}
+          onChange={(e) => onChange({suffix: e.target.value})}
           error={nameError != null}
           helperText={nameError ?? `Created as an app group of ${appName === '' ? 'the new app' : appName}.`}
           required
@@ -125,7 +126,7 @@ function AppGroupFields({row, appName, nameError, onChange, onRemove}: AppGroupF
         <TextField
           label="Group description"
           value={row.description}
-          onChange={(e) => onChange({...row, description: e.target.value})}
+          onChange={(e) => onChange({description: e.target.value})}
           multiline
           rows={2}
           slotProps={{htmlInput: {maxLength: 1024}}}
@@ -135,16 +136,16 @@ function AppGroupFields({row, appName, nameError, onChange, onRemove}: AppGroupF
         label="Owners"
         users={row.ownerUsers}
         roles={row.ownerRoles}
-        onUsersChange={(ownerUsers) => onChange({...row, ownerUsers})}
-        onRolesChange={(ownerRoles) => onChange({...row, ownerRoles})}
+        onUsersChange={(ownerUsers) => onChange({ownerUsers})}
+        onRolesChange={(ownerRoles) => onChange({ownerRoles})}
         rolesDisallowed={false}
       />
       <PrincipalsField
         label="Members"
         users={row.memberUsers}
         roles={row.memberRoles}
-        onUsersChange={(memberUsers) => onChange({...row, memberUsers})}
-        onRolesChange={(memberRoles) => onChange({...row, memberRoles})}
+        onUsersChange={(memberUsers) => onChange({memberUsers})}
+        onRolesChange={(memberRoles) => onChange({memberRoles})}
         rolesDisallowed={false}
       />
     </Paper>
@@ -236,8 +237,8 @@ function CreateRequestContainer(props: CreateRequestContainerProps) {
   const groupNameErrors = appGroupNameErrors(groups.map((group) => group.suffix));
   const groupsInvalid = groupNameErrors.some((error) => error != null);
 
-  const updateGroup = (index: number, row: AppGroupRow) =>
-    setGroups((current) => current.map((group, i) => (i === index ? row : group)));
+  const updateGroup = (index: number, changes: Partial<AppGroupRow>) =>
+    setGroups((current) => current.map((group, i) => (i === index ? {...group, ...changes} : group)));
   const removeGroup = (index: number) => setGroups((current) => current.filter((_group, i) => i !== index));
   const addGroup = () => setGroups((current) => [...current, emptyRow(nextKey.current++)]);
 
@@ -389,7 +390,7 @@ function CreateRequestContainer(props: CreateRequestContainerProps) {
                   ? groupNameErrors[index]
                   : null
               }
-              onChange={(row) => updateGroup(index, row)}
+              onChange={(changes) => updateGroup(index, changes)}
               onRemove={() => removeGroup(index)}
             />
           ))}
