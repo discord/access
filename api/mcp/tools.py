@@ -1162,8 +1162,8 @@ def _register_write_tools(mcp: MCPServer) -> None:
             "membership (default) or ownership ('group_owner=true') in a "
             "specific group or role. The request is created in PENDING state; "
             "approval is handled out-of-band and is NOT exposed via MCP. "
-            "'ending_at' is an RFC822 timestamp string (e.g. 'Mon, 12 Feb 2026 "
-            "12:00:00 +0000') and is strongly recommended for non-day-to-day "
+            "'ending_at' is an ISO 8601 timestamp string (e.g. "
+            "'2026-02-12T12:00:00Z') and is strongly recommended for non-day-to-day "
             "access — leave unset only for indefinite, ongoing access. Tag "
             "constraints on the target may force a reason or a time limit; "
             "use get_group/get_role first to see what's required. Requires "
@@ -1284,9 +1284,11 @@ def _register_write_tools(mcp: MCPServer) -> None:
             "not an owner of the role, this tool will return a 403-equivalent "
             "error. The target must NOT itself be a role (roles cannot "
             "contain other roles). 'group_owner=true' requests that the role "
-            "be granted ownership of the target rather than membership. The "
-            "request is created PENDING; approval is out-of-band and not "
-            "exposed via MCP. Requires the 'create_requests' scope."
+            "be granted ownership of the target rather than membership. "
+            "'ending_at' is an ISO 8601 timestamp string, as for "
+            "create_access_request. The request is created PENDING; approval "
+            "is out-of-band and not exposed via MCP. Requires the "
+            "'create_requests' scope."
         ),
         annotations=_WRITE_PROPOSAL_ANNOTATIONS,
     )

@@ -87,3 +87,26 @@ jobs:
             access:ci /verify/verify_plugin_entry_points.py 2>&1)
           echo "$output"
           grep -q "^OK: all expected entry points registered" <<<"$output"
+
+      - name: Check the image runs the Python in .python-version
+        # The app runs on the venv's interpreter, so check that one. It must be the
+        # base image's own Python (installed under /usr/local), not the Debian
+        # system Python the image also ships, and its version must match
+        # .python-version, so the Dockerfile's base image tag cannot drift from the
+        # version the tests run on.
+        run: |
+          expected=$(tr -d '[:space:]' < .python-version)
+          read -r prefix version < <(docker run --rm access:ci \
+            python -c 'import platform, sys; print(sys.base_prefix, platform.python_version())')
+          echo "Image runs Python ${version:-?} from ${prefix:-?}; .python-version is $expected"
+          if [ "$prefix" != "/usr/local" ]; then
+            echo "::error::The venv is built on ${prefix:-an unknown interpreter}, not the base image's Python under /usr/local"
+            exit 1
+          fi
+          case "$version" in
+            "$expected" | "$expected".*) ;;
+            *)
+              echo "::error::The image runs Python $version but .python-version is $expected"
+              exit 1
+              ;;
+          esac

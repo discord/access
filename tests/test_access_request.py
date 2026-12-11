@@ -4,7 +4,7 @@ from typing import Any
 from fastapi import FastAPI
 from httpx import AsyncClient
 from pytest_mock import MockerFixture
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from api.config import settings
 from api.extensions import Db
@@ -471,19 +471,39 @@ async def test_create_access_request(
     assert data["request_ownership"] == access_request.request_ownership
 
 
-async def test_create_access_request_with_rfc822_ending_at(
+async def test_create_access_request_with_offset_ending_at(
     app: FastAPI, client: AsyncClient, db: Db, okta_group: OktaGroup, url_for: Any
 ) -> None:
-    """Frontend sends ending_at as RFC822 (e.g. "Sun, 10 May 2026 19:09:02 -0700");
-    the router must parse the wire string into a datetime before it hits the
-    SQLAlchemy DateTime column."""
+    """An ISO 8601 ending_at with a UTC offset is stored as naive UTC."""
     access_requests_url = url_for("api-access-requests.access_requests")
     db.session.add(okta_group)
     await db.session.commit()
 
     # A literal dict, not CreateAccessRequestBodyFactory: this asserts the
-    # router parses the RFC822 wire string, and building through the schema
-    # would normalize ending_at to ISO before it ever left the test.
+    # router parses the wire string, and building through the schema would
+    # normalize ending_at to UTC before it ever left the test.
+    data = {
+        "group_id": okta_group.id,
+        "group_owner": False,
+        "reason": "test reason",
+        "ending_at": "2026-05-10T19:09:02-07:00",
+    }
+    rep = await client.post(access_requests_url, json=data)
+    assert rep.status_code == 201, rep.text
+
+    access_request = await db.session.get(AccessRequest, rep.json()["id"])
+    assert access_request is not None
+    assert access_request.request_ending_at == datetime(2026, 5, 11, 2, 9, 2)
+
+
+async def test_create_access_request_rejects_rfc822_ending_at(
+    app: FastAPI, client: AsyncClient, db: Db, okta_group: OktaGroup, url_for: Any
+) -> None:
+    """Datetimes are ISO 8601 only: an RFC 822 string is a validation error."""
+    access_requests_url = url_for("api-access-requests.access_requests")
+    db.session.add(okta_group)
+    await db.session.commit()
+
     data = {
         "group_id": okta_group.id,
         "group_owner": False,
@@ -491,16 +511,10 @@ async def test_create_access_request_with_rfc822_ending_at(
         "ending_at": "Sun, 10 May 2026 19:09:02 -0700",
     }
     rep = await client.post(access_requests_url, json=data)
-    assert rep.status_code == 201, rep.text
-
-    response_data = rep.json()
-    access_request = await db.session.get(AccessRequest, response_data["id"])
-    assert access_request is not None
-    assert access_request.request_ending_at is not None
-    # 2026-05-10 19:09:02 -0700 normalizes to 2026-05-11 02:09:02 UTC.
-    assert access_request.request_ending_at.year == 2026
-    assert access_request.request_ending_at.month == 5
-    assert access_request.request_ending_at.day == 11
+    assert rep.status_code == 400, rep.text
+    assert rep.headers["content-type"].startswith("application/problem+json")
+    assert "ISO 8601" in rep.text
+    assert await db.session.scalar(select(func.count()).select_from(AccessRequest)) == 0
 
 
 async def test_get_all_access_request(

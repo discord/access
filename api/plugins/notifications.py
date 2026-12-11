@@ -19,7 +19,7 @@ from api.models import (
     RoleRequest,
     ServicePrincipal,
 )
-from api.plugins._async_dispatch import run_hooks_to_completion, verify_async_impls
+from api.plugins._async_dispatch import run_hooks_to_completion, verify_async_impls, verify_known_hooks
 from api.plugins.metrics_reporter import get_metrics_reporter_hook
 
 notification_plugin_name = "access_notifications"
@@ -278,19 +278,19 @@ async def send_notification(hook: NotificationHook, /, **kwargs: Any) -> None:
     """Fire an async notification hook, swallow plugin errors, and record a
     "sent" counter when every implementation succeeded.
 
-    This is the async replacement for the old ``@hookimpl(wrapper=True)``
-    wrappers: pluggy cannot wrap coroutines, so exception handling and the
-    success metric live here instead. Notification failures are logged and never
-    propagate — a request must still succeed even if a plugin's DM/email fails,
-    and approvers can be pinged manually from the UI.
+    pluggy cannot wrap coroutines, so exception handling and the success metric
+    live here rather than in a ``@hookimpl(wrapper=True)``. Notification failures
+    are logged and never propagate: a request must still succeed even if a
+    plugin's DM/email fails, and approvers can be pinged manually from the UI.
 
     The plugin coroutines are run via ``run_hooks_to_completion`` (``asyncio.wait``,
     not ``gather``) so a cancelled request doesn't tear down an in-flight send and
     one plugin's failure doesn't cancel the others.
 
-    ``kwargs`` are forwarded verbatim; pluggy passes each implementation only the
-    parameters it declares, so extra kwargs (e.g. ``requester_role``) are ignored
-    safely.
+    ``kwargs`` are forwarded verbatim and must match the hookspec's parameters.
+    pluggy passes each implementation the keywords it declares, including one the
+    hookspec lacks if the implementation gives it a default, so an extra keyword
+    here quietly becomes part of the plugin interface.
     """
     relay = get_notification_hook()
     _, exceptions = await run_hooks_to_completion(
@@ -314,6 +314,7 @@ def get_notification_hook() -> pluggy.HookRelay:
 
     count = pm.load_setuptools_entrypoints(notification_plugin_name)
     print(f"Count of loaded notification plugins: {count}")
+    verify_known_hooks(pm)
     verify_async_impls(pm, tuple(NotificationHook))
     _cached_notification_hook = pm.hook
 
