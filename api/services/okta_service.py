@@ -25,7 +25,7 @@ from okta.models.user_schema import UserSchema as OktaUserSchemaType
 from okta.models.user_schema_attribute import UserSchemaAttribute
 from okta.pagination import PaginationHelper
 
-from api.config import OKTA_GROUP_PROFILE_CUSTOM_ATTR
+from api.config import settings
 from api.models import OktaGroup, OktaUser
 
 REQUEST_TIMEOUT = 30
@@ -818,9 +818,9 @@ def _group_profile(group: Any) -> Any:
 def is_managed_group(
     group: Group,
     group_ids_with_group_rules: dict[str, list[OktaGroupRuleType]],
-    custom_attr: str | None = OKTA_GROUP_PROFILE_CUSTOM_ATTR,
 ) -> bool:
     # Check if OKTA_GROUP_PROFILE_CUSTOM_ATTR attribute exists as a custom Okta Group Profile attribute and retrieve its value
+    custom_attr = settings.OKTA_GROUP_PROFILE_CUSTOM_ATTR
     if custom_attr:
         profile = _group_profile(group)
         # Custom attributes live in the profile's ``additional_properties`` (or

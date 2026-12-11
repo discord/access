@@ -27,7 +27,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 from sqlalchemy.sql import expression
 from sqlalchemy_json import mutable_json_type
 
-from api import config
+from api.config import settings
 from api.extensions import Base
 
 
@@ -747,7 +747,7 @@ class AppGroup(OktaGroup):
 
 
 class App(Base):
-    ACCESS_APP_RESERVED_NAME = config.APP_NAME
+    ACCESS_APP_RESERVED_NAME = settings.APP_NAME
 
     # A 20 character random string like Okta IDs
     id: Mapped[str] = mapped_column(Unicode(20), primary_key=True, nullable=False)
