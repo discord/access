@@ -28,9 +28,8 @@ def verify_async_impls(pm: pluggy.PluginManager, hook_names: tuple[str, ...]) ->
     Args:
         pm: The plugin manager whose registered implementations to inspect.
         hook_names: The names of the hooks that the application awaits. Hooks that
-            are intentionally synchronous (metadata/config/status schemas) or that
-            return an async context manager (``batch_metrics``) must be excluded by
-            the caller.
+            are intentionally synchronous (metadata/config/status schemas) must be
+            excluded by the caller.
     """
     offenders: list[str] = []
     for hook_name in hook_names:

@@ -20,7 +20,7 @@ def _manager_with(plugin: object) -> pluggy.PluginManager:
 
 def test_impl_defaults_receive_caller_values() -> None:
     """An impl that defaults value and tags still receives what the caller passes."""
-    received: list[tuple[float, dict[str, str] | None, bool]] = []
+    received: list[tuple[float, dict[str, str] | None]] = []
 
     class DefaultingPlugin:
         @hookimpl
@@ -29,22 +29,19 @@ def test_impl_defaults_receive_caller_values() -> None:
             metric_name: str,
             value: float = 0.0,
             tags: dict[str, str] | None = None,
-            monotonic: bool = False,
         ) -> None:
-            received.append((value, tags, monotonic))
+            received.append((value, tags))
 
     pm = _manager_with(DefaultingPlugin())
-    pm.hook.record_counter(metric_name="requests", value=3.0, tags={"route": "/api"}, monotonic=True)
+    pm.hook.record_counter(metric_name="requests", value=3.0, tags={"route": "/api"})
 
-    assert received == [(3.0, {"route": "/api"}, True)]
+    assert received == [(3.0, {"route": "/api"})]
 
 
 def test_verify_async_impls_rejects_sync_hook() -> None:
     class SyncPlugin:
         @hookimpl
-        def record_counter(
-            self, metric_name: str, value: float, tags: dict[str, str] | None, monotonic: bool = True
-        ) -> None:
+        def record_counter(self, metric_name: str, value: float, tags: dict[str, str] | None) -> None:
             pass
 
     with pytest.raises(RuntimeError, match="async def"):
@@ -54,9 +51,7 @@ def test_verify_async_impls_rejects_sync_hook() -> None:
 def test_verify_async_impls_accepts_async_hook() -> None:
     class AsyncPlugin:
         @hookimpl
-        async def record_counter(
-            self, metric_name: str, value: float, tags: dict[str, str] | None, monotonic: bool = True
-        ) -> None:
+        async def record_counter(self, metric_name: str, value: float, tags: dict[str, str] | None) -> None:
             pass
 
     # Should not raise.

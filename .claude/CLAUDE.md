@@ -629,8 +629,8 @@ belongs in one of those plugins, not upstream.
 **The plugin interface is async (Access 2.0).** `pluggy` never awaits, so a hook call returns a
 list of coroutines that Access drives to completion via `run_hooks_to_completion`
 (`api/plugins/_async_dispatch.py`). Consequently hook implementations across all four surfaces —
-notifications, conditional access, `metrics_reporter` (`record_*` etc.; `batch_metrics` is an
-async context manager), and the app-group-lifecycle *lifecycle* hooks — must be `async def`, and
+notifications, conditional access, `metrics_reporter` (`record_counter`, `record_histogram`), and
+the app-group-lifecycle *lifecycle* hooks — must be `async def`, and
 `verify_async_impls` fails fast at hook load if one is registered as a plain `def`. Do blocking
 I/O off the event loop: prefer a native async client (`httpx`, an SDK's async client) and fall
 back to `await asyncio.to_thread(...)` only for sync-only dependencies. The pure
