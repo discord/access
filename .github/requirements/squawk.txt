@@ -3,10 +3,11 @@
 # enforced and wheels only, so nothing is built or fetched unverified:
 #
 #   uv pip install --require-hashes --only-binary :all: --requirement .github/requirements/squawk.txt
-squawk-cli==2.71.0 \
-    --hash=sha256:421aed4ea504ebfccff1c04872067adc36b0c4cd0962334f8aa08e842302d89b \
-    --hash=sha256:157d2377a53e16f401b662b9b8bab6e46a326b2774516a4c6957cc5f8ab6de21 \
-    --hash=sha256:50ec7db52787ffb18a92580322d5cc2276f212e173d1d227bd7a0cc87c30ce10 \
-    --hash=sha256:6ff6612561aedc071ef48c88805980afe15af004cce1fe33694b15c283d75910 \
-    --hash=sha256:2890feabc19cdcd815c54e1a9fa5ebb6f25e026d52c05d3c28f51ae32bd73282 \
-    --hash=sha256:0b61d1f6f687dbb7747323b610475c9a8b7a3200276bba50e72c4922df47ecd7
+squawk-cli==2.74.0 \
+    --hash=sha256:0c1f01c3502d5a0f1ccc6cabac285995911cf2d3f33a617c0cc3374a1638abc1 \
+    --hash=sha256:2299f3ae35f7c49b633ac09aef42996bfd8d01227b244b2106213bcb59efe8ea \
+    --hash=sha256:444fdd8609bfd28a6f1b86a675ee6815ce68f50f1a5af4b501eada6438da4e9f \
+    --hash=sha256:4dd187c3a888b27f3d63f77068316930e7e3d9065368c6dbda7c365707c9c918 \
+    --hash=sha256:583ae5dd8788b5bc2b774555c5eee76b5d678058fb4b0dbf38506136dfd6ac2e \
+    --hash=sha256:742272f3e0b264b024771c5c6c8279370ed10b2b58f80dac1aee9a2ebb3c8244 \
+    --hash=sha256:e772bad200dac851caef8002e76145adf425089f74835d921d2efbe85c8387c5
