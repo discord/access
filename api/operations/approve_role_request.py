@@ -45,6 +45,9 @@ class ApproveRoleRequest:
                 .options(joinedload(RoleRequest.active_requested_group), joinedload(RoleRequest.active_requester_role))
                 .where(RoleRequest.id == self.role_request_id)
                 .with_for_update(of=RoleRequest)
+                # The route loads the request before calling us. Without this, the
+                # lock wait returns that cached PENDING row.
+                .execution_options(populate_existing=True)
             )
         ).first()
         assert role_request is not None
@@ -88,8 +91,6 @@ class ApproveRoleRequest:
             raise ResourceGoneError("The requested group no longer exists")
         if not role_request.active_requested_group.is_managed:
             raise InvalidRequestError("Groups not managed by Access cannot be modified")
-
-        await db.session.commit()
 
         # Audit logging
         group = (

@@ -515,9 +515,6 @@ class ModifyGroupUsers:
                     members=members,
                 )
 
-        # Commit all changes so far
-        await db.session.commit()
-
         # Mark relevant OktaUserGroupMembers as 'Should expire'
         # Only relevant for the expiring groups page so not adding checks for this field anywhere else since OK if marked to expire
         # then manually renewed from group page or with an access request
@@ -536,9 +533,6 @@ class ModifyGroupUsers:
                 .values({OktaUserGroupMember.should_expire: True})
                 .execution_options(synchronize_session="fetch")
             )
-
-        # Commit all changes so far
-        await db.session.commit()
 
         # Add new group members and group owners and add them to Okta
         if len(members_to_add) > 0 or len(owners_to_add) > 0:
@@ -729,14 +723,12 @@ class ModifyGroupUsers:
                                 m for m in members_to_add if m.id in members_gaining_first_access_to_role_group_ids
                             ]
 
-            # Commit changes so far, so we can reference OktaUserGroupMember in approved AccessRequests
-            await db.session.commit()
-
-            # Invoke app group lifecycle plugin hooks for added members
-            for affected_group, members in members_gained_by_group.items():
-                await defer_or_invoke_lifecycle_hook(
-                    AppGroupLifecycleHook.GROUP_MEMBERS_ADDED, group=affected_group, members=members
-                )
+            # Membership ids for approved_membership_id. flush does not
+            # end the transaction, so a caller's FOR UPDATE on the access
+            # request stays held until the commit below. That commit also
+            # stores APPROVED. Committing the membership first would let a
+            # waiting approver insert a second one.
+            await db.session.flush()
 
             # Approve any pending access requests for access granted by this operation
             pending_requests_query = (
@@ -797,6 +789,16 @@ class ModifyGroupUsers:
                     )
                 )
 
+            await db.session.commit()
+
+            # The added memberships are durable, so the lifecycle hook can read them.
+            for affected_group, members in members_gained_by_group.items():
+                await defer_or_invoke_lifecycle_hook(
+                    AppGroupLifecycleHook.GROUP_MEMBERS_ADDED, group=affected_group, members=members
+                )
+        else:
+            # Removals commit above, before their hook. should_expire with
+            # nothing added still has to be stored before execute returns.
             await db.session.commit()
 
         # Resolve everything the notification hooks need on the main coroutine

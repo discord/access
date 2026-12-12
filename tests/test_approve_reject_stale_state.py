@@ -14,31 +14,37 @@ subclasses (decoupled from FastAPI; mapped to HTTP by api.exception_handlers):
     and must NOT create a grant.
 
 The true two-connection duplicate-row race can only be reproduced against
-Postgres; the single-connection sqlite harness shares one connection, so these
-simulate the stale/already-resolved state deterministically instead.
+Postgres; the single-connection sqlite harness shares one connection, so
+the same-session tests simulate that overlap. `test_postgres_overlapping_*`
+runs the two-connection race when the dialect is Postgres and skips on sqlite.
 """
 
+import asyncio
+import time
 import uuid
+from collections.abc import Awaitable, Callable
 
 import pytest
 from fastapi import FastAPI
 from okta.models import Group
 from pytest_mock import MockerFixture
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import func, or_, select, text, update
 from starlette.requests import Request
 
 from api.config import settings
 from api.exception_handlers import access_exception_handler
 from api.exceptions import AccessException, ConflictError, InvalidRequestError, ResourceGoneError
-from api.extensions import Db
+from api.extensions import Db, _session_scope
 from api.models import (
     AccessRequest,
     AccessRequestStatus,
+    GroupRequest,
     OktaGroup,
     OktaUser,
     OktaUserGroupMember,
     RoleGroup,
     RoleGroupMap,
+    RoleRequest,
 )
 from api.operations import (
     ApproveAccessRequest,
@@ -48,6 +54,7 @@ from api.operations import (
     CreateGroupRequest,
     CreateRoleRequest,
     ModifyGroupUsers,
+    ModifyRoleGroups,
     RejectAccessRequest,
 )
 from api.services import okta
@@ -343,3 +350,453 @@ async def test_access_exception_handler_maps_status_and_envelope() -> None:
 def test_access_exception_handler_is_registered(app: FastAPI) -> None:
     # Guards against the handler silently falling through to the 500 catch-all.
     assert app.exception_handlers.get(AccessException) is access_exception_handler
+
+
+# ---------------------------------------------------------------------------
+# Overlapping approvals
+#
+# A second owner (or a double-submitted Approve) waits on the request row
+# lock. The wait ends at the first commit. If that commit leaves the request
+# PENDING, the waiter grants again. These tests start that second approval
+# at the moment the first transaction commits, or while Okta group creation
+# is still in flight, and require a single grant.
+# ---------------------------------------------------------------------------
+
+
+async def test_overlapping_access_approval_grants_once(db: Db, user: OktaUser, okta_group: OktaGroup) -> None:
+    db.session.add(user)
+    db.session.add(okta_group)
+    await db.session.commit()
+    owner = await _access_owner(db)
+    request = await CreateAccessRequest(
+        requester_user=user,
+        requested_group=okta_group,
+        request_ownership=False,
+        request_reason="need access",
+    ).execute()
+    assert request is not None
+
+    started = False
+    conflicted = False
+    session = db.session
+    original_commit = session.commit
+
+    async def commit_then_second_approval() -> None:
+        nonlocal started, conflicted
+        await original_commit()
+        if started:
+            return
+        started = True
+        try:
+            await ApproveAccessRequest(
+                access_request=request.id,
+                approver_user=owner,
+                approval_reason="second owner",
+            ).execute()
+        except ConflictError:
+            conflicted = True
+
+    session.commit = commit_then_second_approval  # type: ignore[method-assign]
+    await ApproveAccessRequest(access_request=request.id, approver_user=owner, approval_reason="first").execute()
+
+    assert conflicted
+    assert await _active_direct_member_count(db, user_id=user.id, group_id=okta_group.id) == 1
+
+
+async def test_overlapping_role_approval_grants_once(
+    db: Db, user: OktaUser, okta_group: OktaGroup, role_group: RoleGroup
+) -> None:
+    db.session.add(user)
+    db.session.add(okta_group)
+    db.session.add(role_group)
+    await db.session.commit()
+    owner = await _access_owner(db)
+    await ModifyGroupUsers(
+        group=role_group, members_to_add=[user.id], owners_to_add=[user.id], sync_to_okta=False
+    ).execute()
+    request = await CreateRoleRequest(
+        requester_user=user,
+        requester_role=role_group,
+        requested_group=okta_group,
+        request_ownership=False,
+        request_reason="role needs this group",
+    ).execute()
+    assert request is not None
+
+    started = False
+    conflicted = False
+    session = db.session
+    original_commit = session.commit
+
+    async def commit_then_second_approval() -> None:
+        nonlocal started, conflicted
+        await original_commit()
+        if started:
+            return
+        started = True
+        try:
+            await ApproveRoleRequest(
+                role_request=request.id,
+                approver_user=owner,
+                approval_reason="second owner",
+            ).execute()
+        except ConflictError:
+            conflicted = True
+
+    session.commit = commit_then_second_approval  # type: ignore[method-assign]
+    await ApproveRoleRequest(role_request=request.id, approver_user=owner, approval_reason="first").execute()
+
+    assert conflicted
+    assert (
+        await db_count(
+            db.session,
+            select(RoleGroupMap)
+            .where(RoleGroupMap.role_group_id == role_group.id)
+            .where(RoleGroupMap.group_id == okta_group.id)
+            .where(or_(RoleGroupMap.ended_at.is_(None), RoleGroupMap.ended_at > func.now())),
+        )
+        == 1
+    )
+
+
+async def test_overlapping_group_approval_during_okta_create_grants_once(
+    db: Db, user: OktaUser, mocker: MockerFixture
+) -> None:
+    db.session.add(user)
+    await db.session.commit()
+    owner = await _access_owner(db)
+    request = await CreateGroupRequest(
+        requester=user,
+        requested_group_name="Overlap Group",
+        requested_group_description="created once",
+        requested_group_type="okta_group",
+        request_reason="need a group",
+    ).execute()
+    assert request is not None
+
+    entered = False
+    conflicted = False
+
+    async def create_group(name: str, description: str) -> Group:
+        nonlocal entered, conflicted
+        if not entered:
+            entered = True
+            try:
+                await ApproveGroupRequest(
+                    group_request=request.id,
+                    approver_user=owner,
+                    approval_reason="second owner",
+                ).execute()
+            except ConflictError:
+                conflicted = True
+        return Group.from_dict({"id": uuid.uuid4().hex})
+
+    mocker.patch.object(okta, "create_group", side_effect=create_group)
+    await ApproveGroupRequest(group_request=request.id, approver_user=owner, approval_reason="first").execute()
+
+    assert conflicted
+    assert (
+        await db_count(
+            db.session,
+            select(OktaGroup).where(OktaGroup.name == "Overlap Group").where(OktaGroup.deleted_at.is_(None)),
+        )
+        == 1
+    )
+
+
+async def test_group_approval_fits_reason_before_the_group_commit(
+    db: Db, user: OktaUser, mocker: MockerFixture
+) -> None:
+    """The group commit writes the reason before grants run, so it must already fit."""
+    db.session.add(user)
+    await db.session.commit()
+    owner = await _access_owner(db)
+    request = await CreateGroupRequest(
+        requester=user,
+        requested_group_name="Long Reason Group",
+        requested_group_description="reason fits the column",
+        requested_group_type="okta_group",
+        request_reason="need a group",
+    ).execute()
+    assert request is not None
+
+    reason = "r" * 2000
+    seen: list[str] = []
+
+    async def create_group(name: str, description: str) -> Group:
+        row = await db.session.get(GroupRequest, request.id)
+        assert row is not None
+        seen.append(row.resolution_reason or "")
+        return Group.from_dict({"id": uuid.uuid4().hex})
+
+    mocker.patch.object(okta, "create_group", side_effect=create_group)
+    approved = await ApproveGroupRequest(
+        group_request=request.id, approver_user=owner, approval_reason=reason
+    ).execute()
+
+    assert seen == ["r" * 1024]
+    assert approved is not None
+    assert approved.resolution_reason == "r" * 1024
+
+
+# ---------------------------------------------------------------------------
+# Two connections on Postgres
+#
+# The tests above inject the second approval into the same session, which is
+# what CI can run on sqlite. Production is Postgres: the second approver is
+# another connection blocked on FOR UPDATE, and it reads the committed row
+# when the lock is released. These tests skip on sqlite.
+# ---------------------------------------------------------------------------
+
+
+async def _assert_second_connection_waits(
+    db: Db,
+    *,
+    holding: asyncio.Event,
+    release: asyncio.Event,
+    first: Callable[[], Awaitable[object]],
+    second: Callable[[], Awaitable[None]],
+) -> None:
+    """Run `first` and `second` on two sessions.
+
+    `first` must set `holding` and await `release` while it still holds the
+    request-row lock. `second` approves on another `_session_scope`.
+    """
+    if db.session.get_bind().dialect.name != "postgresql":
+        pytest.skip("sqlite treats FOR UPDATE as a no-op, so a second connection cannot block on the request row")
+
+    saw_lock = asyncio.Event()
+
+    async def watch() -> None:
+        await holding.wait()
+        deadline = time.monotonic() + 5
+        autocommit = db.engine.execution_options(isolation_level="AUTOCOMMIT")
+        async with autocommit.connect() as conn:
+            while time.monotonic() < deadline:
+                waiting = await conn.scalar(text("SELECT count(*) FROM pg_locks WHERE NOT granted"))
+                if waiting:
+                    saw_lock.set()
+                    release.set()
+                    return
+                await asyncio.sleep(0.02)
+        release.set()
+
+    watcher = asyncio.create_task(watch())
+    other = asyncio.create_task(second())
+    try:
+        await asyncio.wait_for(first(), timeout=15)
+        await asyncio.wait_for(other, timeout=15)
+    finally:
+        release.set()
+        for task in (watcher, other):
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(watcher, other, return_exceptions=True)
+
+    assert saw_lock.is_set(), "the second approver never waited on the request row lock"
+
+
+async def _committed_status(
+    db: Db,
+    model: type[AccessRequest] | type[RoleRequest] | type[GroupRequest],
+    request_id: str,
+) -> AccessRequestStatus:
+    """Read status on a session that has not seen the approver's identity map."""
+    token = _session_scope.set(f"overlap-read-{request_id}")
+    try:
+        row = await db.session.get(model, request_id)
+        assert row is not None
+        return row.status
+    finally:
+        await db.remove()
+        _session_scope.reset(token)
+
+
+async def test_postgres_overlapping_access_approval_grants_once(
+    db: Db, user: OktaUser, okta_group: OktaGroup, mocker: MockerFixture
+) -> None:
+    db.session.add(user)
+    db.session.add(okta_group)
+    await db.session.commit()
+    owner = await _access_owner(db)
+    request = await CreateAccessRequest(
+        requester_user=user,
+        requested_group=okta_group,
+        request_ownership=False,
+        request_reason="need access",
+    ).execute()
+    assert request is not None
+
+    holding = asyncio.Event()
+    release = asyncio.Event()
+    conflicted = asyncio.Event()
+    original_execute = ModifyGroupUsers.execute
+
+    async def pause_while_locked(self: ModifyGroupUsers) -> OktaGroup:
+        # ApproveAccessRequest already holds FOR UPDATE. Pausing here keeps
+        # that transaction open so the other connection can block on it.
+        if not holding.is_set():
+            holding.set()
+            await release.wait()
+        return await original_execute(self)
+
+    mocker.patch.object(ModifyGroupUsers, "execute", pause_while_locked)
+
+    async def first() -> None:
+        await ApproveAccessRequest(access_request=request.id, approver_user=owner, approval_reason="first").execute()
+
+    async def second() -> None:
+        # create_task copies the caller's session scope. A second scope is a
+        # second connection; the copied one would use the lock holder's session.
+        token = _session_scope.set("overlap-access")
+        try:
+            await holding.wait()
+            # The route loads the request, then approves it on that session.
+            loaded = await db.session.get(AccessRequest, request.id)
+            assert loaded is not None
+            assert loaded.status == AccessRequestStatus.PENDING
+            try:
+                await ApproveAccessRequest(
+                    access_request=request.id,
+                    approver_user=owner,
+                    approval_reason="second owner",
+                ).execute()
+            except ConflictError:
+                conflicted.set()
+        finally:
+            await db.remove()
+            _session_scope.reset(token)
+
+    await _assert_second_connection_waits(db, holding=holding, release=release, first=first, second=second)
+    assert conflicted.is_set()
+    assert await _committed_status(db, AccessRequest, request.id) == AccessRequestStatus.APPROVED
+    assert await _active_direct_member_count(db, user_id=user.id, group_id=okta_group.id) == 1
+
+
+async def test_postgres_overlapping_role_approval_grants_once(
+    db: Db, user: OktaUser, okta_group: OktaGroup, role_group: RoleGroup, mocker: MockerFixture
+) -> None:
+    db.session.add(user)
+    db.session.add(okta_group)
+    db.session.add(role_group)
+    await db.session.commit()
+    owner = await _access_owner(db)
+    await ModifyGroupUsers(
+        group=role_group, members_to_add=[user.id], owners_to_add=[user.id], sync_to_okta=False
+    ).execute()
+    request = await CreateRoleRequest(
+        requester_user=user,
+        requester_role=role_group,
+        requested_group=okta_group,
+        request_ownership=False,
+        request_reason="role needs this group",
+    ).execute()
+    assert request is not None
+
+    holding = asyncio.Event()
+    release = asyncio.Event()
+    conflicted = asyncio.Event()
+    original_execute = ModifyRoleGroups.execute
+
+    async def pause_while_locked(self: ModifyRoleGroups) -> RoleGroup:
+        if not holding.is_set():
+            holding.set()
+            await release.wait()
+        return await original_execute(self)
+
+    mocker.patch.object(ModifyRoleGroups, "execute", pause_while_locked)
+
+    async def first() -> None:
+        await ApproveRoleRequest(role_request=request.id, approver_user=owner, approval_reason="first").execute()
+
+    async def second() -> None:
+        token = _session_scope.set("overlap-role")
+        try:
+            await holding.wait()
+            # The route loads the request, then approves it on that session.
+            loaded = await db.session.get(RoleRequest, request.id)
+            assert loaded is not None
+            assert loaded.status == AccessRequestStatus.PENDING
+            try:
+                await ApproveRoleRequest(
+                    role_request=request.id,
+                    approver_user=owner,
+                    approval_reason="second owner",
+                ).execute()
+            except ConflictError:
+                conflicted.set()
+        finally:
+            await db.remove()
+            _session_scope.reset(token)
+
+    await _assert_second_connection_waits(db, holding=holding, release=release, first=first, second=second)
+    assert conflicted.is_set()
+    assert await _committed_status(db, RoleRequest, request.id) == AccessRequestStatus.APPROVED
+    assert (
+        await db_count(
+            db.session,
+            select(RoleGroupMap)
+            .where(RoleGroupMap.role_group_id == role_group.id)
+            .where(RoleGroupMap.group_id == okta_group.id)
+            .where(or_(RoleGroupMap.ended_at.is_(None), RoleGroupMap.ended_at > func.now())),
+        )
+        == 1
+    )
+
+
+async def test_postgres_overlapping_group_approval_grants_once(db: Db, user: OktaUser, mocker: MockerFixture) -> None:
+    db.session.add(user)
+    await db.session.commit()
+    owner = await _access_owner(db)
+    request = await CreateGroupRequest(
+        requester=user,
+        requested_group_name="Overlap Group Postgres",
+        requested_group_description="created once",
+        requested_group_type="okta_group",
+        request_reason="need a group",
+    ).execute()
+    assert request is not None
+
+    holding = asyncio.Event()
+    release = asyncio.Event()
+    conflicted = asyncio.Event()
+
+    async def create_group(name: str, description: str) -> Group:
+        # CreateGroup commits when this returns. Waiting here is the Okta
+        # round-trip, and the request row lock has to still be held.
+        if not holding.is_set():
+            holding.set()
+            await release.wait()
+        return Group.from_dict({"id": uuid.uuid4().hex})
+
+    mocker.patch.object(okta, "create_group", side_effect=create_group)
+
+    async def first() -> None:
+        await ApproveGroupRequest(group_request=request.id, approver_user=owner, approval_reason="first").execute()
+
+    async def second() -> None:
+        token = _session_scope.set("overlap-group")
+        try:
+            await holding.wait()
+            try:
+                await ApproveGroupRequest(
+                    group_request=request.id,
+                    approver_user=owner,
+                    approval_reason="second owner",
+                ).execute()
+            except ConflictError:
+                conflicted.set()
+        finally:
+            await db.remove()
+            _session_scope.reset(token)
+
+    await _assert_second_connection_waits(db, holding=holding, release=release, first=first, second=second)
+    assert conflicted.is_set()
+    assert await _committed_status(db, GroupRequest, request.id) == AccessRequestStatus.APPROVED
+    assert (
+        await db_count(
+            db.session,
+            select(OktaGroup).where(OktaGroup.name == "Overlap Group Postgres").where(OktaGroup.deleted_at.is_(None)),
+        )
+        == 1
+    )
