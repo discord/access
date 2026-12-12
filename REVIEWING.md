@@ -28,6 +28,12 @@ and a finding that ignores that layer is wrong.
 - Attaching a role to a group (`PUT /api/roles/{R}/members` with `groups_to_add: [G]`) is
   authorized by ownership of the *group* G, not the role R. That is deliberate; do not report the
   missing role-owner check.
+- A service principal (an `sp_` id) never owns, joins, or approves anything. It acts only by
+  filing group, app, and deletion requests through routes that take `CurrentRequester`. A change
+  that lets one hold a membership or ownership, or approve a request, is a defect, as is code
+  that assumes a requester is an `OktaUser` (a service principal has no `email`).
+- Approving a deletion request is gated by `can_approve_deletion`, which deliberately leaves out
+  the `APP_GROUP_DELETER_ID` allowlist; the requester may withdraw it but never approve it.
 
 ### Resolved versus requested target (`resolved_target_authz`)
 
@@ -54,7 +60,9 @@ also covered. Otherwise an app owner authorized for `requested_app_id` can flip
 Approvals and notifications route to the group or role owner first, then (for app groups only) the
 app owner, then Access admins as a last resort. Role groups and plain groups have no app-owner
 tier. Routing everything to admins, skipping a tier, or giving a non-app group an app-owner tier is
-a defect. The helpers are `get_group_managers`, `get_app_managers`, and `get_access_owners`.
+a defect. A deletion request follows the same chain for its group, or app owners then Access admins
+for an app; an app request goes to Access admins. The chain is defined once in
+`api/models/request_reviewers.py`; rebuilding it elsewhere is a defect.
 
 ### Active-record filters (`missing_active_filter`)
 
@@ -83,6 +91,12 @@ a defect. The helpers are `get_group_managers`, `get_app_managers`, and `get_acc
   `send_notification` directly.
 - App-group lifecycle hooks are deferred with `defer_or_invoke_lifecycle_hook` after the commit,
   carrying plain data, not ORM objects. `group_deleted` is the exception and must stay inline.
+- Because `group_deleted` fires inline, code after `DeleteGroup` or `DeleteApp` must not read ORM
+  instances loaded before the delete: a failing plugin expires what it changed, the group among
+  them, and a host rollback expires everything, turning a committed delete into a 500. Audit
+  entries are serialized before the delete, and notifications reload what they send.
+- Deleting a group or an app locks its row with `lock_active_target` and re-checks that it is
+  active, so a concurrent delete of the same target stops instead of deleting it twice.
 
 ### Plugin and API compatibility (`plugin_api_compat`)
 
