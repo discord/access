@@ -11,7 +11,6 @@ from sqlalchemy import select
 from starlette.requests import Request
 
 from api.auth.dependencies import get_current_user_id
-from api.auth.permissions import require_access_admin_or_app_creator
 from api.config import settings
 from api.exceptions import ConflictError
 from api.extensions import Db
@@ -26,7 +25,14 @@ from api.models import (
 )
 from api.operations import CreateServicePrincipal, DeleteServicePrincipal, ModifyGroupType, ModifyServicePrincipal
 from api.services import okta
-from tests.factories import AppFactory, OktaGroupFactory, OktaUserFactory, RoleGroupFactory, ServicePrincipalFactory
+from tests.factories import (
+    AppFactory,
+    AppGroupFactory,
+    OktaGroupFactory,
+    OktaUserFactory,
+    RoleGroupFactory,
+    ServicePrincipalFactory,
+)
 
 SP_URL = "/api/service-principals"
 
@@ -248,24 +254,14 @@ async def test_registered_service_token_authenticates_as_principal(db: Db, cloud
     assert request.state.current_user_id == sp.id
 
 
-@pytest.mark.parametrize("allowed", [True, False])
-async def test_unregistered_service_token(
-    db: Db, cloudflare_payload: dict[str, Any], monkeypatch: pytest.MonkeyPatch, allowed: bool
-) -> None:
-    monkeypatch.setattr(settings, "ALLOW_UNREGISTERED_SERVICE_TOKENS", allowed)
+async def test_unregistered_service_token_is_refused(db: Db, cloudflare_payload: dict[str, Any]) -> None:
     cloudflare_payload["common_name"] = "unregistered.access"
-    if allowed:
-        assert await get_current_user_id(_request(), db.session) == "unregistered.access"
-    else:
-        with pytest.raises(HTTPException) as exc:
-            await get_current_user_id(_request(), db.session)
-        assert exc.value.status_code == 403
+    with pytest.raises(HTTPException) as exc:
+        await get_current_user_id(_request(), db.session)
+    assert exc.value.status_code == 403
 
 
-@pytest.mark.parametrize("allowed", [True, False])
-async def test_retired_service_token_is_unregistered(
-    db: Db, cloudflare_payload: dict[str, Any], monkeypatch: pytest.MonkeyPatch, allowed: bool
-) -> None:
+async def test_retired_service_token_is_refused(db: Db, cloudflare_payload: dict[str, Any]) -> None:
     owner = await OktaUserFactory.create_async()
 
     async def register(subject: str) -> str:
@@ -282,17 +278,13 @@ async def test_retired_service_token_is_unregistered(
     rotated = await register("old.access")
     await DeleteServicePrincipal(service_principal=deleted).execute()
     await ModifyServicePrincipal(service_principal=rotated, subject="new.access").execute()
-    monkeypatch.setattr(settings, "ALLOW_UNREGISTERED_SERVICE_TOKENS", allowed)
 
-    # A deleted principal's token, and a rotated principal's old one, are unregistered again.
+    # A deleted principal's token, and a rotated principal's old one, no longer authenticate.
     for subject in ("deleted.access", "old.access"):
         cloudflare_payload["common_name"] = subject
-        if allowed:
-            assert await get_current_user_id(_request(), db.session) == subject
-        else:
-            with pytest.raises(HTTPException) as exc:
-                await get_current_user_id(_request(), db.session)
-            assert exc.value.status_code == 403
+        with pytest.raises(HTTPException) as exc:
+            await get_current_user_id(_request(), db.session)
+        assert exc.value.status_code == 403
     cloudflare_payload["common_name"] = "new.access"
     assert await get_current_user_id(_request(), db.session) == rotated
 
@@ -313,24 +305,6 @@ async def test_concurrent_subject_registration_conflicts(
     assert rep.status_code == 409
 
 
-async def test_registering_a_token_ends_its_allowlist_access(
-    db: Db, cloudflare_payload: dict[str, Any], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    owner = await OktaUserFactory.create_async()
-    registered = await _create_owned_principal(db, owner)
-    monkeypatch.setattr(settings, "APP_CREATOR_ID", f"{registered.subject},unregistered.access")
-
-    cloudflare_payload["common_name"] = "unregistered.access"
-    caller = await get_current_user_id(_request(), db.session)
-    assert await require_access_admin_or_app_creator(db.session, caller) == caller
-
-    cloudflare_payload["common_name"] = registered.subject
-    caller = await get_current_user_id(_request(), db.session)
-    with pytest.raises(HTTPException) as exc:
-        await require_access_admin_or_app_creator(db.session, caller)
-    assert exc.value.status_code == 403
-
-
 async def test_audit_log_keeps_an_actor_that_is_not_a_user(db: Db, caplog: pytest.LogCaptureFixture) -> None:
     owner = await OktaUserFactory.create_async()
     sp = await _create_owned_principal(db, owner)
@@ -348,7 +322,9 @@ async def test_service_principal_fails_ownership_gated_routes(client: AsyncClien
     sp = await _create_owned_principal(db, owner)
     group = await OktaGroupFactory.create_async()
     app_obj = await AppFactory.create_async()
+    app_group = await AppGroupFactory.create_async(app_id=app_obj.id, is_owner=False)
     sp_id, owner_id, group_id, group_name, app_id = sp.id, owner.id, group.id, group.name, app_obj.id
+    app_group_id = app_group.id
     mock_user(sp_id)
 
     rep = await client.put(f"/api/groups/{group_id}", json={"name": group_name, "type": "okta_group"})
@@ -359,6 +335,10 @@ async def test_service_principal_fails_ownership_gated_routes(client: AsyncClien
     )
     assert rep.status_code == 403
     rep = await client.put(f"/api/apps/{app_id}", json={"name": "Renamed"})
+    assert rep.status_code == 403
+    rep = await client.post("/api/apps", json={"name": "PrincipalApp"})
+    assert rep.status_code == 403
+    rep = await client.delete(f"/api/groups/{app_group_id}")
     assert rep.status_code == 403
 
 

@@ -13,7 +13,7 @@ from starlette.requests import Request
 from api.auth.dependencies import CurrentUserId
 from api.auth.permissions import (
     AppForOwner,
-    require_access_admin_or_app_creator,
+    require_access_admin,
 )
 from api.database import DbSession
 from api.models import (
@@ -164,9 +164,8 @@ async def get_app_groups(
 async def post_app(
     body: CreateAppBody,
     db: DbSession,
-    current_user_id: str = Depends(require_access_admin_or_app_creator),
+    current_user_id: str = Depends(require_access_admin),
 ) -> AppDetail:
-    from api.auth.permissions import is_access_admin
     from api.models import OktaUser, RoleGroup
     from api.operations import CreateApp
     from api.operations.create_app import owner_group_conflict
@@ -177,13 +176,6 @@ async def post_app(
     )
 
     description = body.description if body.description is not None else ""
-
-    # App creators may create apps, but configuring a plugin is the same Access-admin-only
-    # action it is on PUT.
-    if (body.app_group_lifecycle_plugin is not None or body.plugin_data is not None) and not await is_access_admin(
-        db, current_user_id
-    ):
-        raise HTTPException(403, "Only Access owners are allowed to configure plugins at the app level")
 
     # Reject duplicates by name.
     existing = (

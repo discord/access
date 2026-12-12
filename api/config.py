@@ -153,11 +153,6 @@ class Settings(BaseSettings):
     # Cloudflare Access
     CLOUDFLARE_APPLICATION_AUDIENCE: str | None = None
     CLOUDFLARE_TEAM_DOMAIN: str | None = None
-    # Pass a Cloudflare service token that matches no registered service
-    # principal through by its client ID, as the `APP_CREATOR_ID` and
-    # `APP_GROUP_DELETER_ID` allowlists expect. Turn it off once every service
-    # that calls Access is registered, so an unregistered token is refused.
-    ALLOW_UNREGISTERED_SERVICE_TOKENS: bool = True
 
     # OIDC
     OIDC_CLIENT_SECRETS: None | str | dict[str, Any] = None
@@ -183,14 +178,6 @@ class Settings(BaseSettings):
     SECRET_KEY: str | None = Field(default_factory=_read_secret_key)
 
     # App metadata
-    # APP_CREATOR_ID accepts a comma-separated list of identifiers permitted
-    # to create new apps via POST /api/apps (in addition to Access admins). A
-    # single value (no commas) keeps the original single-creator behavior.
-    APP_CREATOR_ID: str | None = None
-    # APP_GROUP_DELETER_ID accepts a comma-separated list of identifiers
-    # permitted to delete managed AppGroups (in addition to the existing
-    # group-owner / app-owner / access-admin paths).
-    APP_GROUP_DELETER_ID: str | None = None
     APP_VERSION: str = "Not Defined"
     APP_NAME: str = "Access"
 
@@ -266,18 +253,6 @@ class Settings(BaseSettings):
     @property
     def trusted_hosts(self) -> list[str]:
         return [h.strip() for h in self.ALLOWED_HOSTS.split(",") if h.strip()]
-
-    @property
-    def app_creator_ids(self) -> list[str]:
-        if self.APP_CREATOR_ID is None:
-            return []
-        return [s.strip() for s in self.APP_CREATOR_ID.split(",") if s.strip()]
-
-    @property
-    def app_group_deleter_ids(self) -> list[str]:
-        if self.APP_GROUP_DELETER_ID is None:
-            return []
-        return [s.strip() for s in self.APP_GROUP_DELETER_ID.split(",") if s.strip()]
 
     @property
     def max_access_request_age_seconds(self) -> int | None:
