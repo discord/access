@@ -56,6 +56,8 @@ from api.operations import (
     ModifyGroupUsers,
     ModifyRoleGroups,
     RejectAccessRequest,
+    RejectGroupRequest,
+    RejectRoleRequest,
 )
 from api.services import okta
 from tests.helpers import db_count
@@ -560,7 +562,7 @@ async def _assert_second_connection_waits(
     """Run `first` and `second` on two sessions.
 
     `first` must set `holding` and await `release` while it still holds the
-    request-row lock. `second` approves on another `_session_scope`.
+    request-row lock. `second` approves or rejects on another `_session_scope`.
     """
     if db.session.get_bind().dialect.name != "postgresql":
         pytest.skip("sqlite treats FOR UPDATE as a no-op, so a second connection cannot block on the request row")
@@ -593,7 +595,7 @@ async def _assert_second_connection_waits(
                 task.cancel()
         await asyncio.gather(watcher, other, return_exceptions=True)
 
-    assert saw_lock.is_set(), "the second approver never waited on the request row lock"
+    assert saw_lock.is_set(), "the second connection never waited on the request row lock"
 
 
 async def _committed_status(
@@ -797,6 +799,201 @@ async def test_postgres_overlapping_group_approval_grants_once(db: Db, user: Okt
         await db_count(
             db.session,
             select(OktaGroup).where(OktaGroup.name == "Overlap Group Postgres").where(OktaGroup.deleted_at.is_(None)),
+        )
+        == 1
+    )
+
+
+# A reject that waits on the lock an approval holds. The resolve routes load
+# the request before rejecting, so the reject has to read the locked row again
+# and conflict, or it marks an approved request REJECTED while the grant stands.
+
+
+async def test_postgres_reject_overlapping_access_approval_conflicts(
+    db: Db, user: OktaUser, okta_group: OktaGroup, mocker: MockerFixture
+) -> None:
+    db.session.add(user)
+    db.session.add(okta_group)
+    await db.session.commit()
+    owner = await _access_owner(db)
+    request = await CreateAccessRequest(
+        requester_user=user,
+        requested_group=okta_group,
+        request_ownership=False,
+        request_reason="need access",
+    ).execute()
+    assert request is not None
+
+    holding = asyncio.Event()
+    release = asyncio.Event()
+    conflicted = asyncio.Event()
+    original_execute = ModifyGroupUsers.execute
+
+    async def pause_while_locked(self: ModifyGroupUsers) -> OktaGroup:
+        if not holding.is_set():
+            holding.set()
+            await release.wait()
+        return await original_execute(self)
+
+    mocker.patch.object(ModifyGroupUsers, "execute", pause_while_locked)
+
+    async def first() -> None:
+        await ApproveAccessRequest(access_request=request.id, approver_user=owner, approval_reason="first").execute()
+
+    async def second() -> None:
+        token = _session_scope.set("overlap-access-reject")
+        try:
+            await holding.wait()
+            # The route loads the request, then rejects that instance.
+            loaded = await db.session.get(AccessRequest, request.id)
+            assert loaded is not None
+            assert loaded.status == AccessRequestStatus.PENDING
+            try:
+                await RejectAccessRequest(
+                    access_request=loaded,
+                    rejection_reason="requester withdraws",
+                    current_user_id=user.id,
+                ).execute()
+            except ConflictError:
+                conflicted.set()
+        finally:
+            await db.remove()
+            _session_scope.reset(token)
+
+    await _assert_second_connection_waits(db, holding=holding, release=release, first=first, second=second)
+    assert conflicted.is_set()
+    assert await _committed_status(db, AccessRequest, request.id) == AccessRequestStatus.APPROVED
+    assert await _active_direct_member_count(db, user_id=user.id, group_id=okta_group.id) == 1
+
+
+async def test_postgres_reject_overlapping_role_approval_conflicts(
+    db: Db, user: OktaUser, okta_group: OktaGroup, role_group: RoleGroup, mocker: MockerFixture
+) -> None:
+    db.session.add(user)
+    db.session.add(okta_group)
+    db.session.add(role_group)
+    await db.session.commit()
+    owner = await _access_owner(db)
+    await ModifyGroupUsers(
+        group=role_group, members_to_add=[user.id], owners_to_add=[user.id], sync_to_okta=False
+    ).execute()
+    request = await CreateRoleRequest(
+        requester_user=user,
+        requester_role=role_group,
+        requested_group=okta_group,
+        request_ownership=False,
+        request_reason="role needs this group",
+    ).execute()
+    assert request is not None
+
+    holding = asyncio.Event()
+    release = asyncio.Event()
+    conflicted = asyncio.Event()
+    original_execute = ModifyRoleGroups.execute
+
+    async def pause_while_locked(self: ModifyRoleGroups) -> RoleGroup:
+        if not holding.is_set():
+            holding.set()
+            await release.wait()
+        return await original_execute(self)
+
+    mocker.patch.object(ModifyRoleGroups, "execute", pause_while_locked)
+
+    async def first() -> None:
+        await ApproveRoleRequest(role_request=request.id, approver_user=owner, approval_reason="first").execute()
+
+    async def second() -> None:
+        token = _session_scope.set("overlap-role-reject")
+        try:
+            await holding.wait()
+            # The route loads the request, then rejects that instance.
+            loaded = await db.session.get(RoleRequest, request.id)
+            assert loaded is not None
+            assert loaded.status == AccessRequestStatus.PENDING
+            try:
+                await RejectRoleRequest(
+                    role_request=loaded,
+                    rejection_reason="second owner rejects",
+                    current_user_id=owner.id,
+                ).execute()
+            except ConflictError:
+                conflicted.set()
+        finally:
+            await db.remove()
+            _session_scope.reset(token)
+
+    await _assert_second_connection_waits(db, holding=holding, release=release, first=first, second=second)
+    assert conflicted.is_set()
+    assert await _committed_status(db, RoleRequest, request.id) == AccessRequestStatus.APPROVED
+    assert (
+        await db_count(
+            db.session,
+            select(RoleGroupMap)
+            .where(RoleGroupMap.role_group_id == role_group.id)
+            .where(RoleGroupMap.group_id == okta_group.id)
+            .where(or_(RoleGroupMap.ended_at.is_(None), RoleGroupMap.ended_at > func.now())),
+        )
+        == 1
+    )
+
+
+async def test_postgres_reject_overlapping_group_approval_conflicts(
+    db: Db, user: OktaUser, mocker: MockerFixture
+) -> None:
+    db.session.add(user)
+    await db.session.commit()
+    owner = await _access_owner(db)
+    request = await CreateGroupRequest(
+        requester=user,
+        requested_group_name="Overlap Reject Group",
+        requested_group_description="created once",
+        requested_group_type="okta_group",
+        request_reason="need a group",
+    ).execute()
+    assert request is not None
+
+    holding = asyncio.Event()
+    release = asyncio.Event()
+    conflicted = asyncio.Event()
+
+    async def create_group(name: str, description: str) -> Group:
+        if not holding.is_set():
+            holding.set()
+            await release.wait()
+        return Group.from_dict({"id": uuid.uuid4().hex})
+
+    mocker.patch.object(okta, "create_group", side_effect=create_group)
+
+    async def first() -> None:
+        await ApproveGroupRequest(group_request=request.id, approver_user=owner, approval_reason="first").execute()
+
+    async def second() -> None:
+        token = _session_scope.set("overlap-group-reject")
+        try:
+            await holding.wait()
+            # The route loads the request, then rejects that instance.
+            loaded = await db.session.get(GroupRequest, request.id)
+            assert loaded is not None
+            assert loaded.status == AccessRequestStatus.PENDING
+            try:
+                await RejectGroupRequest(
+                    group_request=loaded,
+                    rejection_reason="requester withdraws",
+                    current_user_id=user.id,
+                ).execute()
+            except ConflictError:
+                conflicted.set()
+        finally:
+            await db.remove()
+            _session_scope.reset(token)
+
+    await _assert_second_connection_waits(db, holding=holding, release=release, first=first, second=second)
+    assert conflicted.is_set()
+    assert await _committed_status(db, GroupRequest, request.id) == AccessRequestStatus.APPROVED
+    assert (
+        await db_count(
+            db.session,
+            select(OktaGroup).where(OktaGroup.name == "Overlap Reject Group").where(OktaGroup.deleted_at.is_(None)),
         )
         == 1
     )

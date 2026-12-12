@@ -55,10 +55,16 @@ class RejectAccessRequest:
     async def execute(self) -> AccessRequest:
         # Lock the request row so a reject can't race a concurrent approve/
         # reject; both serialize on this row and the loser hits the resolved
-        # guard. No-op on SQLite.
+        # guard. No-op on SQLite. `populate_existing` because callers (the
+        # resolve route among them) load the request first: without it, the
+        # read after the lock wait returns that cached PENDING copy, and the
+        # reject overwrites an approval that committed meanwhile.
         access_request = (
             await db.session.scalars(
-                select(AccessRequest).where(AccessRequest.id == self.access_request_id).with_for_update()
+                select(AccessRequest)
+                .where(AccessRequest.id == self.access_request_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
             )
         ).first()
         assert access_request is not None
