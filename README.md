@@ -231,16 +231,14 @@ permissions. A role that owns a service principal can't be converted to another 
 principal's owner first; the principal must keep at least one owner.
 
 A request authenticated with a registered token acts as that service principal. A service principal never owns,
-joins, or approves anything, so it fails every ownership and admin check, including the `APP_CREATOR_ID` and
-`APP_GROUP_DELETER_ID` allowlists. A token that matches no service principal, including the token of a deleted
-service principal and a token replaced by changing a service principal's subject, is unregistered:
+joins, or approves anything, so it fails every ownership and admin check. A token that matches no active service
+principal, including the token of a deleted service principal and a token replaced by changing a service principal's
+subject, is refused with a 403. Revoke a retired token in Cloudflare Access, which is what stops it reaching Access at
+all.
 
-- With `ALLOW_UNREGISTERED_SERVICE_TOKENS=true` (the default), it is passed through by its client ID, which is how
-  those allowlists match it.
-- With `ALLOW_UNREGISTERED_SERVICE_TOKENS=false`, it is refused with a 403. Turn this off once every service that calls
-  Access is registered.
-
-Revoke a retired token in Cloudflare Access, which is what stops it reaching Access at all.
+Access 2.0 removed the `APP_CREATOR_ID`, `APP_GROUP_DELETER_ID`, and `ALLOW_UNREGISTERED_SERVICE_TOKENS` settings, along
+with the unregistered-token access they granted. Before upgrading, register each service that calls Access as a service
+principal and move it onto app requests and deletion requests in place of those allowlists.
 
 Like any authenticated user, a service principal can read everything Access shows: groups, roles, apps, requests,
 and their history. A service principal's subject (its token's client ID) is shown only to Access admins.

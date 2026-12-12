@@ -6,9 +6,8 @@
     `settings.CURRENT_OKTA_USER_EMAIL`) and look up the user by email.
   - Cloudflare Access JWT: verify the JWT and resolve to a user by email
     (human), or by `common_name` (service token) to the registered
-    `ServicePrincipal` id. An unregistered token's `common_name` is returned
-    as-is while `ALLOW_UNREGISTERED_SERVICE_TOKENS` is on, and refused when
-    it is off.
+    `ServicePrincipal` id. A token that matches no active service principal
+    is refused.
   - OIDC session: read `request.session["userinfo"]["email"]`.
 
 Tests typically override these via `app.dependency_overrides`.
@@ -107,13 +106,7 @@ async def get_current_user_id(request: Request, db: DbSession) -> str:
                 if settings.FASTAPI_SENTRY_DSN:
                     set_user({"id": service_principal.id})
                 return service_principal.id
-            if not settings.ALLOW_UNREGISTERED_SERVICE_TOKENS:
-                raise HTTPException(status_code=403, detail="Service token is not registered")
-            # Unregistered service token: pass `common_name` through as the
-            # current_user_id so downstream operations log it; permission
-            # checks that need a real OktaUser fail if no row matches.
-            request.state.current_user_id = common_name
-            return common_name
+            raise HTTPException(status_code=403, detail="Service token is not registered")
         raise HTTPException(status_code=403, detail="Invalid Cloudflare authorization token")
 
     if settings.OIDC_CLIENT_SECRETS:
@@ -150,7 +143,7 @@ async def get_current_requester(
 
     Raises:
         HTTPException: 403 when the caller is neither an active user nor an
-            active service principal (for example, an unregistered service token).
+            active service principal.
     """
     # Imported here: the operations package imports this module.
     from api.operations._requesters import load_active_requester

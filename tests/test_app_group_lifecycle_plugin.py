@@ -4372,36 +4372,6 @@ class TestPostAppPluginConfig:
         assert not created.plugin_data
         assert test_plugin.group_created_calls == []
 
-    async def test_app_creator_cannot_configure_plugin_on_create(
-        self,
-        client: AsyncClient,
-        db: Db,
-        app: FastAPI,
-        test_plugin: DummyPlugin,
-        mocker: MockerFixture,
-        url_for: Any,
-    ) -> None:
-        app_creator = OktaUserFactory.build()
-        db.session.add(app_creator)
-        await db.session.commit()
-        mocker.patch.object(settings, "APP_CREATOR_ID", app_creator.id)
-        app.state.current_user_email = app_creator.email
-
-        response = await client.post(
-            url_for("api-apps.apps"),
-            json={
-                "name": "CreatorPluginApp",
-                "app_group_lifecycle_plugin": DummyPlugin.ID,
-                "plugin_data": {DummyPlugin.ID: {"configuration": {"enabled": True}}},
-            },
-        )
-        assert response.status_code == 403, response.text
-        assert await self._app_named(db, "CreatorPluginApp") is None
-
-        # The same creator can still create an app without plugin config.
-        response = await client.post(url_for("api-apps.apps"), json={"name": "CreatorApp"})
-        assert response.status_code == 201, response.text
-
 
 def test_validate_group_config_rejects_immutable_change_on_update(test_plugin: DummyPlugin) -> None:
     old = {DummyPlugin.ID: {"configuration": {"group_id": "g1", "region": "us"}}}

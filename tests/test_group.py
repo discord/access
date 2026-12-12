@@ -799,43 +799,30 @@ async def test_deleting_a_deleted_group_is_not_found(
     assert hook.call_count == 0
 
 
-async def test_delete_group_as_app_group_deleter(
+async def test_delete_group_requires_owner(
     client: AsyncClient,
     db: Db,
     mocker: MockerFixture,
-    monkeypatch: pytest.MonkeyPatch,
-    okta_group: OktaGroup,
-    app_group: AppGroup,
     access_app: App,
     user: OktaUser,
     url_for: Any,
     mock_user: Any,
 ) -> None:
-    db.session.add_all([user, access_app, okta_group])
+    db.session.add_all([user, access_app])
     await db.session.commit()
-    app_group.app_id = access_app.id
-    app_group.is_owner = False
+    app_group = AppGroupFactory.build(app_id=access_app.id, is_owner=False)
     db.session.add(app_group)
-    unmanaged = AppGroupFactory.build(app_id=access_app.id, is_owner=False, is_managed=False)
-    db.session.add(unmanaged)
     await db.session.commit()
-
-    mocker.patch.object(okta, "delete_group")
-    mock_user(user.id)
-    monkeypatch.setattr(settings, "APP_GROUP_DELETER_ID", f"someone-else,{user.id}")
-
-    # Managed AppGroup: allowed.
     app_group_id = app_group.id
-    okta_group_id = okta_group.id
-    unmanaged_id = unmanaged.id
-    rep = await client.delete(url_for("api-groups.group_by_id", group_id=app_group_id))
-    assert rep.status_code == 200
-    db.session.expire_all()
-    assert (await db.session.get(OktaGroup, app_group_id)).deleted_at is not None
 
-    # Plain OktaGroup and unmanaged AppGroup: still 403.
-    assert (await client.delete(url_for("api-groups.group_by_id", group_id=okta_group_id))).status_code == 403
-    assert (await client.delete(url_for("api-groups.group_by_id", group_id=unmanaged_id))).status_code == 403
+    delete_group_spy = mocker.patch.object(okta, "delete_group")
+    mock_user(user)
+
+    rep = await client.delete(url_for("api-groups.group_by_id", group_id=app_group_id))
+    assert rep.status_code == 403
+    assert delete_group_spy.call_count == 0
+    db.session.expire_all()
+    assert (await db.session.get(OktaGroup, app_group_id)).deleted_at is None
 
 
 async def test_create_group(

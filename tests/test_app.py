@@ -1111,6 +1111,15 @@ async def test_put_app_logs_audit_on_rename(
     assert any(old_name in m for m in audit_messages), audit_messages
 
 
+async def test_create_app_requires_access_admin(client: AsyncClient, db: Db, url_for: Any, mock_user: Any) -> None:
+    user = await OktaUserFactory.create_async()
+    mock_user(user)
+
+    rep = await client.post(url_for("api-apps.apps"), json={"name": "NotAllowed"})
+    assert rep.status_code == 403
+    assert await db_count(db.session, select(App).where(App.name == "NotAllowed")) == 0
+
+
 async def test_post_app_validation_via_http(client: AsyncClient, db: Db, url_for: Any) -> None:
     """Body validation enforced at the HTTP layer (not just Pydantic-level).
     The project's request_validation_handler converts 422 → 400 with the

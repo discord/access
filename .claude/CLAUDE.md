@@ -554,8 +554,6 @@ per-group `Depends` factory):
    tag constraints. Can approve any request. When building flows where an admin overrides a
    tag constraint, prefer surfacing the constraint to them first rather than silently bypassing
    it — the exemption is intentional, but the admin should know what they're overriding.
-   (`require_access_admin_or_app_creator` is a related variant that also admits configured app
-   creators.)
 2. **App owner** — member or owner of an app's owner group.
    `require_app_owner_or_access_admin_for_app` (exposed as the `AppForOwner` type alias).
 3. **Group/role owner** — designated owner of a specific group or role. Checked **inline** in
