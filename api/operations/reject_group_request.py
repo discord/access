@@ -39,10 +39,16 @@ class RejectGroupRequest:
     async def execute(self) -> GroupRequest:
         # Lock the request row so a reject can't race a concurrent approve/
         # reject; both serialize on this row and the loser hits the resolved
-        # guard. No-op on SQLite.
+        # guard. No-op on SQLite. `populate_existing` because callers (the
+        # resolve route among them) load the request first: without it, the
+        # read after the lock wait returns that cached PENDING copy, and the
+        # reject overwrites an approval that committed meanwhile.
         group_request = (
             await db.session.scalars(
-                select(GroupRequest).where(GroupRequest.id == self.group_request_id).with_for_update()
+                select(GroupRequest)
+                .where(GroupRequest.id == self.group_request_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
             )
         ).first()
         assert group_request is not None
