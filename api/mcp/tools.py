@@ -1592,7 +1592,10 @@ def _register_app_request_tools(mcp: MCPServer) -> None:
             Field(
                 min_length=1,
                 max_length=_APP_NAME_MAX_LENGTH,
-                description="The app's name. Its groups are named App-<app_name>-<group name>.",
+                description=(
+                    f"The app's name. Its groups are named {AppGroup.APP_GROUP_NAME_PREFIX}<app_name>"
+                    f"{AppGroup.APP_NAME_GROUP_NAME_SEPARATOR}<group name>."
+                ),
             ),
         ],
         description: Annotated[
@@ -1628,7 +1631,8 @@ def _register_app_request_tools(mcp: MCPServer) -> None:
             str | None, Field(description="ID of the app group lifecycle plugin to manage the app's groups.")
         ] = None,
         plugin_data: Annotated[
-            dict[str, Any] | None, Field(description="App-level config for the lifecycle plugin, per its schema.")
+            dict[str, Any] | None,
+            Field(description="The app's config for the lifecycle plugin, per the plugin's schema."),
         ] = None,
         reason: Annotated[str, Field(description="Why the app is needed.")] = "",
         access_reason: Annotated[
