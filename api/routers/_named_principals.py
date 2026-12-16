@@ -10,6 +10,7 @@ from sqlalchemy import select
 from api.database import DbSession
 from api.models import OktaUser, RoleGroup
 from api.schemas import OktaUserSummary, RoleGroupRef
+from api.schemas.app_requests import AppRequestDetail
 
 
 class _NamesPrincipals(Protocol):
@@ -60,3 +61,13 @@ async def attach_named_principals[D: _NamesPrincipals](
     for d, user_list, role_list in zip(details, wanted_users, wanted_roles, strict=True):
         d.named_users = [users[u] for u in user_list if u in users]
         d.named_roles = [roles[r] for r in role_list if r in roles]
+
+
+async def attach_app_request_named_principals(db: DbSession, details: Sequence[AppRequestDetail]) -> None:
+    """Fill each app request detail's `named_users` / `named_roles` from its owners group and initial app groups."""
+    await attach_named_principals(
+        db,
+        details,
+        lambda d: [*d.requested_owners_group.user_ids, *(u for g in d.requested_app_groups for u in g.grants.user_ids)],
+        lambda d: [*d.requested_owners_group.role_ids, *(r for g in d.requested_app_groups for r in g.grants.role_ids)],
+    )

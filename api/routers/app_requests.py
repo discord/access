@@ -6,14 +6,13 @@ one. Reads are open to every authenticated user.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi_pagination.ext.sqlalchemy import apaginate
 from sqlalchemy import String, cast, false, func, or_, select
-from sqlalchemy.orm import aliased, joinedload
+from sqlalchemy.orm import aliased
 
 from api.auth.dependencies import CurrentRequester, CurrentUserId
 from api.auth.permissions import is_access_admin
@@ -27,9 +26,9 @@ from api.plugins.app_group_lifecycle import (
     AppGroupLifecyclePluginFilteringError,
     raise_http_for_plugin_filtering_error,
 )
-from api.routers._eager import service_principal_options
+from api.routers._eager import app_request_options
 from api.routers._fan_out import defer_fan_out
-from api.routers._named_principals import attach_named_principals
+from api.routers._named_principals import attach_app_request_named_principals
 from api.routers._requests import filter_by_requester, join_requester_for_search, withdraw_prior_requests
 from api.routers._reviewers import request_reviewers_response
 from api.schemas import RequestReviewers
@@ -43,30 +42,10 @@ from api.schemas.app_requests import (
 router = APIRouter(prefix="/api/app-requests", tags=["app-requests"], dependencies=[Depends(defer_fan_out)])
 
 
-def _load_options() -> tuple:
-    """Eager-load the requester and resolver, user or service principal, that `AppRequestDetail` serializes."""
-    return (
-        joinedload(AppRequest.requester),
-        joinedload(AppRequest.requester_service_principal).options(*service_principal_options()),
-        joinedload(AppRequest.resolver),
-        joinedload(AppRequest.resolver_service_principal).options(*service_principal_options()),
-    )
-
-
-async def _attach_named_principals(db: DbSession, details: Sequence[AppRequestDetail]) -> None:
-    """Fill each detail's `named_users` / `named_roles` from its owners group and initial app groups."""
-    await attach_named_principals(
-        db,
-        details,
-        lambda d: [*d.requested_owners_group.user_ids, *(u for g in d.requested_app_groups for u in g.grants.user_ids)],
-        lambda d: [*d.requested_owners_group.role_ids, *(r for g in d.requested_app_groups for r in g.grants.role_ids)],
-    )
-
-
 async def _load(db: DbSession, app_request_id: str) -> AppRequest | None:
     """Load an app request with what its detail serializes."""
     return (
-        await db.scalars(select(AppRequest).options(*_load_options()).where(AppRequest.id == app_request_id))
+        await db.scalars(select(AppRequest).options(*app_request_options()).where(AppRequest.id == app_request_id))
     ).first()
 
 
@@ -76,7 +55,7 @@ async def _detail(db: DbSession, app_request_id: str) -> AppRequestDetail:
     app_request = await _load(db, app_request_id)
     assert app_request is not None
     detail = AppRequestDetail.model_validate(app_request, from_attributes=True)
-    await _attach_named_principals(db, [detail])
+    await attach_app_request_named_principals(db, [detail])
     return detail
 
 
@@ -86,7 +65,7 @@ async def list_app_requests(
     current_user_id: CurrentUserId,
     q_args: Annotated[SearchAppRequestQuery, Query()],
 ) -> Page[AppRequestDetail]:
-    stmt = select(AppRequest).options(*_load_options()).order_by(AppRequest.created_at.desc())
+    stmt = select(AppRequest).options(*app_request_options()).order_by(AppRequest.created_at.desc())
 
     if q_args.status:
         stmt = stmt.where(AppRequest.status == q_args.status)
@@ -128,7 +107,7 @@ async def list_app_requests(
         )
 
     page = await apaginate(db, stmt, transformer=validated(AppRequestDetail))
-    await _attach_named_principals(db, page.items)
+    await attach_app_request_named_principals(db, page.items)
     return page
 
 

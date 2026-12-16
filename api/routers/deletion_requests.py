@@ -12,7 +12,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi_pagination.ext.sqlalchemy import apaginate
 from sqlalchemy import String, cast, false, or_, select
-from sqlalchemy.orm import aliased, joinedload, selectinload
+from sqlalchemy.orm import aliased
 
 from api.auth.dependencies import CurrentRequester, CurrentUserId
 from api.auth.permissions import can_approve_deletion
@@ -22,7 +22,7 @@ from api.models.request_reviewers import is_assigned_reviewer
 from api.operations import ApproveDeletionRequest, CreateDeletionRequest, RejectDeletionRequest
 from api.operations._deletion_requests import load_deletable_target, targets
 from api.pagination import Page, validated
-from api.routers._eager import polymorphic_group_options, service_principal_options
+from api.routers._eager import deletion_request_options
 from api.routers._fan_out import defer_fan_out
 from api.routers._requests import filter_by_requester, join_requester_for_search, withdraw_prior_requests
 from api.routers._reviewers import request_reviewers_response
@@ -37,23 +37,13 @@ from api.schemas.deletion_requests import (
 router = APIRouter(prefix="/api/deletion-requests", tags=["deletion-requests"], dependencies=[Depends(defer_fan_out)])
 
 
-def _load_options() -> tuple:
-    """Eager-load the target, requester, and resolver that `DeletionRequestDetail` serializes."""
-    return (
-        selectinload(DeletionRequest.group).options(*polymorphic_group_options()),
-        joinedload(DeletionRequest.app),
-        joinedload(DeletionRequest.requester),
-        joinedload(DeletionRequest.requester_service_principal).options(*service_principal_options()),
-        joinedload(DeletionRequest.resolver),
-        joinedload(DeletionRequest.resolver_service_principal).options(*service_principal_options()),
-    )
-
-
 async def _load(db: DbSession, deletion_request_id: str) -> DeletionRequest:
     """Load a deletion request with what its detail serializes, or raise 404."""
     deletion_request = (
         await db.scalars(
-            select(DeletionRequest).options(*_load_options()).where(DeletionRequest.id == deletion_request_id)
+            select(DeletionRequest)
+            .options(*deletion_request_options())
+            .where(DeletionRequest.id == deletion_request_id)
         )
     ).first()
     if deletion_request is None:
@@ -73,7 +63,7 @@ async def list_deletion_requests(
     current_user_id: CurrentUserId,
     q_args: Annotated[SearchDeletionRequestQuery, Query()],
 ) -> Page[DeletionRequestDetail]:
-    stmt = select(DeletionRequest).options(*_load_options()).order_by(DeletionRequest.created_at.desc())
+    stmt = select(DeletionRequest).options(*deletion_request_options()).order_by(DeletionRequest.created_at.desc())
     if q_args.status:
         stmt = stmt.where(DeletionRequest.status == q_args.status)
     if q_args.requester_user_id:
