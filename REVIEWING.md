@@ -90,6 +90,9 @@ a defect. The helpers are `get_group_managers`, `get_app_managers`, and `get_acc
   `async def`; metadata, config, status, and validation hooks stay sync.
 - Plugins integrate only through the plugin interface: they never import `api.operations` or
   `api.services`, build queries, or touch a session, and hooks never commit or roll back.
+- A new read endpoint or request type needs a matching MCP tool in `api/mcp/tools.py` (reads
+  under `read_all`, request creation under `create_requests`, taking every field of the REST
+  body). Approvals, rejections, and direct mutations must not be exposed through MCP.
 - Changes to hook signatures, the REST API, or the data model affect every operator. Prefer
   additive changes and deprecation; an unannounced breaking change is a finding.
 - Errors use the RFC 9457 problem-detail envelope. Operations raise `AccessException` subclasses

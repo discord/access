@@ -617,6 +617,16 @@ owner, app owner (if app group), or Access admin.
 cannot be requested via this flow. On approval, the requester is added as an owner. App group
 requests require selecting a parent app. For who reviews it, see Approver routing.
 
+## MCP server
+
+The MCP server (`api/mcp/`) should offer everything a user can read and every request a user can
+file: each read endpoint gets a tool under the `read_all` scope, and each request type gets a
+create tool under `create_requests` that accepts every field of its REST body. Add the tool in
+the same change as the endpoint or request type, along with the instructions in
+`api/mcp/prompts.py` and the README's tool list. A tool calls the same operation and
+authorization check as its REST endpoint. Approvals, rejections, and direct mutations stay off
+MCP.
+
 ## Plugin system
 
 Hook specifications and invocations live in the Access repo (`api/plugins/`); operator-specific
