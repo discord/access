@@ -1,7 +1,6 @@
 import * as React from 'react';
 import {useNavigate} from 'react-router-dom';
 import Button from '@mui/material/Button';
-import IconButton from '@mui/material/IconButton';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
@@ -14,6 +13,8 @@ import CircularProgress from '@mui/material/CircularProgress';
 import {useGroupByIdDelete, GroupByIdDeleteError} from '../../api/apiComponents';
 import {GroupDetail, AppGroupDetail, DeleteMessage, OktaUserDetail} from '../../api/apiSchemas';
 import {canManageGroup} from '../../authorization';
+import {requestErrorMessage} from '../../helpers';
+import {HeaderAction} from '../../components/HeaderActions';
 
 interface GroupDialogProps {
   setOpen(open: boolean): void;
@@ -35,18 +36,18 @@ function GroupDialog(props: GroupDialogProps) {
   const complete = (deletedGroup: DeleteMessage | undefined, error: GroupByIdDeleteError | null) => {
     setSubmitting(false);
     if (error != null) {
-      setRequestError(error.payload.toString());
+      setRequestError(requestErrorMessage(error));
     } else {
       props.setOpen(false);
       switch (props.group.type) {
         case 'app_group':
-          navigate('/apps/' + encodeURIComponent((props.group as AppGroupDetail).app?.name ?? ''));
+          void navigate('/apps/' + encodeURIComponent((props.group as AppGroupDetail).app?.name ?? ''));
           break;
         case 'role_group':
-          navigate('/roles/');
+          void navigate('/roles/');
           break;
         default:
-          navigate('/groups/');
+          void navigate('/groups/');
           break;
       }
     }
@@ -102,9 +103,13 @@ export default function DeleteGroup(props: DeleteGroupProps) {
 
   return (
     <>
-      <IconButton aria-label="delete" onClick={() => setOpen(true)}>
-        <DeleteIcon />
-      </IconButton>
+      <HeaderAction
+        label="Delete"
+        aria-label="delete"
+        icon={<DeleteIcon />}
+        onClick={() => setOpen(true)}
+        opensDialog
+      />
       {open ? <GroupDialog setOpen={setOpen} group={props.group}></GroupDialog> : null}
     </>
   );

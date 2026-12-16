@@ -138,7 +138,6 @@ class CreateRoleRequest:
             group=requested_group,
             group_tags=[active_tag_map.enabled_active_tag for active_tag_map in group.active_group_tags],
             requester=requester,
-            requester_role=requester_role,
         )
 
         for response in conditional_access_responses:

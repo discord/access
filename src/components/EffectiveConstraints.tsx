@@ -14,12 +14,15 @@ import TableContainer from '@mui/material/TableContainer';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
+import useMediaQuery from '@mui/material/useMediaQuery';
+import {useTheme} from '@mui/material/styles';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 
 import {EffectiveConstraintDetail, EffectiveConstraintSourceDetail} from '../api/apiSchemas';
 import {timeLimitLabel} from '../constraints';
 import {byConstraintOrder, constraintDetail, constraintLabel} from '../constraintCopy';
 import {ConstraintHelpButton, ConstraintHelpRegion, useConstraintHelp} from './ConstraintHelp';
+import {AccessRow, AccessRowList} from './rows/AccessRow';
 
 const TIME_LIMIT_CONSTRAINTS = ['member_time_limit', 'owner_time_limit'];
 
@@ -94,6 +97,23 @@ function OriginText({source}: {source: EffectiveConstraintSourceDetail}) {
   );
 }
 
+// The tags a constraint comes from, each linked, with where the tag applies.
+function ConstraintSources({entry}: {entry: EffectiveConstraintDetail}) {
+  return (
+    <>
+      {(entry.sources ?? []).map((source, index) => (
+        <div key={`${source.tag_id}-${source.origin}-${source.source_id ?? index}`}>
+          <Link component={RouterLink} to={`/tags/${encodeURIComponent(source.tag_name)}`}>
+            {source.tag_name}
+          </Link>
+          {', '}
+          <OriginText source={source} />
+        </div>
+      ))}
+    </>
+  );
+}
+
 /**
  * One constraint in force, with its sources and its help.
  *
@@ -122,15 +142,7 @@ function ConstraintRow({entry}: {entry: EffectiveConstraintDetail}) {
           </Box>
         </TableCell>
         <TableCell sx={paragraphs.length > 0 && help.expanded ? {borderBottom: 'none'} : undefined}>
-          {(entry.sources ?? []).map((source, index) => (
-            <div key={`${source.tag_id}-${source.origin}-${source.source_id ?? index}`}>
-              <Link component={RouterLink} to={`/tags/${encodeURIComponent(source.tag_name)}`}>
-                {source.tag_name}
-              </Link>
-              {', '}
-              <OriginText source={source} />
-            </div>
-          ))}
+          <ConstraintSources entry={entry} />
         </TableCell>
       </TableRow>
       {/* Only while open: a permanently mounted row would leave an empty `tr`
@@ -146,8 +158,37 @@ function ConstraintRow({entry}: {entry: EffectiveConstraintDetail}) {
   );
 }
 
+// One constraint inside the expanded row that narrow screens show in place of the table.
+function ConstraintLine({entry}: {entry: EffectiveConstraintDetail}) {
+  const help = useConstraintHelp(entry.constraint);
+  const label = constraintLabel(entry.constraint);
+  const paragraphs = constraintDetail(entry.constraint);
+  return (
+    <Box sx={{py: 1, borderTop: 1, borderColor: 'divider', '&:first-of-type': {borderTop: 0}}}>
+      <Box sx={{display: 'flex', alignItems: 'center', gap: '4px'}}>
+        {constraintRowLabel(entry)}
+        {paragraphs.length > 0 && (
+          <ConstraintHelpButton
+            label={label}
+            expanded={help.expanded}
+            onToggle={help.toggle}
+            regionId={help.regionId}
+          />
+        )}
+      </Box>
+      <Typography variant="body2" component="div" sx={{color: 'text.secondary'}}>
+        <ConstraintSources entry={entry} />
+      </Typography>
+      {paragraphs.length > 0 && (
+        <ConstraintHelpRegion sections={[{paragraphs}]} expanded={help.expanded} regionId={help.regionId} />
+      )}
+    </Box>
+  );
+}
+
 export default function EffectiveConstraints({constraints}: {constraints: EffectiveConstraintDetail[]}) {
   const [expanded, setExpanded] = React.useState(false);
+  const compact = useMediaQuery(useTheme().breakpoints.down('md'), {noSsr: true});
 
   if (constraints.length === 0) {
     return null;
@@ -157,6 +198,26 @@ export default function EffectiveConstraints({constraints}: {constraints: Effect
   // and not one this panel should inherit. Sorted here so every listing of
   // constraints in the app reads in the same order.
   const ordered = [...constraints].sort((a, b) => byConstraintOrder(a.constraint, b.constraint));
+
+  if (compact) {
+    return (
+      <Paper>
+        <AccessRowList aria-label="effective constraints">
+          <AccessRow
+            primary={
+              <Typography variant="h6" component="span" sx={{color: 'text.accent'}}>
+                Effective constraints ({constraints.length})
+              </Typography>
+            }
+            secondary={ordered.map(constraintRowLabel).join(' · ')}>
+            {ordered.map((entry) => (
+              <ConstraintLine key={entry.constraint} entry={entry} />
+            ))}
+          </AccessRow>
+        </AccessRowList>
+      </Paper>
+    );
+  }
 
   return (
     <Accordion expanded={expanded} onChange={(_e, isExpanded) => setExpanded(isExpanded)}>

@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute, joinedload
 
 from api.models import App, AppGroup, OktaUser, OktaUserGroupMember
-from api.plugins._async_dispatch import run_hooks_to_completion, verify_async_impls
+from api.plugins._async_dispatch import run_hooks_to_completion, verify_async_impls, verify_known_hooks
 from api.services import okta
 from api.services.okta_service import OktaResourceNotFoundError, OktaResponseError
 
@@ -1194,8 +1194,9 @@ def get_app_group_lifecycle_hook() -> pluggy.HookRelay:
         The pluggy hook relay to call hooks through.
 
     Raises:
-        RuntimeError: If a plugin registers a synchronous implementation of a hook the
-            application awaits (see ``verify_async_impls``).
+        RuntimeError: If a plugin implements a hook this spec does not define (see
+            ``verify_known_hooks``), or registers a synchronous implementation of a hook
+            the application awaits (see ``verify_async_impls``).
     """
     global _cached_app_group_lifecycle_hook
 
@@ -1207,6 +1208,7 @@ def get_app_group_lifecycle_hook() -> pluggy.HookRelay:
 
     count = pm.load_setuptools_entrypoints(app_group_lifecycle_plugin_name)
     logger.info("Loaded %s app group lifecycle plugin(s)", count)
+    verify_known_hooks(pm)
     verify_async_impls(pm, tuple(AppGroupLifecycleHook))
 
     _cached_app_group_lifecycle_hook = pm.hook

@@ -64,10 +64,15 @@ class RejectRoleRequest:
                 # requests) has no resident role group to satisfy it otherwise.
                 # `of=RoleRequest` keeps FOR UPDATE off the joinedload's nullable
                 # outer-join side (Postgres rejects that); no-op on SQLite.
+                # `populate_existing` because callers (the resolve route among
+                # them) load the request first: without it, the read after the
+                # lock wait returns that cached PENDING copy, and the reject
+                # overwrites an approval that committed meanwhile.
                 select(RoleRequest)
                 .options(joinedload(RoleRequest.requester_role))
                 .where(RoleRequest.id == self.role_request_id)
                 .with_for_update(of=RoleRequest)
+                .execution_options(populate_existing=True)
             )
         ).first()
         assert role_request is not None

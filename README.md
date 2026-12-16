@@ -113,7 +113,7 @@ Under the hood these run `uv run pytest` / `uv run ruff` / `uv run ty`; the Make
 npm run visual-diff
 ```
 
-Renders every page of the frontend on your branch and on its merge base with `origin/main`, then lists the pages whose screenshots changed and any console, network, or render errors that only your branch has. Run it before opening a PR that upgrades a frontend dependency or changes layout or theming. It needs `uv` and an `npm ci --ignore-scripts` install, seeds its own throwaway databases (no Okta access), and leaves any dev server you have running alone. See [scripts/visual-diff/README.md](scripts/visual-diff/README.md) for details.
+Renders every page of the frontend on your branch and on its merge base with `origin/main`, then lists the pages whose screenshots changed and any console, network, or render errors that only your branch has. Run it before opening a PR that upgrades a frontend dependency or changes layout or theming. It needs `uv` and an `npm ci --ignore-scripts` install, seeds its own throwaway databases (no Okta access), and leaves any dev server you have running alone. Add `--widths all` to render at phone and tablet widths too, or `--capture` to save your branch's screenshots without diffing. CI captures every page at 375px and 768px on each pull request and fails on a page that doesn't render or has a layout problem, such as a table that scrolls sideways on a phone; the screenshots are uploaded as the `screenshots` artifact. See [scripts/visual-diff/README.md](scripts/visual-diff/README.md) for details.
 
 ## Linting
 
@@ -219,6 +219,44 @@ CLOUDFLARE_TEAM_DOMAIN=<CLOUDFLARE_ACCESS_TEAM_DOMAIN>
 # found under "Application Audience (AUD) Tag"
 CLOUDFLARE_APPLICATION_AUDIENCE=<CLOUDFLARE_ACCESS_AUDIENCE_TAG>
 ```
+
+##### Service principals
+
+Services can call the Access API with a
+[Cloudflare service token](https://developers.cloudflare.com/cloudflare-one/identity/service-tokens/). An Access
+admin registers each service as a **service principal** on the Service Principals page (or
+`POST /api/service-principals`), giving it a display name, an optional description, the service token's client ID as
+its subject, and one or more owning users or roles. Owners are recorded for accountability only and gain no
+permissions. A role that owns a service principal can't be converted to another group type. Replace it as the
+principal's owner first; the principal must keep at least one owner.
+
+A request authenticated with a registered token acts as that service principal. A service principal never owns,
+joins, or approves anything, so it fails every ownership and admin check. A token that matches no active service
+principal, including the token of a deleted service principal and a token replaced by changing a service principal's
+subject, is refused with a 403. Revoke a retired token in Cloudflare Access, which is what stops it reaching Access at
+all.
+
+Access 2.0 removed the `APP_CREATOR_ID`, `APP_GROUP_DELETER_ID`, and `ALLOW_UNREGISTERED_SERVICE_TOKENS` settings, along
+with the unregistered-token access they granted. Before upgrading, register each service that calls Access as a service
+principal and move it onto app requests and deletion requests in place of those allowlists.
+
+Like any authenticated user, a service principal can read everything Access shows: groups, roles, apps, requests,
+and their history. A service principal's subject (its token's client ID) is shown only to Access admins.
+
+A service principal changes things only by filing the same requests users file, each routed to the usual approvers:
+
+- **Group requests** (`POST /api/group-requests`) and **app requests** (`POST /api/app-requests`) create a group or
+  an app with the owners and members the request names. A service principal's request must name at least one owner,
+  since a service principal never owns anything. The created group or app records the service principal in
+  `created_by_service_principal_id`.
+- **Deletion requests** (`POST /api/deletion-requests`) delete a group or an app, and are approved by anyone who could
+  delete it directly, on the request's page under Deletion Requests or through the API. Deleting an app deletes all of
+  its groups, including groups people added after a service created the app.
+
+A [conditional-access plugin](#plugins) can approve or deny these requests as they are created, for example to let a
+service create groups in one app, or delete only what it created (for an app, checking each of its groups). Without
+one, every request waits for a human approver. Requester-facing notifications are not sent to service principals; a
+service reads the request to learn its outcome.
 
 ### Docker Build and Run
 
@@ -607,7 +645,7 @@ Plugins in Access follow the conventions defined by the [Python pluggy framework
 |-------------|-----------|------------|
 | **Notifications** — send messages (Email, SMS, Discord, Slack, …) when access requests are made and resolved | [`NotificationPluginSpec`](https://github.com/discord/access/blob/main/api/plugins/notifications.py) | [notifications](https://github.com/discord/access/tree/main/examples/plugins/notifications), [notifications_slack](https://github.com/discord/access/tree/main/examples/plugins/notifications_slack) |
 | **Conditional access** — conditionally approve or deny requests | [`ConditionalAccessPluginSpec`](https://github.com/discord/access/blob/main/api/plugins/conditional_access.py) | [conditional_access](https://github.com/discord/access/tree/main/examples/plugins/conditional_access) |
-| **Metrics reporter** — emit counters, gauges, histograms, and timers to an external metrics backend | [`MetricsReporterPluginSpec`](https://github.com/discord/access/blob/main/api/plugins/metrics_reporter.py) | [datadog_metrics_reporter](https://github.com/discord/access/tree/main/examples/plugins/datadog_metrics_reporter) |
+| **Metrics reporter** — emit counters and histograms to an external metrics backend | [`MetricsReporterPluginSpec`](https://github.com/discord/access/blob/main/api/plugins/metrics_reporter.py) | [datadog_metrics_reporter](https://github.com/discord/access/tree/main/examples/plugins/datadog_metrics_reporter) |
 | **App group lifecycle** — expose configurable properties and react to the creation/deletion of app-owned groups | [`AppGroupLifecyclePluginSpec`](https://github.com/discord/access/blob/main/api/plugins/app_group_lifecycle.py) | [app_group_lifecycle_audit_logger](https://github.com/discord/access/tree/main/examples/plugins/app_group_lifecycle_audit_logger) |
 
 Plugins can also extend the `access` CLI with new commands via setuptools entry points — see [health_check_plugin](https://github.com/discord/access/tree/main/examples/plugins/health_check_plugin), which adds an `access health` command.
@@ -616,7 +654,8 @@ Plugins can also extend the `access` CLI with new commands via setuptools entry 
 
 As of Access 2.0 the plugin hooks are **async** — Access is an async application and awaits each hook directly on the event loop, with no thread/greenlet bridge. When writing a plugin:
 
-- **Declare hook implementations with `async def`.** This applies to the notification hooks, the conditional-access hooks, the metrics `record_*` / `set_global_tags` / `flush` hooks, and the app-group-lifecycle *lifecycle* hooks (`group_created`, `group_updated`, `group_deleted`, `group_members_added`, `group_members_removed`, `sync_group`). Access fails fast at startup with a clear error if one of these is registered as a plain `def`.
+- **Declare hook implementations with `async def`.** This applies to the notification hooks, the conditional-access hooks, the metrics `record_counter` / `record_histogram` hooks, and the app-group-lifecycle *lifecycle* hooks (`group_created`, `group_updated`, `group_deleted`, `group_members_added`, `group_members_removed`, `sync_group`). Access fails fast at startup with a clear error if one of these is registered as a plain `def`.
+- **Implement only the hooks Access defines.** Access also fails at startup if a plugin implements a hook its hookspec doesn't define, such as a metrics hook Access 2.0 removed, rather than load it and never call it. To keep an implementation for an Access version that does define the hook, mark it `@hookimpl(optionalhook=True)`.
 - **Do blocking I/O off the event loop.** Prefer a native async client — `httpx`, `aiohttp`, or an SDK's async client (e.g. Slack's `AsyncWebClient`, as in [notifications_slack](https://github.com/discord/access/tree/main/examples/plugins/notifications_slack)). Only when a dependency is synchronous-only (no async client available) should you wrap its blocking calls in `await asyncio.to_thread(...)`. Never run blocking network calls directly in an `async def` hook.
 - **Plugins integrate with Access only through the plugin interface.** A plugin is self-contained: it never imports `api.operations` or `api.services`, never builds a query, and never touches a database session. `api.models` is fine — the hookspecs are written in terms of those types. If your plugin needs something Access can do, open an issue so it can be added to the interface as a general capability rather than reaching past it.
 - **Access owns the transaction: never commit or roll back in a hook.** Access commits after your hook returns and rolls back if it raises. Because that rollback expires every ORM instance Access holds, mutate state only through what the hook was given, and don't hold ORM objects across hook calls.
@@ -628,9 +667,27 @@ As of Access 2.0 the plugin hooks are **async** — Access is an async applicati
 - **Whatever a hook writes is absent from the create/update response the user just got.** Declare `pending_values` on the status property that carries your reconcile state (e.g. `pending_values=("pending",)` on a `sync_status`) and the UI keeps refreshing the group until it moves off them. If you declare them, write a status on *every* reconcile outcome, including the ones where you decide there is nothing to do — an empty status reads as "the hook has not run yet" and the UI will poll for it.
 - **Request-path notification hooks receive read-only, detached ORM snapshots.** Every notification raised from an HTTP request — the `*_created` and `*_completed` hooks for access, role, and group requests — runs in a post-response background task, after the request's DB session has been torn down, so Access detaches (`expunge`s) the objects it passes. Read only the attributes Access already loaded — the request, its group/role, a group request's `requested_app`, the requester, and the approvers, and their columns — and don't trigger a lazy load / re-query (there's no live session behind them) or expect mutations to persist. `approvers` is the request's assigned reviewers in every request hook; see `NotificationPluginSpec`. If your notifier needs a wider object graph than what's passed, open an issue so the operation can eager-load it. (The `access_expiring_*` hooks are the exception — they run inline in the syncer CronJob.)
 - **Log through `logging.getLogger(__name__)`.** Access attributes a log line to your plugin by matching the logger name against your plugin's top-level package, so lines from the root logger (`logging.warning(...)`) or a logger named outside your package show up as `lib:<name>` instead of `plugin:<package>`. See `LOG_FORMAT` above.
-- **Metrics `batch_metrics` is an async context manager** — use it as `async with metrics.batch_metrics(): await metrics.record_counter(...)`.
 - **These hooks stay synchronous:** the app-group-lifecycle metadata/config-schema/status-schema/validation hooks (`get_plugin_metadata`, `get_plugin_*_config_properties`, `validate_plugin_*_config`, `get_plugin_*_status_properties`). They are pure schema accessors with no I/O.
 - **Plugin-contributed CLI commands** (the `access.commands` entry point) run as ordinary Click commands, so they must drive their own async boundary — write an `async def` body and run it with `asyncio.run(...)`, as [health_check_plugin](https://github.com/discord/access/tree/main/examples/plugins/health_check_plugin) does.
+
+### Conditional access for group requests
+
+A group request names the users and roles to make owners and members of the new group; a user's request that names
+no owners names its requester, and a service principal is never made an owner. When a `group_request_created` hook approves a request, Access creates the group with
+those owners and members, as an approver would. The response's `ending_at` caps the owner grants and
+`membership_ending_at` caps the member grants: each can shorten the end date the request asked for but never extend
+it, and the new group's tag limits still apply. A rule written when an approval only made the requester the owner
+now approves every owner and member the request names, so check `group_request.requested_grants` if a rule should
+only approve some of them. The tags' self-add and reason constraints still apply to each grant.
+
+#### Service principal requesters
+
+Once an Access admin registers a service principal, conditional-access and notification plugins receive it as the
+`requester` of the group requests it files: a `ServicePrincipal`, not an `OktaUser`. It has a `display_name` and
+`owners` but no `email` or other user attributes. A conditional-access rule that reads one of those raises; Access logs
+the error and leaves the request pending for its reviewers. A rule that decides only on the group or app approves a
+service principal's request as it would a user's. Check `isinstance(requester, ServicePrincipal)` in rules and
+notifiers that need to tell them apart.
 
 ### Installing a Plugin in the Docker Container
 

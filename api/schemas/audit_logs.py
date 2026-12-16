@@ -17,6 +17,8 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from api.models import NamedGrants
+
 
 class EventType(Enum):
     access_approve = "ACCESS_APPROVE"
@@ -27,6 +29,12 @@ class EventType(Enum):
     app_modify_name = "APP_MODIFY_NAME"
     app_modify_plugin = "APP_MODIFY_PLUGIN"
     app_modify_tags = "APP_MODIFY_TAG"
+    deletion_request_approve = "DELETION_REQUEST_APPROVE"
+    deletion_request_create = "DELETION_REQUEST_CREATE"
+    deletion_request_reject = "DELETION_REQUEST_REJECT"
+    app_request_approve = "APP_REQUEST_APPROVE"
+    app_request_create = "APP_REQUEST_CREATE"
+    app_request_reject = "APP_REQUEST_REJECT"
     group_create = "GROUP_CREATE"
     group_delete = "GROUP_DELETE"
     group_modify_name = "GROUP_MODIFY_NAME"
@@ -41,6 +49,9 @@ class EventType(Enum):
     role_request_approve = "ROLE_REQUEST_APPROVE"
     role_request_create = "ROLE_REQUEST_CREATE"
     role_request_reject = "ROLE_REQUEST_REJECT"
+    service_principal_create = "SERVICE_PRINCIPAL_CREATE"
+    service_principal_delete = "SERVICE_PRINCIPAL_DELETE"
+    service_principal_modify = "SERVICE_PRINCIPAL_MODIFY"
     tag_create = "TAG_CREATE"
     tag_modify = "TAG_MODIFY"
     tag_delete = "TAG_DELETE"
@@ -204,8 +215,45 @@ class _AuditGroupRequestRef(BaseModel):
     requested_group_type: str | None = None
     requested_app_id: str | None = None
     requested_ownership_ending_at: datetime | None = None
+    requested_grants: NamedGrants | None = None
+    requested_membership_ending_at: datetime | None = None
     request_reason: str | None = None
+    access_reason: str | None = None
     resolved_ownership_ending_at: datetime | None = None
+    resolved_grants: NamedGrants | None = None
+    resolved_membership_ending_at: datetime | None = None
+    resolved_access_reason: str | None = None
+    resolution_reason: str | None = None
+
+
+class _AuditAppRequestRef(BaseModel):
+    """AppRequest projection for the `app_request` field."""
+
+    model_config = ConfigDict(extra="ignore")
+    id: str | None = None
+    requested_app_name: str | None = None
+    requested_app_tags: list[str] | None = None
+    requested_owners_group: NamedGrants | None = None
+    requested_app_groups: list[dict[str, Any]] | None = None
+    requested_ownership_ending_at: datetime | None = None
+    requested_membership_ending_at: datetime | None = None
+    requested_app_group_lifecycle_plugin: str | None = None
+    request_reason: str | None = None
+    access_reason: str | None = None
+    resolved_ownership_ending_at: datetime | None = None
+    resolved_membership_ending_at: datetime | None = None
+    resolution_reason: str | None = None
+    approved_app_id: str | None = None
+
+
+class _AuditDeletionRequestRef(BaseModel):
+    """DeletionRequest projection for the `deletion_request` field."""
+
+    model_config = ConfigDict(extra="ignore")
+    id: str | None = None
+    group_id: str | None = None
+    app_id: str | None = None
+    request_reason: str | None = None
     resolution_reason: str | None = None
 
 
@@ -217,6 +265,19 @@ class _AuditTagRef(BaseModel):
     name: str | None = None
     constraints: dict[str, Any] | None = None
     enabled: bool | None = None
+
+
+class _AuditServicePrincipalRef(BaseModel):
+    """ServicePrincipal projection for `service_principal` / `old_service_principal`."""
+
+    model_config = ConfigDict(extra="ignore")
+    id: str | None = None
+    display_name: str | None = None
+    description: str | None = None
+    provider: str | None = None
+    subject: str | None = None
+    owner_user_ids: list[str] | None = None
+    owner_role_ids: list[str] | None = None
 
 
 class _AuditOldTagRef(BaseModel):
@@ -333,10 +394,28 @@ def _as_group_request_ref(v: Any) -> Any:
         "requested_group_type",
         "requested_app_id",
         "requested_ownership_ending_at",
+        "requested_grants",
+        "requested_membership_ending_at",
         "request_reason",
+        "access_reason",
         "resolved_ownership_ending_at",
+        "resolved_grants",
+        "resolved_membership_ending_at",
+        "resolved_access_reason",
         "resolution_reason",
     )
+
+
+def _as_app_request_ref(v: Any) -> Any:
+    if v is None or isinstance(v, dict):
+        return v
+    return _project(v, *_AuditAppRequestRef.model_fields)
+
+
+def _as_deletion_request_ref(v: Any) -> Any:
+    if v is None or isinstance(v, dict):
+        return v
+    return _project(v, *_AuditDeletionRequestRef.model_fields)
 
 
 def _as_tag_ref(v: Any) -> Any:
@@ -409,6 +488,8 @@ class AuditLogPayload(BaseModel):
     request: _AuditAccessRequestRef | None = None
     role_request: _AuditRoleRequestRef | None = None
     group_request: _AuditGroupRequestRef | None = None
+    app_request: _AuditAppRequestRef | None = None
+    deletion_request: _AuditDeletionRequestRef | None = None
     requester: _AuditUserRef | None = None
 
     # App-related fields
@@ -430,6 +511,13 @@ class AuditLogPayload(BaseModel):
     ownerships_ended: list[_AuditUserGroupMemberRef] | None = None
     role_memberships_ended: list[_AuditRoleGroupMapRef] | None = None
     role_ownerships_ended: list[_AuditRoleGroupMapRef] | None = None
+
+    # Service-principal fields
+    # The service principal a SERVICE_PRINCIPAL_* event changed.
+    service_principal: _AuditServicePrincipalRef | None = None
+    old_service_principal: _AuditServicePrincipalRef | None = None
+    # The service principal that filed the request a request event is about.
+    requester_service_principal: _AuditServicePrincipalRef | None = None
 
     # ---- coercion validators ----
     _coerce_group = field_validator("group", "active_group", mode="before")(
@@ -473,6 +561,12 @@ class AuditLogPayload(BaseModel):
     )
     _coerce_group_request = field_validator("group_request", mode="before")(
         classmethod(lambda cls, v: _as_group_request_ref(v))
+    )
+    _coerce_app_request = field_validator("app_request", mode="before")(
+        classmethod(lambda cls, v: _as_app_request_ref(v))
+    )
+    _coerce_deletion_request = field_validator("deletion_request", mode="before")(
+        classmethod(lambda cls, v: _as_deletion_request_ref(v))
     )
     _coerce_tag = field_validator("tag", mode="before")(classmethod(lambda cls, v: _as_tag_ref(v)))
     _coerce_old_tag = field_validator("old_tag", mode="before")(classmethod(lambda cls, v: _as_old_tag_ref(v)))

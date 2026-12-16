@@ -62,7 +62,7 @@ from sqlalchemy.orm import joinedload, noload, selectin_polymorphic, selectinloa
 
 from api.auth.permissions import can_manage_group
 from api.context import get_request_context
-from api.exceptions import ConflictError
+from api.exceptions import ConflictError, InvalidRequestError
 from api.extensions import db as _db_shim
 from api.mcp.auth import (
     MCP_SCOPE_CREATE_REQUESTS,
@@ -91,6 +91,7 @@ from api.routers._eager import (
     polymorphic_group_options,
     role_group_map_options,
     role_group_map_options_for_own_group,
+    service_principal_options,
     user_group_member_options,
 )
 from api.schemas import (
@@ -327,6 +328,8 @@ def _group_request_load_options() -> tuple:
     return (
         joinedload(GroupRequest.requester),
         joinedload(GroupRequest.active_requester),
+        joinedload(GroupRequest.requester_service_principal).options(*service_principal_options()),
+        joinedload(GroupRequest.resolver_service_principal).options(*service_principal_options()),
         joinedload(GroupRequest.resolver),
         joinedload(GroupRequest.active_resolver),
         joinedload(GroupRequest.approved_group),
@@ -982,8 +985,8 @@ def _register_group_request_tools(mcp: MCPServer) -> None:
         title="List group requests",
         description=(
             "List group requests (a user requesting creation of a new group, "
-            "role, or app group). Filter by 'status', 'requester_user_id' (use "
-            "'@me'), 'requested_group_type' (okta_group/role_group/app_group), "
+            "role, or app group). Filter by 'status', 'requester_user_id' (a user or "
+            "service principal id, or '@me'), 'requested_group_type' (okta_group/role_group/app_group), "
             "'requested_app_id'. Requires the 'read_all' scope."
         ),
         annotations=_READ_ANNOTATIONS,
@@ -1007,10 +1010,8 @@ def _register_group_request_tools(mcp: MCPServer) -> None:
         if status:
             query = query.where(GroupRequest.status == status)
         if requester_user_id:
-            if requester_user_id == "@me":
-                query = query.where(GroupRequest.requester_user_id == current_user_id)
-            else:
-                query = query.where(GroupRequest.requester_user_id == requester_user_id)
+            requester_id = current_user_id if requester_user_id == "@me" else requester_user_id
+            query = query.where(GroupRequest.is_requested_by(requester_id))
         if requested_group_type:
             query = query.where(GroupRequest.requested_group_type == requested_group_type)
         if requested_app_id:
@@ -1161,8 +1162,8 @@ def _register_write_tools(mcp: MCPServer) -> None:
             "membership (default) or ownership ('group_owner=true') in a "
             "specific group or role. The request is created in PENDING state; "
             "approval is handled out-of-band and is NOT exposed via MCP. "
-            "'ending_at' is an RFC822 timestamp string (e.g. 'Mon, 12 Feb 2026 "
-            "12:00:00 +0000') and is strongly recommended for non-day-to-day "
+            "'ending_at' is an ISO 8601 timestamp string (e.g. "
+            "'2026-02-12T12:00:00Z') and is strongly recommended for non-day-to-day "
             "access — leave unset only for indefinite, ongoing access. Tag "
             "constraints on the target may force a reason or a time limit; "
             "use get_group/get_role first to see what's required. Requires "
@@ -1283,9 +1284,11 @@ def _register_write_tools(mcp: MCPServer) -> None:
             "not an owner of the role, this tool will return a 403-equivalent "
             "error. The target must NOT itself be a role (roles cannot "
             "contain other roles). 'group_owner=true' requests that the role "
-            "be granted ownership of the target rather than membership. The "
-            "request is created PENDING; approval is out-of-band and not "
-            "exposed via MCP. Requires the 'create_requests' scope."
+            "be granted ownership of the target rather than membership. "
+            "'ending_at' is an ISO 8601 timestamp string, as for "
+            "create_access_request. The request is created PENDING; approval "
+            "is out-of-band and not exposed via MCP. Requires the "
+            "'create_requests' scope."
         ),
         annotations=_WRITE_PROPOSAL_ANNOTATIONS,
     )
@@ -1486,6 +1489,26 @@ def _register_write_tools(mcp: MCPServer) -> None:
                 if len(tags) != len(body.requested_group_tags):
                     return _error("One or more tags not found")
 
+            # Validate before replacing anything, so a bad retry leaves the pending request alone.
+            create = CreateGroupRequest(
+                requester=requester,
+                requested_group_name=body.requested_group_name,
+                requested_group_description=body.requested_group_description or "",
+                requested_group_type=body.requested_group_type,
+                requested_app_id=requested_app_id,
+                requested_group_tags=body.requested_group_tags,
+                requested_ownership_ending_at=body.requested_ownership_ending_at,
+                requested_grants=body.requested_grants,
+                requested_membership_ending_at=body.requested_membership_ending_at,
+                request_reason=body.request_reason or "",
+                access_reason=body.access_reason or "",
+            )
+            try:
+                if await create.validate() is None:
+                    return _error("Group request could not be created")
+            except (ConflictError, InvalidRequestError) as exc:
+                return _error(exc.detail)
+
             existing_query = (
                 select(GroupRequest)
                 .where(GroupRequest.requested_group_name == body.requested_group_name)
@@ -1504,17 +1527,8 @@ def _register_write_tools(mcp: MCPServer) -> None:
                 ).execute()
 
             try:
-                gr = await CreateGroupRequest(
-                    requester_user=requester,
-                    requested_group_name=body.requested_group_name,
-                    requested_group_description=body.requested_group_description or "",
-                    requested_group_type=body.requested_group_type,
-                    requested_app_id=requested_app_id,
-                    requested_group_tags=body.requested_group_tags,
-                    requested_ownership_ending_at=body.requested_ownership_ending_at,
-                    request_reason=body.request_reason or "",
-                ).execute()
-            except ConflictError as exc:
+                gr = await create.execute()
+            except (ConflictError, InvalidRequestError) as exc:
                 return _error(exc.detail)
             if gr is None:
                 return _error("Group request could not be created")

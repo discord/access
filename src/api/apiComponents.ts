@@ -426,6 +426,334 @@ export const useAccessRequestReviewers = <TData = Schemas.RequestReviewers>(
   });
 };
 
+export type AppRequestsQueryParams = {
+  q?: string | null;
+  status?: string | null;
+  requester_user_id?: string | null;
+  assignee_user_id?: string | null;
+  resolver_user_id?: string | null;
+  /**
+   * Page number
+   *
+   * @minimum 1
+   * @default 1
+   */
+  page?: number;
+  /**
+   * Items per page
+   *
+   * @maximum 1000
+   * @minimum 1
+   * @default 50
+   */
+  size?: number;
+};
+
+export type AppRequestsError = Fetcher.ErrorWrapper<{
+  status: Exclude<ClientErrorStatus | ServerErrorStatus, 200>;
+  payload: Schemas.ProblemDetail;
+}>;
+
+export type AppRequestsVariables = {
+  queryParams?: AppRequestsQueryParams;
+} & ApiContext['fetcherOptions'];
+
+export const fetchAppRequests = (variables: AppRequestsVariables, signal?: AbortSignal) =>
+  apiFetch<Schemas.PageTypeVarCustomizedAppRequestDetail, AppRequestsError, undefined, {}, AppRequestsQueryParams, {}>({
+    url: '/api/app-requests',
+    method: 'get',
+    ...variables,
+    signal,
+  });
+
+export function appRequestsQuery(variables: AppRequestsVariables): {
+  queryKey: reactQuery.QueryKey;
+  queryFn: (options: QueryFnOptions) => Promise<Schemas.PageTypeVarCustomizedAppRequestDetail>;
+};
+
+export function appRequestsQuery(variables: AppRequestsVariables | reactQuery.SkipToken): {
+  queryKey: reactQuery.QueryKey;
+  queryFn: ((options: QueryFnOptions) => Promise<Schemas.PageTypeVarCustomizedAppRequestDetail>) | reactQuery.SkipToken;
+};
+
+export function appRequestsQuery(variables: AppRequestsVariables | reactQuery.SkipToken) {
+  return {
+    queryKey: queryKeyFn({
+      path: '/api/app-requests',
+      operationId: 'appRequests',
+      variables,
+    }),
+    queryFn:
+      variables === reactQuery.skipToken
+        ? reactQuery.skipToken
+        : ({signal}: QueryFnOptions) => fetchAppRequests(variables, signal),
+  };
+}
+
+export const useSuspenseAppRequests = <TData = Schemas.PageTypeVarCustomizedAppRequestDetail>(
+  variables: AppRequestsVariables,
+  options?: Omit<
+    reactQuery.UseQueryOptions<Schemas.PageTypeVarCustomizedAppRequestDetail, AppRequestsError, TData>,
+    'queryKey' | 'queryFn' | 'initialData'
+  >,
+) => {
+  const {queryOptions, fetcherOptions} = useApiContext(options);
+  return reactQuery.useSuspenseQuery<Schemas.PageTypeVarCustomizedAppRequestDetail, AppRequestsError, TData>({
+    ...appRequestsQuery(deepMerge(fetcherOptions, variables)),
+    ...options,
+    ...queryOptions,
+  });
+};
+
+export const useAppRequests = <TData = Schemas.PageTypeVarCustomizedAppRequestDetail>(
+  variables: AppRequestsVariables | reactQuery.SkipToken,
+  options?: Omit<
+    reactQuery.UseQueryOptions<Schemas.PageTypeVarCustomizedAppRequestDetail, AppRequestsError, TData>,
+    'queryKey' | 'queryFn' | 'initialData'
+  >,
+) => {
+  const {queryOptions, fetcherOptions} = useApiContext(options);
+  return reactQuery.useQuery<Schemas.PageTypeVarCustomizedAppRequestDetail, AppRequestsError, TData>({
+    ...appRequestsQuery(variables === reactQuery.skipToken ? variables : deepMerge(fetcherOptions, variables)),
+    ...options,
+    ...queryOptions,
+  });
+};
+
+export type AppRequestsCreateError = Fetcher.ErrorWrapper<{
+  status: Exclude<ClientErrorStatus | ServerErrorStatus, 201>;
+  payload: Schemas.ProblemDetail;
+}>;
+
+export type AppRequestsCreateVariables = {
+  body: Schemas.CreateAppRequestBody;
+} & ApiContext['fetcherOptions'];
+
+export const fetchAppRequestsCreate = (variables: AppRequestsCreateVariables, signal?: AbortSignal) =>
+  apiFetch<Schemas.AppRequestDetail, AppRequestsCreateError, Schemas.CreateAppRequestBody, {}, {}, {}>({
+    url: '/api/app-requests',
+    method: 'post',
+    ...variables,
+    signal,
+  });
+
+export const useAppRequestsCreate = (
+  options?: Omit<
+    reactQuery.UseMutationOptions<Schemas.AppRequestDetail, AppRequestsCreateError, AppRequestsCreateVariables>,
+    'mutationFn'
+  >,
+) => {
+  const {fetcherOptions} = useApiContext();
+  return reactQuery.useMutation<Schemas.AppRequestDetail, AppRequestsCreateError, AppRequestsCreateVariables>({
+    mutationFn: (variables: AppRequestsCreateVariables) => fetchAppRequestsCreate(deepMerge(fetcherOptions, variables)),
+    ...options,
+  });
+};
+
+export type AppRequestByIdPathParams = {
+  appRequestId: string;
+};
+
+export type AppRequestByIdError = Fetcher.ErrorWrapper<{
+  status: Exclude<ClientErrorStatus | ServerErrorStatus, 200>;
+  payload: Schemas.ProblemDetail;
+}>;
+
+export type AppRequestByIdVariables = {
+  pathParams: AppRequestByIdPathParams;
+} & ApiContext['fetcherOptions'];
+
+export const fetchAppRequestById = (variables: AppRequestByIdVariables, signal?: AbortSignal) =>
+  apiFetch<Schemas.AppRequestDetail, AppRequestByIdError, undefined, {}, {}, AppRequestByIdPathParams>({
+    url: '/api/app-requests/{appRequestId}',
+    method: 'get',
+    ...variables,
+    signal,
+  });
+
+export function appRequestByIdQuery(variables: AppRequestByIdVariables): {
+  queryKey: reactQuery.QueryKey;
+  queryFn: (options: QueryFnOptions) => Promise<Schemas.AppRequestDetail>;
+};
+
+export function appRequestByIdQuery(variables: AppRequestByIdVariables | reactQuery.SkipToken): {
+  queryKey: reactQuery.QueryKey;
+  queryFn: ((options: QueryFnOptions) => Promise<Schemas.AppRequestDetail>) | reactQuery.SkipToken;
+};
+
+export function appRequestByIdQuery(variables: AppRequestByIdVariables | reactQuery.SkipToken) {
+  return {
+    queryKey: queryKeyFn({
+      path: '/api/app-requests/{appRequestId}',
+      operationId: 'appRequestById',
+      variables,
+    }),
+    queryFn:
+      variables === reactQuery.skipToken
+        ? reactQuery.skipToken
+        : ({signal}: QueryFnOptions) => fetchAppRequestById(variables, signal),
+  };
+}
+
+export const useSuspenseAppRequestById = <TData = Schemas.AppRequestDetail>(
+  variables: AppRequestByIdVariables,
+  options?: Omit<
+    reactQuery.UseQueryOptions<Schemas.AppRequestDetail, AppRequestByIdError, TData>,
+    'queryKey' | 'queryFn' | 'initialData'
+  >,
+) => {
+  const {queryOptions, fetcherOptions} = useApiContext(options);
+  return reactQuery.useSuspenseQuery<Schemas.AppRequestDetail, AppRequestByIdError, TData>({
+    ...appRequestByIdQuery(deepMerge(fetcherOptions, variables)),
+    ...options,
+    ...queryOptions,
+  });
+};
+
+export const useAppRequestById = <TData = Schemas.AppRequestDetail>(
+  variables: AppRequestByIdVariables | reactQuery.SkipToken,
+  options?: Omit<
+    reactQuery.UseQueryOptions<Schemas.AppRequestDetail, AppRequestByIdError, TData>,
+    'queryKey' | 'queryFn' | 'initialData'
+  >,
+) => {
+  const {queryOptions, fetcherOptions} = useApiContext(options);
+  return reactQuery.useQuery<Schemas.AppRequestDetail, AppRequestByIdError, TData>({
+    ...appRequestByIdQuery(variables === reactQuery.skipToken ? variables : deepMerge(fetcherOptions, variables)),
+    ...options,
+    ...queryOptions,
+  });
+};
+
+export type AppRequestByIdPutPathParams = {
+  appRequestId: string;
+};
+
+export type AppRequestByIdPutError = Fetcher.ErrorWrapper<{
+  status: Exclude<ClientErrorStatus | ServerErrorStatus, 200>;
+  payload: Schemas.ProblemDetail;
+}>;
+
+export type AppRequestByIdPutVariables = {
+  body: Schemas.ResolveAppRequestBody;
+  pathParams: AppRequestByIdPutPathParams;
+} & ApiContext['fetcherOptions'];
+
+export const fetchAppRequestByIdPut = (variables: AppRequestByIdPutVariables, signal?: AbortSignal) =>
+  apiFetch<
+    Schemas.AppRequestDetail,
+    AppRequestByIdPutError,
+    Schemas.ResolveAppRequestBody,
+    {},
+    {},
+    AppRequestByIdPutPathParams
+  >({
+    url: '/api/app-requests/{appRequestId}',
+    method: 'put',
+    ...variables,
+    signal,
+  });
+
+export const useAppRequestByIdPut = (
+  options?: Omit<
+    reactQuery.UseMutationOptions<Schemas.AppRequestDetail, AppRequestByIdPutError, AppRequestByIdPutVariables>,
+    'mutationFn'
+  >,
+) => {
+  const {fetcherOptions} = useApiContext();
+  return reactQuery.useMutation<Schemas.AppRequestDetail, AppRequestByIdPutError, AppRequestByIdPutVariables>({
+    mutationFn: (variables: AppRequestByIdPutVariables) => fetchAppRequestByIdPut(deepMerge(fetcherOptions, variables)),
+    ...options,
+  });
+};
+
+export type AppRequestReviewersPathParams = {
+  appRequestId: string;
+};
+
+export type AppRequestReviewersError = Fetcher.ErrorWrapper<{
+  status: Exclude<ClientErrorStatus | ServerErrorStatus, 200>;
+  payload: Schemas.ProblemDetail;
+}>;
+
+export type AppRequestReviewersVariables = {
+  pathParams: AppRequestReviewersPathParams;
+} & ApiContext['fetcherOptions'];
+
+/**
+ * Eligible reviewers of an app request by owner level, nearest first; the first level is assigned.
+ */
+export const fetchAppRequestReviewers = (variables: AppRequestReviewersVariables, signal?: AbortSignal) =>
+  apiFetch<Schemas.RequestReviewers, AppRequestReviewersError, undefined, {}, {}, AppRequestReviewersPathParams>({
+    url: '/api/app-requests/{appRequestId}/reviewers',
+    method: 'get',
+    ...variables,
+    signal,
+  });
+
+/**
+ * Eligible reviewers of an app request by owner level, nearest first; the first level is assigned.
+ */
+export function appRequestReviewersQuery(variables: AppRequestReviewersVariables): {
+  queryKey: reactQuery.QueryKey;
+  queryFn: (options: QueryFnOptions) => Promise<Schemas.RequestReviewers>;
+};
+
+export function appRequestReviewersQuery(variables: AppRequestReviewersVariables | reactQuery.SkipToken): {
+  queryKey: reactQuery.QueryKey;
+  queryFn: ((options: QueryFnOptions) => Promise<Schemas.RequestReviewers>) | reactQuery.SkipToken;
+};
+
+export function appRequestReviewersQuery(variables: AppRequestReviewersVariables | reactQuery.SkipToken) {
+  return {
+    queryKey: queryKeyFn({
+      path: '/api/app-requests/{appRequestId}/reviewers',
+      operationId: 'appRequestReviewers',
+      variables,
+    }),
+    queryFn:
+      variables === reactQuery.skipToken
+        ? reactQuery.skipToken
+        : ({signal}: QueryFnOptions) => fetchAppRequestReviewers(variables, signal),
+  };
+}
+
+/**
+ * Eligible reviewers of an app request by owner level, nearest first; the first level is assigned.
+ */
+export const useSuspenseAppRequestReviewers = <TData = Schemas.RequestReviewers>(
+  variables: AppRequestReviewersVariables,
+  options?: Omit<
+    reactQuery.UseQueryOptions<Schemas.RequestReviewers, AppRequestReviewersError, TData>,
+    'queryKey' | 'queryFn' | 'initialData'
+  >,
+) => {
+  const {queryOptions, fetcherOptions} = useApiContext(options);
+  return reactQuery.useSuspenseQuery<Schemas.RequestReviewers, AppRequestReviewersError, TData>({
+    ...appRequestReviewersQuery(deepMerge(fetcherOptions, variables)),
+    ...options,
+    ...queryOptions,
+  });
+};
+
+/**
+ * Eligible reviewers of an app request by owner level, nearest first; the first level is assigned.
+ */
+export const useAppRequestReviewers = <TData = Schemas.RequestReviewers>(
+  variables: AppRequestReviewersVariables | reactQuery.SkipToken,
+  options?: Omit<
+    reactQuery.UseQueryOptions<Schemas.RequestReviewers, AppRequestReviewersError, TData>,
+    'queryKey' | 'queryFn' | 'initialData'
+  >,
+) => {
+  const {queryOptions, fetcherOptions} = useApiContext(options);
+  return reactQuery.useQuery<Schemas.RequestReviewers, AppRequestReviewersError, TData>({
+    ...appRequestReviewersQuery(variables === reactQuery.skipToken ? variables : deepMerge(fetcherOptions, variables)),
+    ...options,
+    ...queryOptions,
+  });
+};
+
 export type AppsQueryParams = {
   q?: string | null;
   /**
@@ -1215,6 +1543,365 @@ export const useEffectiveConstraints = <TData = Schemas.EffectiveConstraintsResp
   const {queryOptions, fetcherOptions} = useApiContext(options);
   return reactQuery.useQuery<Schemas.EffectiveConstraintsResponse, EffectiveConstraintsError, TData>({
     ...effectiveConstraintsQuery(variables === reactQuery.skipToken ? variables : deepMerge(fetcherOptions, variables)),
+    ...options,
+    ...queryOptions,
+  });
+};
+
+export type DeletionRequestsQueryParams = {
+  q?: string | null;
+  status?: string | null;
+  requester_user_id?: string | null;
+  assignee_user_id?: string | null;
+  group_id?: string | null;
+  app_id?: string | null;
+  /**
+   * Page number
+   *
+   * @minimum 1
+   * @default 1
+   */
+  page?: number;
+  /**
+   * Items per page
+   *
+   * @maximum 1000
+   * @minimum 1
+   * @default 50
+   */
+  size?: number;
+};
+
+export type DeletionRequestsError = Fetcher.ErrorWrapper<{
+  status: Exclude<ClientErrorStatus | ServerErrorStatus, 200>;
+  payload: Schemas.ProblemDetail;
+}>;
+
+export type DeletionRequestsVariables = {
+  queryParams?: DeletionRequestsQueryParams;
+} & ApiContext['fetcherOptions'];
+
+export const fetchDeletionRequests = (variables: DeletionRequestsVariables, signal?: AbortSignal) =>
+  apiFetch<
+    Schemas.PageTypeVarCustomizedDeletionRequestDetail,
+    DeletionRequestsError,
+    undefined,
+    {},
+    DeletionRequestsQueryParams,
+    {}
+  >({url: '/api/deletion-requests', method: 'get', ...variables, signal});
+
+export function deletionRequestsQuery(variables: DeletionRequestsVariables): {
+  queryKey: reactQuery.QueryKey;
+  queryFn: (options: QueryFnOptions) => Promise<Schemas.PageTypeVarCustomizedDeletionRequestDetail>;
+};
+
+export function deletionRequestsQuery(variables: DeletionRequestsVariables | reactQuery.SkipToken): {
+  queryKey: reactQuery.QueryKey;
+  queryFn:
+    ((options: QueryFnOptions) => Promise<Schemas.PageTypeVarCustomizedDeletionRequestDetail>) | reactQuery.SkipToken;
+};
+
+export function deletionRequestsQuery(variables: DeletionRequestsVariables | reactQuery.SkipToken) {
+  return {
+    queryKey: queryKeyFn({
+      path: '/api/deletion-requests',
+      operationId: 'deletionRequests',
+      variables,
+    }),
+    queryFn:
+      variables === reactQuery.skipToken
+        ? reactQuery.skipToken
+        : ({signal}: QueryFnOptions) => fetchDeletionRequests(variables, signal),
+  };
+}
+
+export const useSuspenseDeletionRequests = <TData = Schemas.PageTypeVarCustomizedDeletionRequestDetail>(
+  variables: DeletionRequestsVariables,
+  options?: Omit<
+    reactQuery.UseQueryOptions<Schemas.PageTypeVarCustomizedDeletionRequestDetail, DeletionRequestsError, TData>,
+    'queryKey' | 'queryFn' | 'initialData'
+  >,
+) => {
+  const {queryOptions, fetcherOptions} = useApiContext(options);
+  return reactQuery.useSuspenseQuery<Schemas.PageTypeVarCustomizedDeletionRequestDetail, DeletionRequestsError, TData>({
+    ...deletionRequestsQuery(deepMerge(fetcherOptions, variables)),
+    ...options,
+    ...queryOptions,
+  });
+};
+
+export const useDeletionRequests = <TData = Schemas.PageTypeVarCustomizedDeletionRequestDetail>(
+  variables: DeletionRequestsVariables | reactQuery.SkipToken,
+  options?: Omit<
+    reactQuery.UseQueryOptions<Schemas.PageTypeVarCustomizedDeletionRequestDetail, DeletionRequestsError, TData>,
+    'queryKey' | 'queryFn' | 'initialData'
+  >,
+) => {
+  const {queryOptions, fetcherOptions} = useApiContext(options);
+  return reactQuery.useQuery<Schemas.PageTypeVarCustomizedDeletionRequestDetail, DeletionRequestsError, TData>({
+    ...deletionRequestsQuery(variables === reactQuery.skipToken ? variables : deepMerge(fetcherOptions, variables)),
+    ...options,
+    ...queryOptions,
+  });
+};
+
+export type DeletionRequestsCreateError = Fetcher.ErrorWrapper<{
+  status: Exclude<ClientErrorStatus | ServerErrorStatus, 201>;
+  payload: Schemas.ProblemDetail;
+}>;
+
+export type DeletionRequestsCreateVariables = {
+  body?: Schemas.CreateDeletionRequestBody;
+} & ApiContext['fetcherOptions'];
+
+export const fetchDeletionRequestsCreate = (variables: DeletionRequestsCreateVariables, signal?: AbortSignal) =>
+  apiFetch<Schemas.DeletionRequestDetail, DeletionRequestsCreateError, Schemas.CreateDeletionRequestBody, {}, {}, {}>({
+    url: '/api/deletion-requests',
+    method: 'post',
+    ...variables,
+    signal,
+  });
+
+export const useDeletionRequestsCreate = (
+  options?: Omit<
+    reactQuery.UseMutationOptions<
+      Schemas.DeletionRequestDetail,
+      DeletionRequestsCreateError,
+      DeletionRequestsCreateVariables
+    >,
+    'mutationFn'
+  >,
+) => {
+  const {fetcherOptions} = useApiContext();
+  return reactQuery.useMutation<
+    Schemas.DeletionRequestDetail,
+    DeletionRequestsCreateError,
+    DeletionRequestsCreateVariables
+  >({
+    mutationFn: (variables: DeletionRequestsCreateVariables) =>
+      fetchDeletionRequestsCreate(deepMerge(fetcherOptions, variables)),
+    ...options,
+  });
+};
+
+export type DeletionRequestByIdPathParams = {
+  deletionRequestId: string;
+};
+
+export type DeletionRequestByIdError = Fetcher.ErrorWrapper<{
+  status: Exclude<ClientErrorStatus | ServerErrorStatus, 200>;
+  payload: Schemas.ProblemDetail;
+}>;
+
+export type DeletionRequestByIdVariables = {
+  pathParams: DeletionRequestByIdPathParams;
+} & ApiContext['fetcherOptions'];
+
+export const fetchDeletionRequestById = (variables: DeletionRequestByIdVariables, signal?: AbortSignal) =>
+  apiFetch<Schemas.DeletionRequestDetail, DeletionRequestByIdError, undefined, {}, {}, DeletionRequestByIdPathParams>({
+    url: '/api/deletion-requests/{deletionRequestId}',
+    method: 'get',
+    ...variables,
+    signal,
+  });
+
+export function deletionRequestByIdQuery(variables: DeletionRequestByIdVariables): {
+  queryKey: reactQuery.QueryKey;
+  queryFn: (options: QueryFnOptions) => Promise<Schemas.DeletionRequestDetail>;
+};
+
+export function deletionRequestByIdQuery(variables: DeletionRequestByIdVariables | reactQuery.SkipToken): {
+  queryKey: reactQuery.QueryKey;
+  queryFn: ((options: QueryFnOptions) => Promise<Schemas.DeletionRequestDetail>) | reactQuery.SkipToken;
+};
+
+export function deletionRequestByIdQuery(variables: DeletionRequestByIdVariables | reactQuery.SkipToken) {
+  return {
+    queryKey: queryKeyFn({
+      path: '/api/deletion-requests/{deletionRequestId}',
+      operationId: 'deletionRequestById',
+      variables,
+    }),
+    queryFn:
+      variables === reactQuery.skipToken
+        ? reactQuery.skipToken
+        : ({signal}: QueryFnOptions) => fetchDeletionRequestById(variables, signal),
+  };
+}
+
+export const useSuspenseDeletionRequestById = <TData = Schemas.DeletionRequestDetail>(
+  variables: DeletionRequestByIdVariables,
+  options?: Omit<
+    reactQuery.UseQueryOptions<Schemas.DeletionRequestDetail, DeletionRequestByIdError, TData>,
+    'queryKey' | 'queryFn' | 'initialData'
+  >,
+) => {
+  const {queryOptions, fetcherOptions} = useApiContext(options);
+  return reactQuery.useSuspenseQuery<Schemas.DeletionRequestDetail, DeletionRequestByIdError, TData>({
+    ...deletionRequestByIdQuery(deepMerge(fetcherOptions, variables)),
+    ...options,
+    ...queryOptions,
+  });
+};
+
+export const useDeletionRequestById = <TData = Schemas.DeletionRequestDetail>(
+  variables: DeletionRequestByIdVariables | reactQuery.SkipToken,
+  options?: Omit<
+    reactQuery.UseQueryOptions<Schemas.DeletionRequestDetail, DeletionRequestByIdError, TData>,
+    'queryKey' | 'queryFn' | 'initialData'
+  >,
+) => {
+  const {queryOptions, fetcherOptions} = useApiContext(options);
+  return reactQuery.useQuery<Schemas.DeletionRequestDetail, DeletionRequestByIdError, TData>({
+    ...deletionRequestByIdQuery(variables === reactQuery.skipToken ? variables : deepMerge(fetcherOptions, variables)),
+    ...options,
+    ...queryOptions,
+  });
+};
+
+export type DeletionRequestByIdPutPathParams = {
+  deletionRequestId: string;
+};
+
+export type DeletionRequestByIdPutError = Fetcher.ErrorWrapper<{
+  status: Exclude<ClientErrorStatus | ServerErrorStatus, 200>;
+  payload: Schemas.ProblemDetail;
+}>;
+
+export type DeletionRequestByIdPutVariables = {
+  body: Schemas.ResolveDeletionRequestBody;
+  pathParams: DeletionRequestByIdPutPathParams;
+} & ApiContext['fetcherOptions'];
+
+export const fetchDeletionRequestByIdPut = (variables: DeletionRequestByIdPutVariables, signal?: AbortSignal) =>
+  apiFetch<
+    Schemas.DeletionRequestDetail,
+    DeletionRequestByIdPutError,
+    Schemas.ResolveDeletionRequestBody,
+    {},
+    {},
+    DeletionRequestByIdPutPathParams
+  >({
+    url: '/api/deletion-requests/{deletionRequestId}',
+    method: 'put',
+    ...variables,
+    signal,
+  });
+
+export const useDeletionRequestByIdPut = (
+  options?: Omit<
+    reactQuery.UseMutationOptions<
+      Schemas.DeletionRequestDetail,
+      DeletionRequestByIdPutError,
+      DeletionRequestByIdPutVariables
+    >,
+    'mutationFn'
+  >,
+) => {
+  const {fetcherOptions} = useApiContext();
+  return reactQuery.useMutation<
+    Schemas.DeletionRequestDetail,
+    DeletionRequestByIdPutError,
+    DeletionRequestByIdPutVariables
+  >({
+    mutationFn: (variables: DeletionRequestByIdPutVariables) =>
+      fetchDeletionRequestByIdPut(deepMerge(fetcherOptions, variables)),
+    ...options,
+  });
+};
+
+export type DeletionRequestReviewersPathParams = {
+  deletionRequestId: string;
+};
+
+export type DeletionRequestReviewersError = Fetcher.ErrorWrapper<{
+  status: Exclude<ClientErrorStatus | ServerErrorStatus, 200>;
+  payload: Schemas.ProblemDetail;
+}>;
+
+export type DeletionRequestReviewersVariables = {
+  pathParams: DeletionRequestReviewersPathParams;
+} & ApiContext['fetcherOptions'];
+
+/**
+ * Eligible reviewers of a deletion request by owner level, nearest first; the first level is assigned.
+ */
+export const fetchDeletionRequestReviewers = (variables: DeletionRequestReviewersVariables, signal?: AbortSignal) =>
+  apiFetch<
+    Schemas.RequestReviewers,
+    DeletionRequestReviewersError,
+    undefined,
+    {},
+    {},
+    DeletionRequestReviewersPathParams
+  >({
+    url: '/api/deletion-requests/{deletionRequestId}/reviewers',
+    method: 'get',
+    ...variables,
+    signal,
+  });
+
+/**
+ * Eligible reviewers of a deletion request by owner level, nearest first; the first level is assigned.
+ */
+export function deletionRequestReviewersQuery(variables: DeletionRequestReviewersVariables): {
+  queryKey: reactQuery.QueryKey;
+  queryFn: (options: QueryFnOptions) => Promise<Schemas.RequestReviewers>;
+};
+
+export function deletionRequestReviewersQuery(variables: DeletionRequestReviewersVariables | reactQuery.SkipToken): {
+  queryKey: reactQuery.QueryKey;
+  queryFn: ((options: QueryFnOptions) => Promise<Schemas.RequestReviewers>) | reactQuery.SkipToken;
+};
+
+export function deletionRequestReviewersQuery(variables: DeletionRequestReviewersVariables | reactQuery.SkipToken) {
+  return {
+    queryKey: queryKeyFn({
+      path: '/api/deletion-requests/{deletionRequestId}/reviewers',
+      operationId: 'deletionRequestReviewers',
+      variables,
+    }),
+    queryFn:
+      variables === reactQuery.skipToken
+        ? reactQuery.skipToken
+        : ({signal}: QueryFnOptions) => fetchDeletionRequestReviewers(variables, signal),
+  };
+}
+
+/**
+ * Eligible reviewers of a deletion request by owner level, nearest first; the first level is assigned.
+ */
+export const useSuspenseDeletionRequestReviewers = <TData = Schemas.RequestReviewers>(
+  variables: DeletionRequestReviewersVariables,
+  options?: Omit<
+    reactQuery.UseQueryOptions<Schemas.RequestReviewers, DeletionRequestReviewersError, TData>,
+    'queryKey' | 'queryFn' | 'initialData'
+  >,
+) => {
+  const {queryOptions, fetcherOptions} = useApiContext(options);
+  return reactQuery.useSuspenseQuery<Schemas.RequestReviewers, DeletionRequestReviewersError, TData>({
+    ...deletionRequestReviewersQuery(deepMerge(fetcherOptions, variables)),
+    ...options,
+    ...queryOptions,
+  });
+};
+
+/**
+ * Eligible reviewers of a deletion request by owner level, nearest first; the first level is assigned.
+ */
+export const useDeletionRequestReviewers = <TData = Schemas.RequestReviewers>(
+  variables: DeletionRequestReviewersVariables | reactQuery.SkipToken,
+  options?: Omit<
+    reactQuery.UseQueryOptions<Schemas.RequestReviewers, DeletionRequestReviewersError, TData>,
+    'queryKey' | 'queryFn' | 'initialData'
+  >,
+) => {
+  const {queryOptions, fetcherOptions} = useApiContext(options);
+  return reactQuery.useQuery<Schemas.RequestReviewers, DeletionRequestReviewersError, TData>({
+    ...deletionRequestReviewersQuery(
+      variables === reactQuery.skipToken ? variables : deepMerge(fetcherOptions, variables),
+    ),
     ...options,
     ...queryOptions,
   });
@@ -3445,6 +4132,327 @@ export const useRoleMembersByIdPut = (
   });
 };
 
+export type ServicePrincipalsQueryParams = {
+  q?: string | null;
+  /**
+   * Page number
+   *
+   * @minimum 1
+   * @default 1
+   */
+  page?: number;
+  /**
+   * Items per page
+   *
+   * @maximum 1000
+   * @minimum 1
+   * @default 50
+   */
+  size?: number;
+};
+
+export type ServicePrincipalsError = Fetcher.ErrorWrapper<{
+  status: Exclude<ClientErrorStatus | ServerErrorStatus, 200>;
+  payload: Schemas.ProblemDetail;
+}>;
+
+export type ServicePrincipalsVariables = {
+  queryParams?: ServicePrincipalsQueryParams;
+} & ApiContext['fetcherOptions'];
+
+export const fetchServicePrincipals = (variables: ServicePrincipalsVariables, signal?: AbortSignal) =>
+  apiFetch<
+    Schemas.PageTypeVarCustomizedServicePrincipalDetail,
+    ServicePrincipalsError,
+    undefined,
+    {},
+    ServicePrincipalsQueryParams,
+    {}
+  >({url: '/api/service-principals', method: 'get', ...variables, signal});
+
+export function servicePrincipalsQuery(variables: ServicePrincipalsVariables): {
+  queryKey: reactQuery.QueryKey;
+  queryFn: (options: QueryFnOptions) => Promise<Schemas.PageTypeVarCustomizedServicePrincipalDetail>;
+};
+
+export function servicePrincipalsQuery(variables: ServicePrincipalsVariables | reactQuery.SkipToken): {
+  queryKey: reactQuery.QueryKey;
+  queryFn:
+    ((options: QueryFnOptions) => Promise<Schemas.PageTypeVarCustomizedServicePrincipalDetail>) | reactQuery.SkipToken;
+};
+
+export function servicePrincipalsQuery(variables: ServicePrincipalsVariables | reactQuery.SkipToken) {
+  return {
+    queryKey: queryKeyFn({
+      path: '/api/service-principals',
+      operationId: 'servicePrincipals',
+      variables,
+    }),
+    queryFn:
+      variables === reactQuery.skipToken
+        ? reactQuery.skipToken
+        : ({signal}: QueryFnOptions) => fetchServicePrincipals(variables, signal),
+  };
+}
+
+export const useSuspenseServicePrincipals = <TData = Schemas.PageTypeVarCustomizedServicePrincipalDetail>(
+  variables: ServicePrincipalsVariables,
+  options?: Omit<
+    reactQuery.UseQueryOptions<Schemas.PageTypeVarCustomizedServicePrincipalDetail, ServicePrincipalsError, TData>,
+    'queryKey' | 'queryFn' | 'initialData'
+  >,
+) => {
+  const {queryOptions, fetcherOptions} = useApiContext(options);
+  return reactQuery.useSuspenseQuery<
+    Schemas.PageTypeVarCustomizedServicePrincipalDetail,
+    ServicePrincipalsError,
+    TData
+  >({
+    ...servicePrincipalsQuery(deepMerge(fetcherOptions, variables)),
+    ...options,
+    ...queryOptions,
+  });
+};
+
+export const useServicePrincipals = <TData = Schemas.PageTypeVarCustomizedServicePrincipalDetail>(
+  variables: ServicePrincipalsVariables | reactQuery.SkipToken,
+  options?: Omit<
+    reactQuery.UseQueryOptions<Schemas.PageTypeVarCustomizedServicePrincipalDetail, ServicePrincipalsError, TData>,
+    'queryKey' | 'queryFn' | 'initialData'
+  >,
+) => {
+  const {queryOptions, fetcherOptions} = useApiContext(options);
+  return reactQuery.useQuery<Schemas.PageTypeVarCustomizedServicePrincipalDetail, ServicePrincipalsError, TData>({
+    ...servicePrincipalsQuery(variables === reactQuery.skipToken ? variables : deepMerge(fetcherOptions, variables)),
+    ...options,
+    ...queryOptions,
+  });
+};
+
+export type ServicePrincipalsCreateError = Fetcher.ErrorWrapper<{
+  status: Exclude<ClientErrorStatus | ServerErrorStatus, 201>;
+  payload: Schemas.ProblemDetail;
+}>;
+
+export type ServicePrincipalsCreateVariables = {
+  body: Schemas.CreateServicePrincipalBody;
+} & ApiContext['fetcherOptions'];
+
+export const fetchServicePrincipalsCreate = (variables: ServicePrincipalsCreateVariables, signal?: AbortSignal) =>
+  apiFetch<
+    Schemas.ServicePrincipalDetail,
+    ServicePrincipalsCreateError,
+    Schemas.CreateServicePrincipalBody,
+    {},
+    {},
+    {}
+  >({url: '/api/service-principals', method: 'post', ...variables, signal});
+
+export const useServicePrincipalsCreate = (
+  options?: Omit<
+    reactQuery.UseMutationOptions<
+      Schemas.ServicePrincipalDetail,
+      ServicePrincipalsCreateError,
+      ServicePrincipalsCreateVariables
+    >,
+    'mutationFn'
+  >,
+) => {
+  const {fetcherOptions} = useApiContext();
+  return reactQuery.useMutation<
+    Schemas.ServicePrincipalDetail,
+    ServicePrincipalsCreateError,
+    ServicePrincipalsCreateVariables
+  >({
+    mutationFn: (variables: ServicePrincipalsCreateVariables) =>
+      fetchServicePrincipalsCreate(deepMerge(fetcherOptions, variables)),
+    ...options,
+  });
+};
+
+export type ServicePrincipalByIdPathParams = {
+  servicePrincipalId: string;
+};
+
+export type ServicePrincipalByIdError = Fetcher.ErrorWrapper<{
+  status: Exclude<ClientErrorStatus | ServerErrorStatus, 200>;
+  payload: Schemas.ProblemDetail;
+}>;
+
+export type ServicePrincipalByIdVariables = {
+  pathParams: ServicePrincipalByIdPathParams;
+} & ApiContext['fetcherOptions'];
+
+export const fetchServicePrincipalById = (variables: ServicePrincipalByIdVariables, signal?: AbortSignal) =>
+  apiFetch<
+    Schemas.ServicePrincipalDetail,
+    ServicePrincipalByIdError,
+    undefined,
+    {},
+    {},
+    ServicePrincipalByIdPathParams
+  >({
+    url: '/api/service-principals/{servicePrincipalId}',
+    method: 'get',
+    ...variables,
+    signal,
+  });
+
+export function servicePrincipalByIdQuery(variables: ServicePrincipalByIdVariables): {
+  queryKey: reactQuery.QueryKey;
+  queryFn: (options: QueryFnOptions) => Promise<Schemas.ServicePrincipalDetail>;
+};
+
+export function servicePrincipalByIdQuery(variables: ServicePrincipalByIdVariables | reactQuery.SkipToken): {
+  queryKey: reactQuery.QueryKey;
+  queryFn: ((options: QueryFnOptions) => Promise<Schemas.ServicePrincipalDetail>) | reactQuery.SkipToken;
+};
+
+export function servicePrincipalByIdQuery(variables: ServicePrincipalByIdVariables | reactQuery.SkipToken) {
+  return {
+    queryKey: queryKeyFn({
+      path: '/api/service-principals/{servicePrincipalId}',
+      operationId: 'servicePrincipalById',
+      variables,
+    }),
+    queryFn:
+      variables === reactQuery.skipToken
+        ? reactQuery.skipToken
+        : ({signal}: QueryFnOptions) => fetchServicePrincipalById(variables, signal),
+  };
+}
+
+export const useSuspenseServicePrincipalById = <TData = Schemas.ServicePrincipalDetail>(
+  variables: ServicePrincipalByIdVariables,
+  options?: Omit<
+    reactQuery.UseQueryOptions<Schemas.ServicePrincipalDetail, ServicePrincipalByIdError, TData>,
+    'queryKey' | 'queryFn' | 'initialData'
+  >,
+) => {
+  const {queryOptions, fetcherOptions} = useApiContext(options);
+  return reactQuery.useSuspenseQuery<Schemas.ServicePrincipalDetail, ServicePrincipalByIdError, TData>({
+    ...servicePrincipalByIdQuery(deepMerge(fetcherOptions, variables)),
+    ...options,
+    ...queryOptions,
+  });
+};
+
+export const useServicePrincipalById = <TData = Schemas.ServicePrincipalDetail>(
+  variables: ServicePrincipalByIdVariables | reactQuery.SkipToken,
+  options?: Omit<
+    reactQuery.UseQueryOptions<Schemas.ServicePrincipalDetail, ServicePrincipalByIdError, TData>,
+    'queryKey' | 'queryFn' | 'initialData'
+  >,
+) => {
+  const {queryOptions, fetcherOptions} = useApiContext(options);
+  return reactQuery.useQuery<Schemas.ServicePrincipalDetail, ServicePrincipalByIdError, TData>({
+    ...servicePrincipalByIdQuery(variables === reactQuery.skipToken ? variables : deepMerge(fetcherOptions, variables)),
+    ...options,
+    ...queryOptions,
+  });
+};
+
+export type ServicePrincipalByIdPutPathParams = {
+  servicePrincipalId: string;
+};
+
+export type ServicePrincipalByIdPutError = Fetcher.ErrorWrapper<{
+  status: Exclude<ClientErrorStatus | ServerErrorStatus, 200>;
+  payload: Schemas.ProblemDetail;
+}>;
+
+export type ServicePrincipalByIdPutVariables = {
+  body?: Schemas.UpdateServicePrincipalBody;
+  pathParams: ServicePrincipalByIdPutPathParams;
+} & ApiContext['fetcherOptions'];
+
+export const fetchServicePrincipalByIdPut = (variables: ServicePrincipalByIdPutVariables, signal?: AbortSignal) =>
+  apiFetch<
+    Schemas.ServicePrincipalDetail,
+    ServicePrincipalByIdPutError,
+    Schemas.UpdateServicePrincipalBody,
+    {},
+    {},
+    ServicePrincipalByIdPutPathParams
+  >({
+    url: '/api/service-principals/{servicePrincipalId}',
+    method: 'put',
+    ...variables,
+    signal,
+  });
+
+export const useServicePrincipalByIdPut = (
+  options?: Omit<
+    reactQuery.UseMutationOptions<
+      Schemas.ServicePrincipalDetail,
+      ServicePrincipalByIdPutError,
+      ServicePrincipalByIdPutVariables
+    >,
+    'mutationFn'
+  >,
+) => {
+  const {fetcherOptions} = useApiContext();
+  return reactQuery.useMutation<
+    Schemas.ServicePrincipalDetail,
+    ServicePrincipalByIdPutError,
+    ServicePrincipalByIdPutVariables
+  >({
+    mutationFn: (variables: ServicePrincipalByIdPutVariables) =>
+      fetchServicePrincipalByIdPut(deepMerge(fetcherOptions, variables)),
+    ...options,
+  });
+};
+
+export type ServicePrincipalByIdDeletePathParams = {
+  servicePrincipalId: string;
+};
+
+export type ServicePrincipalByIdDeleteError = Fetcher.ErrorWrapper<{
+  status: Exclude<ClientErrorStatus | ServerErrorStatus, 200>;
+  payload: Schemas.ProblemDetail;
+}>;
+
+export type ServicePrincipalByIdDeleteVariables = {
+  pathParams: ServicePrincipalByIdDeletePathParams;
+} & ApiContext['fetcherOptions'];
+
+export const fetchServicePrincipalByIdDelete = (variables: ServicePrincipalByIdDeleteVariables, signal?: AbortSignal) =>
+  apiFetch<
+    Schemas.DeleteMessage,
+    ServicePrincipalByIdDeleteError,
+    undefined,
+    {},
+    {},
+    ServicePrincipalByIdDeletePathParams
+  >({
+    url: '/api/service-principals/{servicePrincipalId}',
+    method: 'delete',
+    ...variables,
+    signal,
+  });
+
+export const useServicePrincipalByIdDelete = (
+  options?: Omit<
+    reactQuery.UseMutationOptions<
+      Schemas.DeleteMessage,
+      ServicePrincipalByIdDeleteError,
+      ServicePrincipalByIdDeleteVariables
+    >,
+    'mutationFn'
+  >,
+) => {
+  const {fetcherOptions} = useApiContext();
+  return reactQuery.useMutation<
+    Schemas.DeleteMessage,
+    ServicePrincipalByIdDeleteError,
+    ServicePrincipalByIdDeleteVariables
+  >({
+    mutationFn: (variables: ServicePrincipalByIdDeleteVariables) =>
+      fetchServicePrincipalByIdDelete(deepMerge(fetcherOptions, variables)),
+    ...options,
+  });
+};
+
 export type TagsQueryParams = {
   q?: string | null;
   /**
@@ -3959,6 +4967,21 @@ export type QueryOperation =
       variables: AccessRequestReviewersVariables | reactQuery.SkipToken;
     }
   | {
+      path: '/api/app-requests';
+      operationId: 'appRequests';
+      variables: AppRequestsVariables | reactQuery.SkipToken;
+    }
+  | {
+      path: '/api/app-requests/{appRequestId}';
+      operationId: 'appRequestById';
+      variables: AppRequestByIdVariables | reactQuery.SkipToken;
+    }
+  | {
+      path: '/api/app-requests/{appRequestId}/reviewers';
+      operationId: 'appRequestReviewers';
+      variables: AppRequestReviewersVariables | reactQuery.SkipToken;
+    }
+  | {
       path: '/api/apps';
       operationId: 'apps';
       variables: AppsVariables | reactQuery.SkipToken;
@@ -3987,6 +5010,21 @@ export type QueryOperation =
       path: '/api/constraints/effective';
       operationId: 'effectiveConstraints';
       variables: EffectiveConstraintsVariables | reactQuery.SkipToken;
+    }
+  | {
+      path: '/api/deletion-requests';
+      operationId: 'deletionRequests';
+      variables: DeletionRequestsVariables | reactQuery.SkipToken;
+    }
+  | {
+      path: '/api/deletion-requests/{deletionRequestId}';
+      operationId: 'deletionRequestById';
+      variables: DeletionRequestByIdVariables | reactQuery.SkipToken;
+    }
+  | {
+      path: '/api/deletion-requests/{deletionRequestId}/reviewers';
+      operationId: 'deletionRequestReviewers';
+      variables: DeletionRequestReviewersVariables | reactQuery.SkipToken;
     }
   | {
       path: '/api/group-requests';
@@ -4087,6 +5125,16 @@ export type QueryOperation =
       path: '/api/roles/{roleId}/members';
       operationId: 'roleMembersById';
       variables: RoleMembersByIdVariables | reactQuery.SkipToken;
+    }
+  | {
+      path: '/api/service-principals';
+      operationId: 'servicePrincipals';
+      variables: ServicePrincipalsVariables | reactQuery.SkipToken;
+    }
+  | {
+      path: '/api/service-principals/{servicePrincipalId}';
+      operationId: 'servicePrincipalById';
+      variables: ServicePrincipalByIdVariables | reactQuery.SkipToken;
     }
   | {
       path: '/api/tags';

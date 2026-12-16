@@ -1,9 +1,8 @@
 import logging
-from contextlib import AbstractAsyncContextManager
 
 import pluggy
 
-from api.plugins._async_dispatch import verify_async_impls
+from api.plugins._async_dispatch import verify_async_impls, verify_known_hooks
 
 metrics_reporter_plugin_name = "access_metrics_reporter"
 hookspec = pluggy.HookspecMarker(metrics_reporter_plugin_name)
@@ -11,41 +10,35 @@ hookimpl = pluggy.HookimplMarker(metrics_reporter_plugin_name)
 
 _cached_metrics_reporter_hook: pluggy.HookRelay | None = None
 
-# Awaited metric hooks — must be `async def`. `batch_metrics` is
-# excluded: it returns an async context manager (used via `async with`), not a
-# coroutine, so it would fail the coroutine-function check.
-_ASYNC_HOOKS = ("record_counter", "record_gauge", "record_histogram", "record_summary", "set_global_tags", "flush")
+# Awaited metric hooks: implementations must be `async def`.
+_ASYNC_HOOKS = ("record_counter", "record_histogram")
 
 logger = logging.getLogger(__name__)
 
 
 class MetricsReporterPluginSpec:
+    """Metrics reporter hook specifications.
+
+    Access emits counters and histograms only. Each hook fires once per data point,
+    after the work it measures has finished, so an implementation that does network
+    I/O should batch or buffer on its own side rather than block the caller.
+    """
+
     @hookspec
     async def record_counter(
         self,
         metric_name: str,
         value: float,
         tags: dict[str, str] | None,
-        monotonic: bool = True,
     ) -> None:
         """
-        Record a counter metric value.
+        Add ``value`` to a counter.
 
         Args:
             metric_name: The metric name
             value: The value to add
-            tags: Tags for the metric (pass {} or None for no tags)
-            monotonic: If True, counter only increases. If False, can decrease.
+            tags: Tags for the metric, or None for no tags
         """
-
-    @hookspec
-    async def record_gauge(
-        self,
-        metric_name: str,
-        value: float,
-        tags: dict[str, str] | None,
-    ) -> None:
-        """Record a gauge metric value (snapshot/current value)."""
 
     @hookspec
     async def record_histogram(
@@ -53,58 +46,15 @@ class MetricsReporterPluginSpec:
         metric_name: str,
         value: float,
         tags: dict[str, str] | None,
-        buckets: list[float] | None = None,
     ) -> None:
         """
-        Record a value in a histogram/distribution.
+        Record a value in a histogram or distribution.
 
         Args:
             metric_name: The metric name
             value: The value to record
-            tags: Tags (pass {} or None for no tags)
-            buckets: Optional bucket boundaries for the histogram
+            tags: Tags for the metric, or None for no tags
         """
-
-    @hookspec
-    async def record_summary(
-        self,
-        metric_name: str,
-        value: float,
-        tags: dict[str, str] | None,
-    ) -> None:
-        """
-        Record a value for summary statistics (percentiles, min, max, etc).
-        This is similar to histogram but may be implemented differently by backends.
-        """
-
-    @hookspec
-    def batch_metrics(self) -> AbstractAsyncContextManager[None]:
-        """
-        Async context manager for batching multiple metric operations.
-
-        Returns an async context manager that batches metric operations for
-        efficiency. Particularly useful for HTTP-based backends to reduce network
-        calls.
-
-        Example:
-            async with metrics.batch_metrics():
-                await metrics.record_counter("requests", 1, tags={"method": "GET"})
-                await metrics.record_gauge("queue_size", 42, tags=None)
-                await metrics.record_histogram("response_time", 0.123, tags={"route": "/api"})
-            # All metrics sent in one batch here
-        """
-        return NotImplemented
-
-    @hookspec
-    async def set_global_tags(
-        self,
-        tags: dict[str, str],
-    ) -> None:
-        """Set global tags to be included with all metrics."""
-
-    @hookspec
-    async def flush(self) -> None:
-        """Force flush any buffered metrics to the backend."""
 
 
 def get_metrics_reporter_hook() -> pluggy.HookRelay:
@@ -118,6 +68,7 @@ def get_metrics_reporter_hook() -> pluggy.HookRelay:
 
     count = pm.load_setuptools_entrypoints(metrics_reporter_plugin_name)
     logger.debug("Count of loaded metrics reporter plugins: %s", count)
+    verify_known_hooks(pm)
     verify_async_impls(pm, _ASYNC_HOOKS)
     _cached_metrics_reporter_hook = pm.hook
 

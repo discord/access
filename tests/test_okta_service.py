@@ -12,6 +12,7 @@ from okta.models.group_push_mapping import GroupPushMapping
 from okta.models.group_rule import GroupRule as OktaGroupRuleType
 from okta.models.user_schema import UserSchema as OktaUserSchemaType
 
+from api.config import settings
 from api.services.okta_service import (
     OKTA_TRANSIENT_RETRIES,
     OktaResourceNotFoundError,
@@ -51,43 +52,40 @@ def _okta_group(allow_access_management: Any = "unset") -> OktaGroupType:
     return group
 
 
-def test_is_managed_group_with_allow_access_management_false() -> None:
+def test_is_managed_group_with_allow_access_management_false(monkeypatch: pytest.MonkeyPatch) -> None:
     """Test that is_managed_group returns False when allow_access_management is False."""
-    with patch("api.config.OKTA_GROUP_PROFILE_CUSTOM_ATTR", "allow_access_management"):
-        from api.config import OKTA_GROUP_PROFILE_CUSTOM_ATTR
+    monkeypatch.setattr(settings, "OKTA_GROUP_PROFILE_CUSTOM_ATTR", "allow_access_management")
 
-        group = _okta_group(allow_access_management=False)
-        group_ids_with_group_rules: dict[str, list[OktaGroupRuleType]] = {}  # Empty dictionary for group rules
+    group = _okta_group(allow_access_management=False)
+    group_ids_with_group_rules: dict[str, list[OktaGroupRuleType]] = {}  # Empty dictionary for group rules
 
-        # Call the function and assert the expected result
-        result = is_managed_group(group, group_ids_with_group_rules, OKTA_GROUP_PROFILE_CUSTOM_ATTR)
-        assert result is False
+    # Call the function and assert the expected result
+    result = is_managed_group(group, group_ids_with_group_rules)
+    assert result is False
 
 
-def test_is_managed_group_with_allow_access_management_true() -> None:
+def test_is_managed_group_with_allow_access_management_true(monkeypatch: pytest.MonkeyPatch) -> None:
     """Test that is_managed_group returns True when allow_access_management is True."""
-    with patch("api.config.OKTA_GROUP_PROFILE_CUSTOM_ATTR", "allow_access_management"):
-        from api.config import OKTA_GROUP_PROFILE_CUSTOM_ATTR
+    monkeypatch.setattr(settings, "OKTA_GROUP_PROFILE_CUSTOM_ATTR", "allow_access_management")
 
-        group = _okta_group(allow_access_management=True)
-        group_ids_with_group_rules: dict[str, list[OktaGroupRuleType]] = {}  # Empty dictionary for group rules
+    group = _okta_group(allow_access_management=True)
+    group_ids_with_group_rules: dict[str, list[OktaGroupRuleType]] = {}  # Empty dictionary for group rules
 
-        # Call the function and assert the expected result
-        result = is_managed_group(group, group_ids_with_group_rules, OKTA_GROUP_PROFILE_CUSTOM_ATTR)
-        assert result is True
+    # Call the function and assert the expected result
+    result = is_managed_group(group, group_ids_with_group_rules)
+    assert result is True
 
 
-def test_is_managed_group_with_allow_access_management_undefined() -> None:
+def test_is_managed_group_with_allow_access_management_undefined(monkeypatch: pytest.MonkeyPatch) -> None:
     """Test that is_managed_group returns True when the custom attribute is undefined."""
-    with patch("api.config.OKTA_GROUP_PROFILE_CUSTOM_ATTR", None):
-        from api.config import OKTA_GROUP_PROFILE_CUSTOM_ATTR
+    monkeypatch.setattr(settings, "OKTA_GROUP_PROFILE_CUSTOM_ATTR", None)
 
-        group = _okta_group(allow_access_management=False)
-        group_ids_with_group_rules: dict[str, list[OktaGroupRuleType]] = {}  # Empty dictionary for group rules
+    group = _okta_group(allow_access_management=False)
+    group_ids_with_group_rules: dict[str, list[OktaGroupRuleType]] = {}  # Empty dictionary for group rules
 
-        # Call the function and assert the expected result
-        result = is_managed_group(group, group_ids_with_group_rules, OKTA_GROUP_PROFILE_CUSTOM_ATTR)
-        assert result is True
+    # Call the function and assert the expected result
+    result = is_managed_group(group, group_ids_with_group_rules)
+    assert result is True
 
 
 async def test_update_group_preserves_custom_attributes() -> None:

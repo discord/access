@@ -87,7 +87,6 @@ class Settings(BaseSettings):
 
     # Database
     SQLALCHEMY_DATABASE_URI: str | None = Field(default_factory=lambda: os.getenv("DATABASE_URI"))
-    SQLALCHEMY_TRACK_MODIFICATIONS: bool = False
     SQLALCHEMY_ECHO: bool = False
 
     # CloudSQL
@@ -179,14 +178,6 @@ class Settings(BaseSettings):
     SECRET_KEY: str | None = Field(default_factory=_read_secret_key)
 
     # App metadata
-    # APP_CREATOR_ID accepts a comma-separated list of identifiers permitted
-    # to create new apps via POST /api/apps (in addition to Access admins). A
-    # single value (no commas) keeps the original single-creator behavior.
-    APP_CREATOR_ID: str | None = None
-    # APP_GROUP_DELETER_ID accepts a comma-separated list of identifiers
-    # permitted to delete managed AppGroups (in addition to the existing
-    # group-owner / app-owner / access-admin paths).
-    APP_GROUP_DELETER_ID: str | None = None
     APP_VERSION: str = "Not Defined"
     APP_NAME: str = "Access"
 
@@ -262,18 +253,6 @@ class Settings(BaseSettings):
     @property
     def trusted_hosts(self) -> list[str]:
         return [h.strip() for h in self.ALLOWED_HOSTS.split(",") if h.strip()]
-
-    @property
-    def app_creator_ids(self) -> list[str]:
-        if self.APP_CREATOR_ID is None:
-            return []
-        return [s.strip() for s in self.APP_CREATOR_ID.split(",") if s.strip()]
-
-    @property
-    def app_group_deleter_ids(self) -> list[str]:
-        if self.APP_GROUP_DELETER_ID is None:
-            return []
-        return [s.strip() for s in self.APP_GROUP_DELETER_ID.split(",") if s.strip()]
 
     @property
     def max_access_request_age_seconds(self) -> int | None:
@@ -374,41 +353,3 @@ def assert_env_explicitly_set() -> None:
 
 
 settings = _build_settings()
-
-
-# --- Backwards-compatible module-level constants -------------------------
-# Some legacy callers (services, alembic env) import individual config values
-# directly from `api.config`. Re-export them as module attributes that mirror
-# the `settings` singleton's fields. These are read-only snapshots — tests
-# that mutate `settings.X = Y` will not see the change reflected here.
-ENV = settings.ENV
-DEBUG = settings.DEBUG
-TESTING = settings.TESTING
-CLIENT_ORIGIN_URL = settings.CLIENT_ORIGIN_URL
-OKTA_DOMAIN = settings.OKTA_DOMAIN
-OKTA_API_TOKEN = settings.OKTA_API_TOKEN
-OKTA_USE_GROUP_OWNERS_API = settings.OKTA_USE_GROUP_OWNERS_API
-CURRENT_OKTA_USER_EMAIL = settings.CURRENT_OKTA_USER_EMAIL
-OKTA_GROUP_PROFILE_CUSTOM_ATTR = settings.OKTA_GROUP_PROFILE_CUSTOM_ATTR
-SQLALCHEMY_DATABASE_URI = settings.SQLALCHEMY_DATABASE_URI
-SQLALCHEMY_TRACK_MODIFICATIONS = settings.SQLALCHEMY_TRACK_MODIFICATIONS
-SQLALCHEMY_ECHO = settings.SQLALCHEMY_ECHO
-CLOUDSQL_CONNECTION_NAME = settings.CLOUDSQL_CONNECTION_NAME
-DATABASE_USER = settings.DATABASE_USER
-DATABASE_PASSWORD = settings.DATABASE_PASSWORD
-DATABASE_NAME = settings.DATABASE_NAME
-DATABASE_USES_PUBLIC_IP = settings.DATABASE_USES_PUBLIC_IP
-USER_DISPLAY_CUSTOM_ATTRIBUTES = settings.USER_DISPLAY_CUSTOM_ATTRIBUTES
-USER_SEARCH_CUSTOM_ATTRIBUTES = settings.USER_SEARCH_CUSTOM_ATTRIBUTES or ",".join(settings.user_search_attrs)
-CLOUDFLARE_APPLICATION_AUDIENCE = settings.CLOUDFLARE_APPLICATION_AUDIENCE
-CLOUDFLARE_TEAM_DOMAIN = settings.CLOUDFLARE_TEAM_DOMAIN
-SECRET_KEY = settings.SECRET_KEY
-APP_CREATOR_ID = settings.APP_CREATOR_ID
-APP_VERSION = settings.APP_VERSION
-APP_NAME = settings.APP_NAME
-FASTAPI_SENTRY_DSN = settings.FASTAPI_SENTRY_DSN
-REACT_SENTRY_DSN = settings.REACT_SENTRY_DSN
-REQUIRE_DESCRIPTIONS = settings.REQUIRE_DESCRIPTIONS
-REQUIRE_REQUEST_REASONS = settings.REQUIRE_REQUEST_REASONS
-ENABLE_MCP = settings.ENABLE_MCP
-MCP_FALLBACK_SCOPES = settings.MCP_FALLBACK_SCOPES

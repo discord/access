@@ -11,14 +11,19 @@ from api.extensions import db
 from api.models import (
     AccessRequest,
     AccessRequestStatus,
+    AppRequest,
+    DeletionRequest,
     GroupRequest,
     OktaGroup,
     OktaUser,
     OktaUserGroupMember,
     RoleRequest,
 )
+from api.operations._deletion_requests import pending_deletion_requests
 from api.operations._fan_out import defer_or_drain_fan_out
 from api.operations.reject_access_request import RejectAccessRequest
+from api.operations.reject_app_request import RejectAppRequest
+from api.operations.reject_deletion_request import RejectDeletionRequest
 from api.operations.reject_group_request import RejectGroupRequest
 from api.operations.reject_role_request import RejectRoleRequest
 from api.schemas import AuditLogSchema, EventType
@@ -184,6 +189,28 @@ class DeleteUser:
         for obsolete_group_request in obsolete_group_requests:
             await RejectGroupRequest(
                 group_request=obsolete_group_request,
+                rejection_reason="Closed because the requestor was deleted",
+                current_user_id=current_user_id,
+            ).execute()
+
+        obsolete_app_requests = (
+            await db.session.scalars(
+                select(AppRequest)
+                .where(AppRequest.requester_user_id == user.id)
+                .where(AppRequest.status == AccessRequestStatus.PENDING)
+                .where(AppRequest.resolved_at.is_(None))
+            )
+        ).all()
+        for obsolete_app_request in obsolete_app_requests:
+            await RejectAppRequest(
+                app_request=obsolete_app_request,
+                rejection_reason="Closed because the requestor was deleted",
+                current_user_id=current_user_id,
+            ).execute()
+
+        for obsolete_deletion_request in await pending_deletion_requests(DeletionRequest.is_requested_by(user.id)):
+            await RejectDeletionRequest(
+                deletion_request=obsolete_deletion_request,
                 rejection_reason="Closed because the requestor was deleted",
                 current_user_id=current_user_id,
             ).execute()

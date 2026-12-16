@@ -120,3 +120,27 @@ updates:
       interval: "weekly"
     cooldown:
       default-days: 7
+    ignore:
+      # The runtime Python version moves with .python-version, requires-python and
+      # the CI matrix, all at once, so the base image tag is bumped by hand with
+      # them. The docker-build workflow fails if the image and .python-version
+      # disagree.
+      - dependency-name: "python"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+  # The AI review gate's agent image: its base image and pinned agent CLIs.
+  - package-ecosystem: "docker"
+    directory: "/.github/ai-review/agent"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+  - package-ecosystem: "npm"
+    directory: "/.github/ai-review/agent"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    groups:
+      ai-review-agents:
+        patterns:
+          - "*"

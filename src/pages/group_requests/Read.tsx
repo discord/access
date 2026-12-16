@@ -1,38 +1,19 @@
 import React from 'react';
-import {Link as RouterLink, useNavigate, useParams} from 'react-router-dom';
+import {useNavigate, useParams} from 'react-router-dom';
 
-import ApprovedIcon from '@mui/icons-material/CheckCircleOutlineOutlined';
 import GroupRequestIcon from '@mui/icons-material/GroupAdd';
-import PendingIcon from '@mui/icons-material/HelpOutlineOutlined';
-import RejectedIcon from '@mui/icons-material/HighlightOff';
-import Timeline from '@mui/lab/Timeline';
-import TimelineConnector from '@mui/lab/TimelineConnector';
-import TimelineContent from '@mui/lab/TimelineContent';
-import TimelineDot from '@mui/lab/TimelineDot';
-import TimelineItem from '@mui/lab/TimelineItem';
-import TimelineOppositeContent, {timelineOppositeContentClasses} from '@mui/lab/TimelineOppositeContent';
-import TimelineSeparator from '@mui/lab/TimelineSeparator';
 import Alert from '@mui/material/Alert';
-import Avatar from '@mui/material/Avatar';
 import Box from '@mui/material/Box';
-import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
-import CircularProgress from '@mui/material/CircularProgress';
 import Container from '@mui/material/Container';
 import Divider from '@mui/material/Divider';
 import FormControl from '@mui/material/FormControl';
 import Grid from '@mui/material/Grid';
-import Link from '@mui/material/Link';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
-import {AutocompleteElement, FormContainer, SelectElement, TextFieldElement, useFormContext} from 'react-hook-form-mui';
+import {AutocompleteElement, FormContainer, SelectElement, TextFieldElement} from 'react-hook-form-mui';
 import {DatePickerElement} from 'react-hook-form-mui/date-pickers';
-import InputLabel from '@mui/material/InputLabel';
-import MenuItem from '@mui/material/MenuItem';
-import Select from '@mui/material/Select';
-import {Controller, useWatch} from 'react-hook-form';
-import {useQueries} from '@tanstack/react-query';
 
 import dayjs, {Dayjs} from 'dayjs';
 import IsSameOrBefore from 'dayjs/plugin/isSameOrBefore';
@@ -41,19 +22,25 @@ import RelativeTime from 'dayjs/plugin/relativeTime';
 import {
   GroupRequestByIdPutError,
   useAppById,
-  tagByIdQuery,
   useApps,
   useGroupRequestById,
   useGroupRequestReviewers,
   useTags,
   useGroupRequestByIdPut,
 } from '../../api/apiComponents';
-import {AppDetail, GroupRequestDetail, ResolveGroupRequestBody, TagDetail, TagListItem} from '../../api/apiSchemas';
+import {
+  AppDetail,
+  GroupRequestDetail,
+  OktaUserSummary,
+  ResolveGroupRequestBody,
+  TagListItem,
+} from '../../api/apiSchemas';
 import {useCurrentUser} from '../../authentication';
 import {isAccessAdmin, isAppOwnerGroupOwner} from '../../authorization';
-import {displayUserName} from '../../helpers';
+import {requestErrorMessage, pluginDataEntry} from '../../helpers';
 import {timeLimitLabel, useConstraintsForTags} from '../../constraints';
 import ConstraintsUnavailableAlert from '../../components/ConstraintsUnavailableAlert';
+import DepartedPrincipalsWarning, {departedIds, departedLabel} from '../../components/DepartedPrincipalsWarning';
 
 import AppGroupLifecyclePluginConfigurationForm from '../../components/AppGroupLifecyclePluginConfigurationForm';
 import Loading from '../../components/Loading';
@@ -62,8 +49,19 @@ import accessConfig from '../../config/accessConfig';
 import {pluginIdForApp, extractRequestedPluginData} from './pluginConfig';
 import PluginConfigDisplay from './PluginConfigDisplay';
 import TagsField, {inheritedAppTags} from './TagsField';
+import {AccessEndingField} from '../../components/AccessDuration';
+import {useTagsByIds} from '../../useTagsByIds';
+import {PrincipalChips, PrincipalsField, RoleOption, pickByIds, sameIds} from '../../components/Principals';
+import PrincipalLink, {principalName} from '../../components/PrincipalLink';
+import ServicePrincipalOwners from '../../components/ServicePrincipalOwners';
 import ChangeTitle from '../../tab-title';
 import NotFound from '../NotFound';
+import RequestHeader from '../../components/requests/RequestHeader';
+import RequestTimeline from '../../components/requests/RequestTimeline';
+import RequestResolution, {RequestReason} from '../../components/requests/RequestResolution';
+import {ReasonField, ResolveButtons} from '../../components/requests/ResolveRequestForm';
+import {InlineLink} from '../../components/requests/RequestLinks';
+import {requestedDuration, requestedUntilId} from '../../components/requests/until';
 
 dayjs.extend(RelativeTime);
 dayjs.extend(IsSameOrBefore);
@@ -77,118 +75,10 @@ const GROUP_TYPE_ID_TO_LABELS: Record<string, string> = {
 const GROUP_TYPE_OPTIONS = Object.entries(GROUP_TYPE_ID_TO_LABELS).map(([id, label]) => ({id, label}));
 
 const UNTIL_ID_TO_LABELS: Record<string, string> = accessConfig.ACCESS_TIME_LABELS;
-const UNTIL_OPTIONS = Object.entries(UNTIL_ID_TO_LABELS).map(([id, label]) => ({id, label}));
-const UNTIL_JUST_NUMERIC_ID_TO_LABELS: Record<string, string> = Object.fromEntries(
-  Object.entries(UNTIL_ID_TO_LABELS).filter(([key]) => !isNaN(Number(key))),
-);
 
 const APP_GROUP_PREFIX = 'App-';
 const APP_NAME_APP_GROUP_SEPARATOR = '-';
 const ROLE_GROUP_PREFIX = 'Role-';
-
-interface OwnershipEndingFieldProps {
-  ownershipTimeLimit: number | null;
-  constraintsBlocked: boolean;
-  setOwnershipUntil: (v: string | null) => void;
-}
-
-function OwnershipEndingField({ownershipTimeLimit, constraintsBlocked, setOwnershipUntil}: OwnershipEndingFieldProps) {
-  const {control, setValue} = useFormContext();
-
-  const [availableUntilOptions, defaultUntilId] = React.useMemo<[Array<{id: string; label: string}>, string]>(() => {
-    // While the tag-mode answer is in flight the limit reads as null. Holding
-    // the narrower list rather than re-offering the full one keeps a duration
-    // the chosen tags forbid from being briefly clickable.
-    if (ownershipTimeLimit == null) {
-      return constraintsBlocked
-        ? [[], accessConfig.DEFAULT_ACCESS_TIME]
-        : [UNTIL_OPTIONS, accessConfig.DEFAULT_ACCESS_TIME];
-    }
-    const [lastId, filtered] = filterUntilLabels(ownershipTimeLimit);
-    return [filtered, lastId];
-  }, [ownershipTimeLimit, constraintsBlocked]);
-
-  const selectedUntil = useWatch({control, name: 'resolved_ownership_ending_at'});
-
-  React.useEffect(() => {
-    if (ownershipTimeLimit == null) return;
-    // A limit drops Indefinite and every duration over it from the list. The
-    // field is seeded from the request, so it can be holding one of them: a
-    // Select whose value has no option renders blank, and submits as it stands
-    // for `ApproveGroupRequest` to shorten. Move it to the longest duration
-    // still offered instead.
-    if (!availableUntilOptions.some((option) => option.id === selectedUntil)) {
-      setOwnershipUntil(defaultUntilId ?? null);
-      setValue('resolved_ownership_ending_at', defaultUntilId ?? '');
-    }
-  }, [ownershipTimeLimit, selectedUntil, availableUntilOptions, defaultUntilId, setValue, setOwnershipUntil]);
-
-  return (
-    <FormControl margin="normal" fullWidth>
-      <InputLabel id="ownership-ending-at-label">Ownership Ending At</InputLabel>
-      <Controller
-        name="resolved_ownership_ending_at"
-        control={control}
-        render={({field}) => (
-          <Select
-            {...field}
-            labelId="ownership-ending-at-label"
-            label="Ownership Ending At"
-            onChange={(e) => {
-              field.onChange(e);
-              setOwnershipUntil(e.target.value as string);
-            }}>
-            {availableUntilOptions.map(({id, label}) => (
-              <MenuItem key={id} value={id}>
-                {label}
-              </MenuItem>
-            ))}
-          </Select>
-        )}
-      />
-    </FormControl>
-  );
-}
-
-// Every tag named in `ids`, each fetched by its own id.
-//
-// Not by filtering a page of the tag list: a request can name a tag that no
-// single page of that list contains, and a partial match would drop it from
-// the approval -- and from the constraints answered for -- without saying so.
-function useTagsByIds(ids: string[]): {tags: TagListItem[]; settled: boolean} {
-  const results = useQueries({queries: ids.map((id) => tagByIdQuery({pathParams: {tagId: id}}))});
-  const signature = results.map((result) => `${result.status}:${result.dataUpdatedAt}`).join('|');
-  return React.useMemo(
-    () => ({
-      // A tag that no longer exists answers with an error rather than data. It
-      // cannot be applied either way, so it is left out of the list while
-      // still counting as settled.
-      tags: results.map((result) => result.data).filter((tag): tag is TagDetail => tag != null),
-      settled: results.every((result) => result.data !== undefined || result.error != null),
-    }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [signature],
-  );
-}
-
-function filterUntilLabels(timeLimit: number): [string, Array<{id: string; label: string}>] {
-  const filteredUntil = Object.keys(UNTIL_JUST_NUMERIC_ID_TO_LABELS)
-    .filter((key) => Number(key) <= timeLimit)
-    .reduce(
-      (obj, key) => {
-        obj[key] = UNTIL_JUST_NUMERIC_ID_TO_LABELS[key];
-        return obj;
-      },
-      {} as Record<string, string>,
-    );
-
-  const filteredLabels = Object.entries(Object.assign({}, filteredUntil, {custom: 'Custom'})).map(([id, label]) => ({
-    id,
-    label,
-  }));
-
-  return [Object.keys(filteredUntil).at(-1)!, filteredLabels];
-}
 
 interface ResolveRequestForm {
   resolved_group_name: string;
@@ -197,7 +87,10 @@ interface ResolveRequestForm {
   resolved_app?: AppDetail;
   resolved_ownership_ending_at?: string;
   resolved_ownership_ending_at_custom?: string;
+  resolved_membership_ending_at?: string;
+  resolved_membership_ending_at_custom?: string;
   reason?: string;
+  access_reason?: string;
 }
 
 export default function ReadGroupRequest() {
@@ -219,6 +112,20 @@ export default function ReadGroupRequest() {
   const [resolvedAppId, setResolvedAppId] = React.useState<string | null>(null);
   const [tagSearchInput, setTagSearchInput] = React.useState('');
   const [ownershipUntil, setOwnershipUntil] = React.useState<string | null>(null);
+  const [membershipUntil, setMembershipUntil] = React.useState<string | null>(null);
+  const [ownerUsers, setOwnerUsers] = React.useState<OktaUserSummary[]>([]);
+  const [ownerRoles, setOwnerRoles] = React.useState<RoleOption[]>([]);
+  const [memberUsers, setMemberUsers] = React.useState<OktaUserSummary[]>([]);
+  const [memberRoles, setMemberRoles] = React.useState<RoleOption[]>([]);
+  // The pickers are seeded from the named principals, which omit any since deleted, so
+  // only a picker the approver touched says anything about what to grant.
+  const [principalsTouched, setPrincipalsTouched] = React.useState({owners: false, members: false});
+  const touch =
+    <T,>(picker: keyof typeof principalsTouched, set: (value: T) => void) =>
+    (value: T) => {
+      set(value);
+      setPrincipalsTouched((touched) => ({...touched, [picker]: true}));
+    };
 
   const {data, isError, isLoading} = useGroupRequestById({
     pathParams: {groupRequestId: id ?? ''},
@@ -226,7 +133,7 @@ export default function ReadGroupRequest() {
 
   const groupRequest = React.useMemo(() => data ?? ({} as GroupRequestDetail), [data]);
 
-  const ownRequest = groupRequest.requester?.id == currentUser.id;
+  const ownRequest = groupRequest.requester != null && groupRequest.requester.id == currentUser.id;
 
   const requestedGroupType = groupRequest.requested_group_type ?? 'okta_group';
   const requestedAppId = groupRequest.requested_app_id ?? null;
@@ -240,10 +147,15 @@ export default function ReadGroupRequest() {
     if (!typesSeeded && data?.requested_group_type) {
       setGroupType(data.requested_group_type);
       if (data.requested_ownership_ending_at) {
-        const delta =
-          Math.round(dayjs(data.requested_ownership_ending_at).diff(dayjs(data.created_at), 'second') / 100) * 100;
-        setOwnershipUntil(delta in UNTIL_ID_TO_LABELS ? delta.toString() : 'custom');
+        setOwnershipUntil(requestedUntilId(UNTIL_ID_TO_LABELS, data.created_at, data.requested_ownership_ending_at));
       }
+      if (data.requested_membership_ending_at) {
+        setMembershipUntil(requestedUntilId(UNTIL_ID_TO_LABELS, data.created_at, data.requested_membership_ending_at));
+      }
+      setOwnerUsers(pickByIds(data.requested_grants?.owner_user_ids, data.named_users));
+      setOwnerRoles(pickByIds(data.requested_grants?.owner_role_ids, data.named_roles));
+      setMemberUsers(pickByIds(data.requested_grants?.member_user_ids, data.named_users));
+      setMemberRoles(pickByIds(data.requested_grants?.member_role_ids, data.named_roles));
       setTypesSeeded(true);
     }
   }, [data, typesSeeded]);
@@ -299,6 +211,23 @@ export default function ReadGroupRequest() {
     ...(inheritedTags?.tags ?? []).map((tag) => tag.id),
   ]);
   const ownershipTimeLimit = tagConstraints.timeLimit(true);
+  const membershipTimeLimit = tagConstraints.timeLimit(false);
+
+  const namesMembers = memberUsers.length > 0 || memberRoles.length > 0;
+  const rolesBlocked = groupType === 'role_group' && (ownerRoles.length > 0 || memberRoles.length > 0);
+
+  const departed = {
+    ownerUsers: departedIds(groupRequest.requested_grants?.owner_user_ids, groupRequest.named_users).length,
+    ownerRoles: departedIds(groupRequest.requested_grants?.owner_role_ids, groupRequest.named_roles).length,
+    memberUsers: departedIds(groupRequest.requested_grants?.member_user_ids, groupRequest.named_users).length,
+    memberRoles: departedIds(groupRequest.requested_grants?.member_role_ids, groupRequest.named_roles).length,
+  };
+  const departedPlaces = [
+    {where: 'Owners', count: principalsTouched.owners ? 0 : departed.ownerUsers + departed.ownerRoles},
+    {where: 'Members', count: principalsTouched.members ? 0 : departed.memberUsers + departed.memberRoles},
+  ];
+  const departedBlocked = departedPlaces.some((place) => place.count > 0);
+  const ownersCleared = principalsTouched.owners && ownerUsers.length + ownerRoles.length === 0;
 
   const isAppOwner = React.useMemo<boolean>(() => {
     if (admin || ownRequest || requestedGroupType !== 'app_group' || !requestedAppId) {
@@ -374,9 +303,9 @@ export default function ReadGroupRequest() {
   const complete = (completedRequest: GroupRequestDetail | undefined, error: GroupRequestByIdPutError | null) => {
     setSubmitting(false);
     if (error != null) {
-      setRequestError(error.payload.toString());
+      setRequestError(requestErrorMessage(error));
     } else {
-      navigate(0);
+      void navigate(0);
     }
   };
 
@@ -400,22 +329,73 @@ export default function ReadGroupRequest() {
 
     type ApprovedField =
       | {kind: 'text'; label: string; value: string; changed: boolean; from?: string}
-      | {kind: 'tags'; label: string; resolvedTags: TagListItem[]; changed: boolean; requestedTagNames: string[]};
+      | {kind: 'tags'; label: string; resolvedTags: TagListItem[]; changed: boolean; requestedTagNames: string[]}
+      | {
+          kind: 'principals';
+          label: string;
+          users: OktaUserSummary[];
+          roles: RoleOption[];
+          changed: boolean;
+          fromUsers: OktaUserSummary[];
+          fromRoles: RoleOption[];
+        };
+
+    // Compared as durations, since the resolved end date counts from approval.
+    const endingChanged = (requested: string | null, resolved: string | null) => {
+      if (!resolved && !requested) {
+        return false;
+      } else if (!resolved || !requested) {
+        return true;
+      }
+      return (
+        requestedDuration(groupRequest.created_at, requested) !== requestedDuration(groupRequest.resolved_at, resolved)
+      );
+    };
+    const endingLabel = (endingAt: string | null) =>
+      endingAt ? dayjs(endingAt).startOf('second').fromNow() : 'Indefinite';
 
     const resolvedOwnership = groupRequest.resolved_ownership_ending_at || null;
     const requestedOwnership = groupRequest.requested_ownership_ending_at || null;
-    let ownershipChanged: boolean;
-    if (!resolvedOwnership && !requestedOwnership) {
-      ownershipChanged = false;
-    } else if (!resolvedOwnership || !requestedOwnership) {
-      ownershipChanged = true;
-    } else {
-      const requestedDelta =
-        Math.round(dayjs(requestedOwnership).diff(dayjs(groupRequest.created_at), 'second') / 100) * 100;
-      const resolvedDelta =
-        Math.round(dayjs(resolvedOwnership).diff(dayjs(groupRequest.resolved_at), 'second') / 100) * 100;
-      ownershipChanged = requestedDelta !== resolvedDelta;
-    }
+    const ownershipChanged = endingChanged(requestedOwnership, resolvedOwnership);
+    const resolvedMembership = groupRequest.resolved_membership_ending_at || null;
+    const requestedMembership = groupRequest.requested_membership_ending_at || null;
+
+    const principalsField = (
+      label: string,
+      requestedUserIds: string[] | undefined,
+      requestedRoleIds: string[] | undefined,
+      resolvedUserIds: string[] | undefined,
+      resolvedRoleIds: string[] | undefined,
+    ): ApprovedField => ({
+      kind: 'principals',
+      label,
+      users: pickByIds(resolvedUserIds, groupRequest.named_users),
+      roles: pickByIds(resolvedRoleIds, groupRequest.named_roles),
+      changed:
+        !sameIds(requestedUserIds ?? [], resolvedUserIds ?? []) ||
+        !sameIds(requestedRoleIds ?? [], resolvedRoleIds ?? []),
+      fromUsers: pickByIds(requestedUserIds, groupRequest.named_users),
+      fromRoles: pickByIds(requestedRoleIds, groupRequest.named_roles),
+    });
+    const ownersField = principalsField(
+      'Owners',
+      groupRequest.requested_grants?.owner_user_ids,
+      groupRequest.requested_grants?.owner_role_ids,
+      groupRequest.resolved_grants?.owner_user_ids,
+      groupRequest.resolved_grants?.owner_role_ids,
+    );
+    const membersField = principalsField(
+      'Members',
+      groupRequest.requested_grants?.member_user_ids,
+      groupRequest.requested_grants?.member_role_ids,
+      groupRequest.resolved_grants?.member_user_ids,
+      groupRequest.resolved_grants?.member_role_ids,
+    );
+    const anyMembers =
+      (groupRequest.requested_grants?.member_user_ids ?? []).length > 0 ||
+      (groupRequest.requested_grants?.member_role_ids ?? []).length > 0 ||
+      (groupRequest.resolved_grants?.member_user_ids ?? []).length > 0 ||
+      (groupRequest.resolved_grants?.member_role_ids ?? []).length > 0;
 
     const fields: ApprovedField[] = [
       {
@@ -449,14 +429,34 @@ export default function ReadGroupRequest() {
       {
         kind: 'text',
         label: 'Ownership Ending',
-        value: resolvedOwnership
-          ? dayjs(resolvedOwnership).startOf('second').fromNow()
-          : requestedOwnership
-            ? dayjs(requestedOwnership).startOf('second').fromNow()
-            : 'Indefinite',
+        value: endingLabel(resolvedOwnership),
         changed: ownershipChanged,
-        from: requestedOwnership ? dayjs(requestedOwnership).startOf('second').fromNow() : 'Indefinite',
+        from: endingLabel(requestedOwnership),
       },
+      ownersField,
+      ...(anyMembers
+        ? [
+            membersField,
+            {
+              kind: 'text' as const,
+              label: 'Membership Ending',
+              value: endingLabel(resolvedMembership),
+              changed: endingChanged(requestedMembership, resolvedMembership),
+              from: endingLabel(requestedMembership),
+            },
+          ]
+        : []),
+      ...(groupRequest.access_reason || groupRequest.resolved_access_reason
+        ? [
+            {
+              kind: 'text' as const,
+              label: 'Access Justification',
+              value: groupRequest.resolved_access_reason || 'None given',
+              changed: (groupRequest.resolved_access_reason ?? '') !== (groupRequest.access_reason ?? ''),
+              from: groupRequest.access_reason || 'None given',
+            },
+          ]
+        : []),
       {
         kind: 'tags',
         label: 'Tags',
@@ -496,15 +496,20 @@ export default function ReadGroupRequest() {
     resolved_group_description: groupRequest.requested_group_description ?? '',
     resolved_group_type: requestedGroupType,
     resolved_app: requestedAppData ?? undefined,
-    resolved_ownership_ending_at: groupRequest.requested_ownership_ending_at
-      ? (() => {
-          const endingAt = groupRequest.requested_ownership_ending_at;
-          const delta = Math.round(dayjs(endingAt).diff(dayjs(groupRequest.created_at), 'second') / 100) * 100;
-          return delta in UNTIL_ID_TO_LABELS ? delta.toString() : 'custom';
-        })()
-      : 'indefinite',
+    resolved_ownership_ending_at: requestedUntilId(
+      UNTIL_ID_TO_LABELS,
+      groupRequest.created_at,
+      groupRequest.requested_ownership_ending_at || null,
+    ),
     resolved_ownership_ending_at_custom: groupRequest.requested_ownership_ending_at ?? undefined,
+    resolved_membership_ending_at: requestedUntilId(
+      UNTIL_ID_TO_LABELS,
+      groupRequest.created_at,
+      groupRequest.requested_membership_ending_at || null,
+    ),
+    resolved_membership_ending_at_custom: groupRequest.requested_membership_ending_at ?? undefined,
     reason: '',
+    access_reason: groupRequest.access_reason ?? '',
   };
 
   const submit = (responseForm: ResolveRequestForm) => {
@@ -536,8 +541,31 @@ export default function ReadGroupRequest() {
       resolveRequest.resolved_plugin_data = extractRequestedPluginData(responseForm);
     }
 
+    // A changed justification replaces the request's, for grants the approver added or tags that require one.
+    if (canApprove && (responseForm.access_reason ?? '') !== (groupRequest.access_reason ?? '')) {
+      resolveRequest.access_reason = responseForm.access_reason ?? '';
+    }
+
+    // Send grants only when the approver changed them. An untouched picker sends the requested
+    // ids, not its seeded copy filtered to what is still active, so the backend checks them itself.
+    if (canApprove && (principalsTouched.owners || principalsTouched.members)) {
+      const requested = groupRequest.requested_grants;
+      const ids = (selected: {id: string}[]) => selected.map((x) => x.id);
+      resolveRequest.resolved_grants = {
+        owner_user_ids: principalsTouched.owners ? ids(ownerUsers) : (requested?.owner_user_ids ?? []),
+        owner_role_ids: principalsTouched.owners ? ids(ownerRoles) : (requested?.owner_role_ids ?? []),
+        member_user_ids: principalsTouched.members ? ids(memberUsers) : (requested?.member_user_ids ?? []),
+        member_role_ids: principalsTouched.members ? ids(memberRoles) : (requested?.member_role_ids ?? []),
+      };
+    }
+
     switch (responseForm.resolved_ownership_ending_at) {
       case 'indefinite':
+        // Null approves indefinitely; sending nothing would keep a requested end date.
+        if (groupRequest.requested_ownership_ending_at) {
+          resolveRequest.resolved_ownership_ending_at = null;
+        }
+        break;
       case undefined:
         break;
       case 'custom':
@@ -554,13 +582,45 @@ export default function ReadGroupRequest() {
         break;
     }
 
+    if (namesMembers) {
+      switch (responseForm.resolved_membership_ending_at) {
+        case 'indefinite':
+          if (groupRequest.requested_membership_ending_at) {
+            resolveRequest.resolved_membership_ending_at = null;
+          }
+          break;
+        case undefined:
+          break;
+        case 'custom':
+          if (responseForm.resolved_membership_ending_at_custom) {
+            resolveRequest.resolved_membership_ending_at = dayjs(
+              responseForm.resolved_membership_ending_at_custom,
+            ).toISOString();
+          }
+          break;
+        default:
+          resolveRequest.resolved_membership_ending_at = dayjs()
+            .add(parseInt(responseForm.resolved_membership_ending_at, 10), 'seconds')
+            .toISOString();
+          break;
+      }
+    }
+
     putResolveRequest.mutate({
       body: resolveRequest,
       pathParams: {groupRequestId: groupRequest.id},
     });
   };
 
-  const requesterName = displayUserName(groupRequest.requester);
+  const requesterDisplayName = principalName(groupRequest.requester, groupRequest.requester_service_principal);
+  const requestedOwners = {
+    users: pickByIds(groupRequest.requested_grants?.owner_user_ids, groupRequest.named_users),
+    roles: pickByIds(groupRequest.requested_grants?.owner_role_ids, groupRequest.named_roles),
+  };
+  const requestedMembers = {
+    users: pickByIds(groupRequest.requested_grants?.member_user_ids, groupRequest.named_users),
+    roles: pickByIds(groupRequest.requested_grants?.member_role_ids, groupRequest.named_roles),
+  };
   const requestedGroupName = groupRequest.requested_group_name ?? 'Unknown Group';
   const titleGroupName =
     groupRequest.status === 'APPROVED' && groupRequest.resolved_group_name
@@ -569,157 +629,72 @@ export default function ReadGroupRequest() {
 
   return (
     <React.Fragment>
-      <ChangeTitle title={`Group Request: ${requesterName} — ${titleGroupName}`} />
+      <ChangeTitle title={`Group Request: ${requesterDisplayName} — ${titleGroupName}`} />
       <Container maxWidth="lg" sx={{mt: 4, mb: 4}}>
         <Grid container spacing={3}>
-          <Grid
-            size={{
-              xs: 12,
-              md: 5,
-              lg: 3,
-            }}>
-            <Paper
-              sx={{
-                p: 2,
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                justifyContent: 'center',
-                height: 240,
-              }}>
-              <Avatar
-                alt={groupRequest.status}
-                sx={{
-                  bgcolor:
-                    groupRequest.status == 'PENDING'
-                      ? 'primary.main'
-                      : groupRequest.status == 'APPROVED'
-                        ? 'success.main'
-                        : 'error.main',
-                  width: 220,
-                  height: 220,
-                }}
-                variant="rounded">
-                {groupRequest.status == 'PENDING' ? (
-                  <PendingIcon sx={{width: 220, height: 220}} />
-                ) : groupRequest.status == 'APPROVED' ? (
-                  <ApprovedIcon sx={{width: 220, height: 220}} />
-                ) : (
-                  <RejectedIcon sx={{width: 220, height: 220}} />
-                )}
-              </Avatar>
-            </Paper>
-          </Grid>
-          <Grid
-            size={{
-              xs: 12,
-              md: 7,
-              lg: 9,
-            }}>
-            <Paper
-              sx={{
-                p: 2,
-                height: 240,
-                display: 'flex',
-                flexDirection: 'column',
-                justifyContent: 'center',
-              }}>
-              <Grid container>
-                <Grid sx={{textAlign: 'center', wordBreak: 'break-word'}} size={8}>
-                  <Typography variant="h4">
-                    {(groupRequest.requester?.deleted_at ?? null) != null ? (
-                      <Link
-                        to={`/users/${groupRequest.requester?.id ?? ''}`}
-                        sx={{textDecoration: 'line-through', color: 'inherit', fontWeight: 500}}
-                        component={RouterLink}>
-                        {requesterName}
-                      </Link>
-                    ) : (
-                      <Link
-                        to={`/users/${groupRequest.requester?.email.toLowerCase() ?? ''}`}
-                        sx={{textDecoration: 'none', color: 'inherit', fontWeight: 500}}
-                        component={RouterLink}>
-                        {requesterName}
-                      </Link>
-                    )}
+          <RequestHeader
+            status={groupRequest.status}
+            subject={
+              <PrincipalLink
+                user={groupRequest.requester}
+                servicePrincipal={groupRequest.requester_service_principal}
+                fontWeight={500}
+              />
+            }
+            subjectNote={
+              groupRequest.requester_service_principal != null && (
+                <Stack direction="row" sx={{justifyContent: 'center', alignItems: 'center', gap: 1, my: 1}}>
+                  <Typography variant="body2" color="text.secondary">
+                    Owned by
                   </Typography>
-                  <Typography variant="h5">
-                    {groupRequest.status == 'PENDING' ? 'is requesting' : 'requested'} the creation of
-                  </Typography>
-                  <Typography variant="h4" sx={{fontWeight: 500}}>
-                    {groupRequest.status == 'APPROVED' ? (
-                      <Link
-                        to={`/groups/${titleGroupName}`}
-                        sx={{textDecoration: 'none', color: 'inherit', fontWeight: 500}}
-                        component={RouterLink}>
-                        {titleGroupName}
-                      </Link>
-                    ) : (
-                      requestedGroupName
-                    )}
-                  </Typography>
-                </Grid>
-                <Divider orientation="vertical" flexItem sx={{mr: '-1px'}} />
-                <Grid
-                  sx={{display: 'flex', flexDirection: 'column', justifyContent: 'center', textAlign: 'center'}}
-                  size={4}>
-                  <Typography variant="h6">Status</Typography>
-                  <Typography variant="h4">
-                    <b>{groupRequest.status}</b>
-                  </Typography>
-                </Grid>
-              </Grid>
-            </Paper>
-          </Grid>
+                  <ServicePrincipalOwners owners={groupRequest.requester_service_principal.owners} />
+                </Stack>
+              )
+            }
+            action={<>{groupRequest.status == 'PENDING' ? 'is requesting' : 'requested'} the creation of</>}
+            target={
+              groupRequest.status == 'APPROVED' ? (
+                <InlineLink to={`/groups/${titleGroupName}`} sx={{fontWeight: 500}}>
+                  {titleGroupName}
+                </InlineLink>
+              ) : (
+                requestedGroupName
+              )
+            }
+          />
           <Grid size={12}>
-            <Timeline sx={{[`& .${timelineOppositeContentClasses.root}`]: {flex: 0.1}}}>
-              <TimelineItem>
-                <TimelineOppositeContent sx={{m: 'auto 0'}} align="right">
-                  <span title={groupRequest.created_at ?? undefined}>
-                    {dayjs(groupRequest.created_at).startOf('second').fromNow()}
-                  </span>
-                </TimelineOppositeContent>
-                <TimelineSeparator>
-                  <TimelineConnector />
-                  <TimelineDot color="primary">
-                    <GroupRequestIcon />
-                  </TimelineDot>
-                  <TimelineConnector />
-                </TimelineSeparator>
-                <TimelineContent>
+            <RequestTimeline
+              status={groupRequest.status}
+              createdAt={groupRequest.created_at}
+              resolvedAt={groupRequest.resolved_at}
+              icon={<GroupRequestIcon />}
+              request={
+                <>
                   <Paper sx={{p: 2, my: 1}}>
                     <Typography variant="body1">
-                      {(groupRequest.requester?.deleted_at ?? null) != null ? (
-                        <Link
-                          to={`/users/${groupRequest.requester?.id}`}
-                          sx={{textDecoration: 'line-through', color: 'inherit'}}
-                          component={RouterLink}>
-                          <b>{groupRequest.requester?.email.toLowerCase()}</b>
-                        </Link>
-                      ) : (
-                        <Link
-                          to={`/users/${groupRequest.requester?.email.toLowerCase()}`}
-                          sx={{textDecoration: 'none', color: 'inherit'}}
-                          component={RouterLink}>
-                          <b>{groupRequest.requester?.email.toLowerCase()}</b>
-                        </Link>
-                      )}
+                      <b>
+                        <PrincipalLink
+                          user={groupRequest.requester}
+                          servicePrincipal={groupRequest.requester_service_principal}
+                          showEmail
+                        />
+                      </b>
                       {groupRequest.status == 'PENDING' ? ' is requesting ' : ' requested '}
                       {'the creation of group '}
                       {groupRequest.status == 'APPROVED' ? (
-                        <Link
-                          to={`/groups/${requestedGroupName}`}
-                          sx={{textDecoration: 'none', color: 'inherit', fontWeight: 500}}
-                          component={RouterLink}>
+                        <InlineLink to={`/groups/${requestedGroupName}`} sx={{fontWeight: 500}}>
                           <b>{requestedGroupName}</b>
-                        </Link>
+                        </InlineLink>
                       ) : (
                         <b>{requestedGroupName}</b>
                       )}
                     </Typography>
-                    <Typography variant="body2" sx={{pt: 1}}>
-                      <b>Reason:</b> {groupRequest.request_reason ? groupRequest.request_reason : 'No reason given'}
-                    </Typography>
+                    <RequestReason reason={groupRequest.request_reason} sx={{pt: 1}} />
+                    {groupRequest.access_reason ? (
+                      <Typography variant="body2" sx={{pt: 1}}>
+                        <b>Access justification:</b> {groupRequest.access_reason}
+                      </Typography>
+                    ) : null}
                   </Paper>
                   <Paper sx={{p: 2, mt: 1, mb: 0}}>
                     <Typography variant="h6" gutterBottom>
@@ -764,6 +739,57 @@ export default function ReadGroupRequest() {
                           </Typography>
                         </Grid>
                       )}
+                      {requestedMembers.users.length + requestedMembers.roles.length > 0 &&
+                        groupRequest.requested_membership_ending_at && (
+                          <Grid
+                            size={{
+                              xs: 12,
+                              sm: 6,
+                            }}>
+                            <Typography variant="body2">
+                              <b>Membership Ending:</b>{' '}
+                              {dayjs(groupRequest.requested_membership_ending_at).startOf('second').fromNow()}
+                            </Typography>
+                          </Grid>
+                        )}
+                      {requestedOwners.users.length +
+                        requestedOwners.roles.length +
+                        departed.ownerUsers +
+                        departed.ownerRoles >
+                        0 && (
+                        <Grid size={12}>
+                          <Stack direction="row" spacing={1} sx={{flexWrap: 'wrap', alignItems: 'center'}}>
+                            <Typography variant="body2">
+                              <b>Owners:</b>
+                            </Typography>
+                            <PrincipalChips users={requestedOwners.users} roles={requestedOwners.roles} />
+                            {departed.ownerUsers + departed.ownerRoles > 0 && (
+                              <Typography variant="body2" sx={{color: 'text.secondary'}}>
+                                {departedLabel(departed.ownerUsers, departed.ownerRoles)}
+                              </Typography>
+                            )}
+                          </Stack>
+                        </Grid>
+                      )}
+                      {requestedMembers.users.length +
+                        requestedMembers.roles.length +
+                        departed.memberUsers +
+                        departed.memberRoles >
+                        0 && (
+                        <Grid size={12}>
+                          <Stack direction="row" spacing={1} sx={{flexWrap: 'wrap', alignItems: 'center'}}>
+                            <Typography variant="body2">
+                              <b>Members:</b>
+                            </Typography>
+                            <PrincipalChips users={requestedMembers.users} roles={requestedMembers.roles} />
+                            {departed.memberUsers + departed.memberRoles > 0 && (
+                              <Typography variant="body2" sx={{color: 'text.secondary'}}>
+                                {departedLabel(departed.memberUsers, departed.memberRoles)}
+                              </Typography>
+                            )}
+                          </Stack>
+                        </Grid>
+                      )}
                       {requestedTagNames.length > 0 && (
                         <Grid size={12}>
                           <Stack
@@ -787,204 +813,272 @@ export default function ReadGroupRequest() {
                           <PluginConfigDisplay
                             label="Plugin Configuration"
                             pluginId={requestPluginId}
-                            configuration={groupRequest.requested_plugin_data?.[requestPluginId]?.configuration ?? {}}
+                            configuration={
+                              pluginDataEntry(groupRequest.requested_plugin_data, requestPluginId)?.configuration ?? {}
+                            }
                           />
                         </Grid>
                       )}
                     </Grid>
                   </Paper>
-                </TimelineContent>
-              </TimelineItem>
-              <TimelineItem>
-                <TimelineOppositeContent sx={{m: 'auto 0'}} align="right">
-                  {groupRequest.resolved_at != null ? (
-                    <span title={groupRequest.resolved_at}>
-                      {dayjs(groupRequest.resolved_at).startOf('second').fromNow()}
-                    </span>
-                  ) : null}
-                </TimelineOppositeContent>
-                <TimelineSeparator>
-                  <TimelineConnector />
-                  {groupRequest.status == 'PENDING' ? (
-                    <TimelineDot color="primary">
-                      <PendingIcon />
-                    </TimelineDot>
-                  ) : groupRequest.status == 'APPROVED' ? (
-                    <TimelineDot color="success">
-                      <ApprovedIcon />
-                    </TimelineDot>
-                  ) : (
-                    <TimelineDot color="error">
-                      <RejectedIcon />
-                    </TimelineDot>
-                  )}
-                  <TimelineConnector />
-                </TimelineSeparator>
-                <TimelineContent>
-                  {groupRequest.status == 'PENDING' ? (
-                    canResolve ? (
-                      <Box sx={{my: 2}}>
-                        <Paper sx={{p: 2}}>
-                          <Typography variant="body1">
-                            {ownRequest ? (
-                              <>
-                                Request is <b>pending</b>. You may withdraw your request by rejecting it below.
-                              </>
-                            ) : (
-                              <>
-                                Request is <b>pending</b>. Review and adjust the group details below, then approve or
-                                reject.
-                              </>
-                            )}
-                          </Typography>
-                        </Paper>
-                        <Paper sx={{p: 2, mt: 1}}>
-                          <FormContainer<ResolveRequestForm>
-                            defaultValues={defaultFormValues}
-                            onSuccess={(formData) => submit(formData)}>
-                            {requestError != '' ? (
-                              <Alert severity="error" sx={{my: 1}}>
-                                {requestError}
-                              </Alert>
-                            ) : null}
-                            <ConstraintsUnavailableAlert constraints={tagConstraints} action="approval" />
-                            {canApprove && (
-                              <>
-                                <Typography variant="h6" sx={{mb: 1}}>
-                                  Group Details
-                                </Typography>
-                                <Grid
-                                  container
-                                  spacing={2}
-                                  sx={{
-                                    alignItems: 'center',
-                                  }}>
-                                  <Grid size={6}>
-                                    <FormControl size="small" margin="normal" fullWidth>
-                                      <SelectElement
-                                        label="Type"
-                                        name="resolved_group_type"
-                                        options={GROUP_TYPE_OPTIONS}
-                                        onChange={(value) => {
-                                          setGroupType(value);
-                                          setAppName('');
-                                          setResolvedAppId(null);
-                                        }}
+                </>
+              }
+              resolution={
+                groupRequest.status == 'PENDING' ? (
+                  canResolve ? (
+                    <Box sx={{my: 2}}>
+                      <Paper sx={{p: 2}}>
+                        <Typography variant="body1">
+                          {ownRequest ? (
+                            <>
+                              Request is <b>pending</b>. You may withdraw your request by rejecting it below.
+                            </>
+                          ) : (
+                            <>
+                              Request is <b>pending</b>. Review and adjust the group details below, then approve or
+                              reject.
+                            </>
+                          )}
+                        </Typography>
+                      </Paper>
+                      <Paper sx={{p: 2, mt: 1}}>
+                        <FormContainer<ResolveRequestForm>
+                          defaultValues={defaultFormValues}
+                          onSuccess={(formData) => submit(formData)}>
+                          {requestError != '' ? (
+                            <Alert severity="error" sx={{my: 1}}>
+                              {requestError}
+                            </Alert>
+                          ) : null}
+                          <ConstraintsUnavailableAlert constraints={tagConstraints} action="approval" />
+                          {canApprove && (
+                            <DepartedPrincipalsWarning
+                              places={departedPlaces}
+                              hint="Edit those pickers to approve without them, or reject the request."
+                            />
+                          )}
+                          {canApprove && (
+                            <>
+                              <Typography variant="h6" sx={{mb: 1}}>
+                                Group Details
+                              </Typography>
+                              <Grid
+                                container
+                                spacing={2}
+                                sx={{
+                                  alignItems: 'center',
+                                }}>
+                                <Grid size={{xs: 12, sm: 6}}>
+                                  <FormControl size="small" margin="normal" fullWidth>
+                                    <SelectElement
+                                      label="Type"
+                                      name="resolved_group_type"
+                                      options={GROUP_TYPE_OPTIONS}
+                                      onChange={(value: string) => {
+                                        setGroupType(value);
+                                        setAppName('');
+                                        setResolvedAppId(null);
+                                      }}
+                                      required
+                                      // `readOnly`, not `disabled`: react-hook-form omits a
+                                      // disabled field from the submitted data, and rhf-mui
+                                      // forwards `SelectElement`'s `disabled` into
+                                      // `useController`. `submit` derives the resolved group
+                                      // name and app id from this type, so dropping it resolves
+                                      // the request to an unprefixed, app-less group.
+                                      slotProps={{select: {readOnly: !admin}}}
+                                    />
+                                  </FormControl>
+                                </Grid>
+                                {groupType == 'app_group' ? (
+                                  <Grid size={{xs: 12, sm: 6}}>
+                                    <FormControl margin="normal" fullWidth required>
+                                      <AutocompleteElement<(typeof appSearchOptions)[number]>
+                                        label="App"
+                                        name="resolved_app"
+                                        options={appSearchOptions}
                                         required
-                                        // `readOnly`, not `disabled`: react-hook-form omits a
-                                        // disabled field from the submitted data, and rhf-mui
-                                        // forwards `SelectElement`'s `disabled` into
-                                        // `useController`. `submit` derives the resolved group
-                                        // name and app id from this type, so dropping it resolves
-                                        // the request to an unprefixed, app-less group.
-                                        slotProps={{select: {readOnly: !admin}}}
+                                        // Show the app the form holds. rhf-mui otherwise displays the entry of
+                                        // `options` matching the form value, and `options` is a search this field's
+                                        // input drives: the requested app can fall past the first page and render
+                                        // blank, and an in-flight search empties it, resetting the input mid-typing.
+                                        transform={{input: (app?: AppDetail | null) => app ?? null}}
+                                        autocompleteProps={{
+                                          getOptionLabel: (option: AppDetail) => option.name,
+                                          isOptionEqualToValue: (option: AppDetail, value: AppDetail) =>
+                                            option.id == value?.id,
+                                          onInputChange: (_event: React.SyntheticEvent, newInputValue: string) =>
+                                            setAppSearchInput(newInputValue),
+                                          onChange: (_event: React.SyntheticEvent, value: AppDetail | null) => {
+                                            setAppName(value?.name ?? '');
+                                            setResolvedAppId(value?.id ?? null);
+                                          },
+                                          // `readOnly`, not `disabled`: react-hook-form clears a disabled field's value, and
+                                          // rhf-mui forwards `autocompleteProps.disabled` into `useController`, so disabling
+                                          // this would drop the app from the submitted form.
+                                          readOnly: !admin,
+                                        }}
                                       />
                                     </FormControl>
                                   </Grid>
-                                  {groupType == 'app_group' ? (
-                                    <Grid size={6}>
-                                      <FormControl margin="normal" fullWidth required>
-                                        <AutocompleteElement<(typeof appSearchOptions)[number]>
-                                          label="App"
-                                          name="resolved_app"
-                                          options={appSearchOptions}
-                                          required
-                                          // Show the app the form holds. rhf-mui otherwise displays the entry of
-                                          // `options` matching the form value, and `options` is a search this field's
-                                          // input drives: the requested app can fall past the first page and render
-                                          // blank, and an in-flight search empties it, resetting the input mid-typing.
-                                          transform={{input: (app) => app ?? null}}
-                                          autocompleteProps={{
-                                            getOptionLabel: (option: AppDetail) => option.name,
-                                            isOptionEqualToValue: (option: AppDetail, value: AppDetail) =>
-                                              option.id == value?.id,
-                                            onInputChange: (_event: React.SyntheticEvent, newInputValue: string) =>
-                                              setAppSearchInput(newInputValue),
-                                            onChange: (_event: React.SyntheticEvent, value: AppDetail | null) => {
-                                              setAppName(value?.name ?? '');
-                                              setResolvedAppId(value?.id ?? null);
-                                            },
-                                            // `readOnly`, not `disabled`: react-hook-form clears a disabled field's value, and
-                                            // rhf-mui forwards `autocompleteProps.disabled` into `useController`, so disabling
-                                            // this would drop the app from the submitted form.
-                                            readOnly: !admin,
-                                          }}
-                                        />
-                                      </FormControl>
-                                    </Grid>
+                                ) : null}
+                              </Grid>
+                              <FormControl margin="normal" fullWidth>
+                                <Box
+                                  sx={{
+                                    display: 'flex',
+                                    flexDirection: {xs: 'column', sm: 'row'},
+                                    alignItems: {xs: 'flex-start', sm: 'center'},
+                                  }}>
+                                  {groupType == 'app_group' || groupType == 'role_group' ? (
+                                    <Box sx={{mx: 1, maxWidth: {xs: '100%', sm: 'none'}}}>
+                                      <Typography noWrap variant="h6">
+                                        {groupType == 'role_group'
+                                          ? ROLE_GROUP_PREFIX
+                                          : APP_GROUP_PREFIX +
+                                            (appName == '' ? '<AppDetail>' : appName) +
+                                            APP_NAME_APP_GROUP_SEPARATOR}
+                                      </Typography>
+                                    </Box>
                                   ) : null}
-                                </Grid>
-                                <FormControl margin="normal" fullWidth>
-                                  <Box sx={{display: 'flex', flexDirection: 'row', alignItems: 'center'}}>
-                                    {groupType == 'app_group' || groupType == 'role_group' ? (
-                                      <Box sx={{mx: 1}}>
-                                        <Typography noWrap variant="h6">
-                                          {groupType == 'role_group'
-                                            ? ROLE_GROUP_PREFIX
-                                            : APP_GROUP_PREFIX +
-                                              (appName == '' ? '<AppDetail>' : appName) +
-                                              APP_NAME_APP_GROUP_SEPARATOR}
-                                        </Typography>
-                                      </Box>
-                                    ) : null}
-                                    <TextFieldElement
-                                      fullWidth
-                                      label="Name"
-                                      name="resolved_group_name"
-                                      variant="outlined"
-                                      rules={{
-                                        maxLength: 255,
-                                        pattern: new RegExp(accessConfig.NAME_VALIDATION_PATTERN),
-                                        validate: (value: string) => {
-                                          const fullName =
-                                            groupType === 'app_group'
-                                              ? APP_GROUP_PREFIX + appName + APP_NAME_APP_GROUP_SEPARATOR + value
-                                              : groupType === 'role_group'
-                                                ? ROLE_GROUP_PREFIX + value
-                                                : value;
-                                          if (groupType !== 'app_group' && fullName.startsWith(APP_GROUP_PREFIX)) {
-                                            return 'The App- prefix cannot be used for non-app groups. Please choose a different group name.';
-                                          }
-                                          if (groupType !== 'role_group' && fullName.startsWith(ROLE_GROUP_PREFIX)) {
-                                            return 'The Role- prefix cannot be used for non-role groups. Please choose a different group name.';
-                                          }
-                                          return true;
-                                        },
-                                      }}
-                                      parseError={(error) => {
-                                        if (error?.message != '') return error?.message ?? '';
-                                        if (error.type == 'maxLength')
-                                          return 'Name can be at most 255 characters in length';
-                                        if (error.type == 'pattern')
-                                          return (
-                                            accessConfig.NAME_VALIDATION_ERROR +
-                                            ' Regex to match: ' +
-                                            accessConfig.NAME_VALIDATION_PATTERN
-                                          );
-                                        return '';
-                                      }}
-                                      required
-                                    />
-                                  </Box>
-                                </FormControl>
-                                <FormControl margin="normal" fullWidth>
                                   <TextFieldElement
-                                    label="Description"
-                                    name="resolved_group_description"
-                                    multiline
-                                    rows={4}
-                                    rules={{maxLength: 1024}}
+                                    fullWidth
+                                    label="Name"
+                                    name="resolved_group_name"
+                                    variant="outlined"
+                                    rules={{
+                                      maxLength: 255,
+                                      pattern: new RegExp(accessConfig.NAME_VALIDATION_PATTERN),
+                                      validate: (value: string) => {
+                                        const fullName =
+                                          groupType === 'app_group'
+                                            ? APP_GROUP_PREFIX + appName + APP_NAME_APP_GROUP_SEPARATOR + value
+                                            : groupType === 'role_group'
+                                              ? ROLE_GROUP_PREFIX + value
+                                              : value;
+                                        if (groupType !== 'app_group' && fullName.startsWith(APP_GROUP_PREFIX)) {
+                                          return 'The App- prefix cannot be used for non-app groups. Please choose a different group name.';
+                                        }
+                                        if (groupType !== 'role_group' && fullName.startsWith(ROLE_GROUP_PREFIX)) {
+                                          return 'The Role- prefix cannot be used for non-role groups. Please choose a different group name.';
+                                        }
+                                        return true;
+                                      },
+                                    }}
                                     parseError={(error) => {
                                       if (error?.message != '') return error?.message ?? '';
                                       if (error.type == 'maxLength')
-                                        return 'Description can be at most 1024 characters in length';
+                                        return 'Name can be at most 255 characters in length';
+                                      if (error.type == 'pattern')
+                                        return (
+                                          accessConfig.NAME_VALIDATION_ERROR +
+                                          ' Regex to match: ' +
+                                          accessConfig.NAME_VALIDATION_PATTERN
+                                        );
                                       return '';
                                     }}
+                                    required
                                   />
-                                </FormControl>
-                                {/* Top-aligned, not centred: the Tags column grows when the
+                                </Box>
+                              </FormControl>
+                              <FormControl margin="normal" fullWidth>
+                                <TextFieldElement
+                                  label="Description"
+                                  name="resolved_group_description"
+                                  multiline
+                                  rows={4}
+                                  rules={{maxLength: 1024}}
+                                  parseError={(error) => {
+                                    if (error?.message != '') return error?.message ?? '';
+                                    if (error.type == 'maxLength')
+                                      return 'Description can be at most 1024 characters in length';
+                                    return '';
+                                  }}
+                                />
+                              </FormControl>
+                              {/* Top-aligned, not centred: the Tags column grows when the
                                     app contributes tags of its own, and centring would drop the
                                     duration field below the field beside it. */}
+                              <Grid
+                                container
+                                columnSpacing={2}
+                                rowSpacing={0}
+                                sx={{
+                                  alignItems: 'flex-start',
+                                }}>
+                                {ownershipTimeLimit != null && (
+                                  <Grid size={12}>
+                                    <Typography
+                                      variant="subtitle2"
+                                      sx={{
+                                        color: 'text.accent',
+                                        pt: 1,
+                                      }}>
+                                      {'Ownership is limited to ' +
+                                        timeLimitLabel(ownershipTimeLimit) +
+                                        ' by a tag constraint.'}
+                                    </Typography>
+                                  </Grid>
+                                )}
+                                <Grid size={{xs: 12, sm: 6}}>
+                                  <AccessEndingField
+                                    name="resolved_ownership_ending_at"
+                                    label="Ownership Ending At"
+                                    timeLimit={ownershipTimeLimit}
+                                    constraintsBlocked={tagConstraints.blocked}
+                                    setUntil={setOwnershipUntil}
+                                  />
+                                </Grid>
+                                <Grid size={{xs: 12, sm: 6}}>
+                                  <FormControl margin="normal" fullWidth>
+                                    <TagsField
+                                      options={tagSearchOptions}
+                                      selected={selectedTags}
+                                      inherited={inheritedTags}
+                                      onSelectedChange={setSelectedTags}
+                                      onSearchChange={setTagSearchInput}
+                                    />
+                                  </FormControl>
+                                </Grid>
+                              </Grid>
+                              <Grid>
+                                {ownershipUntil == 'custom' ? (
+                                  <Grid sx={{pr: {xs: 0, sm: 1}}} size={{xs: 12, sm: 6}}>
+                                    <FormControl margin="normal" fullWidth>
+                                      <DatePickerElement
+                                        label="Custom End Date"
+                                        name="resolved_ownership_ending_at_custom"
+                                        shouldDisableDate={(date: Dayjs) => date.isSameOrBefore(dayjs(), 'day')}
+                                        maxDate={
+                                          ownershipTimeLimit ? dayjs().add(ownershipTimeLimit, 'second') : undefined
+                                        }
+                                      />
+                                    </FormControl>
+                                  </Grid>
+                                ) : null}
+                              </Grid>
+                              <PrincipalsField
+                                label="Owners"
+                                users={ownerUsers}
+                                roles={ownerRoles}
+                                onUsersChange={touch('owners', setOwnerUsers)}
+                                onRolesChange={touch('owners', setOwnerRoles)}
+                                rolesDisallowed={groupType === 'role_group'}
+                                helperText={
+                                  ownerUsers.length === 0 && ownerRoles.length === 0
+                                    ? 'No owners will be added to the group.'
+                                    : undefined
+                                }
+                              />
+                              <PrincipalsField
+                                label="Members"
+                                users={memberUsers}
+                                roles={memberRoles}
+                                onUsersChange={touch('members', setMemberUsers)}
+                                onRolesChange={touch('members', setMemberRoles)}
+                                rolesDisallowed={groupType === 'role_group'}
+                              />
+                              {namesMembers && (
                                 <Grid
                                   container
                                   columnSpacing={2}
@@ -992,7 +1086,7 @@ export default function ReadGroupRequest() {
                                   sx={{
                                     alignItems: 'flex-start',
                                   }}>
-                                  {ownershipTimeLimit != null && (
+                                  {membershipTimeLimit != null && (
                                     <Grid size={12}>
                                       <Typography
                                         variant="subtitle2"
@@ -1000,243 +1094,225 @@ export default function ReadGroupRequest() {
                                           color: 'text.accent',
                                           pt: 1,
                                         }}>
-                                        {'Ownership is limited to ' +
-                                          timeLimitLabel(ownershipTimeLimit) +
+                                        {'Membership is limited to ' +
+                                          timeLimitLabel(membershipTimeLimit) +
                                           ' by a tag constraint.'}
                                       </Typography>
                                     </Grid>
                                   )}
-                                  <Grid size={6}>
-                                    <OwnershipEndingField
-                                      ownershipTimeLimit={ownershipTimeLimit}
+                                  <Grid size={{xs: 12, sm: 6}}>
+                                    <AccessEndingField
+                                      name="resolved_membership_ending_at"
+                                      label="Membership Ending At"
+                                      timeLimit={membershipTimeLimit}
                                       constraintsBlocked={tagConstraints.blocked}
-                                      setOwnershipUntil={setOwnershipUntil}
+                                      setUntil={setMembershipUntil}
                                     />
                                   </Grid>
-                                  <Grid size={6}>
-                                    <FormControl margin="normal" fullWidth>
-                                      <TagsField
-                                        options={tagSearchOptions}
-                                        selected={selectedTags}
-                                        inherited={inheritedTags}
-                                        onSelectedChange={setSelectedTags}
-                                        onSearchChange={setTagSearchInput}
-                                      />
-                                    </FormControl>
-                                  </Grid>
-                                </Grid>
-                                <Grid>
-                                  {ownershipUntil == 'custom' ? (
-                                    <Grid sx={{pr: 1}} size={6}>
+                                  <Grid size={{xs: 12, sm: 6}}>
+                                    {membershipUntil == 'custom' ? (
                                       <FormControl margin="normal" fullWidth>
                                         <DatePickerElement
-                                          label="Custom End Date"
-                                          name="resolved_ownership_ending_at_custom"
+                                          label="Custom Membership End Date"
+                                          name="resolved_membership_ending_at_custom"
                                           shouldDisableDate={(date: Dayjs) => date.isSameOrBefore(dayjs(), 'day')}
                                           maxDate={
-                                            ownershipTimeLimit ? dayjs().add(ownershipTimeLimit, 'second') : undefined
+                                            membershipTimeLimit ? dayjs().add(membershipTimeLimit, 'second') : undefined
                                           }
                                         />
                                       </FormControl>
-                                    </Grid>
-                                  ) : null}
-                                </Grid>
-                                {requestPluginId && (
-                                  <AppGroupLifecyclePluginConfigurationForm
-                                    entityType="group"
-                                    selectedPluginId={requestPluginId}
-                                    currentConfig={
-                                      groupRequest.requested_plugin_data?.[requestPluginId]?.configuration ?? {}
-                                    }
-                                  />
-                                )}
-                                <Divider sx={{my: 2}} />
-                              </>
-                            )}
-
-                            <FormControl margin="normal" fullWidth>
-                              <TextFieldElement
-                                label={
-                                  ownRequest
-                                    ? 'Why? (provide a reason)'
-                                    : 'Why is this group creation approved or rejected? (provide a reason)'
-                                }
-                                name="reason"
-                                multiline
-                                rows={4}
-                                rules={{maxLength: 1024}}
-                                parseError={(error) => {
-                                  if (error?.message != '') return error?.message ?? '';
-                                  if (error.type == 'maxLength')
-                                    return 'Reason can be at most 1024 characters in length';
-                                  return '';
-                                }}
-                              />
-                            </FormControl>
-                            <FormControl margin="normal" style={{flexDirection: 'row'}}>
-                              {canApprove && (
-                                <Button
-                                  variant="contained"
-                                  color="success"
-                                  size="large"
-                                  type="submit"
-                                  startIcon={<ApprovedIcon />}
-                                  sx={{mx: 2}}
-                                  disabled={submitting || tagConstraints.blocked}
-                                  onClick={() => setApproved(true)}>
-                                  Approve
-                                </Button>
-                              )}
-                              <Button
-                                variant="contained"
-                                color="error"
-                                size="large"
-                                type="submit"
-                                startIcon={<RejectedIcon />}
-                                sx={{mx: 2}}
-                                disabled={submitting}
-                                onClick={() => setApproved(false)}>
-                                {'Reject'}
-                              </Button>
-                              {submitting ? <CircularProgress sx={{mx: 2}} size={40} /> : null}
-                            </FormControl>
-                          </FormContainer>
-                        </Paper>
-                        {ownRequest ? (
-                          <RequestReviewers
-                            reviewers={reviewers}
-                            groupName={groupRequest.requested_group_name}
-                            appName={requestedAppData?.name}
-                          />
-                        ) : null}
-                      </Box>
-                    ) : (
-                      <RequestReviewers
-                        reviewers={reviewers}
-                        groupName={groupRequest.requested_group_name}
-                        appName={requestedAppData?.name}
-                      />
-                    )
-                  ) : (
-                    <Paper sx={{p: 2, my: 2}}>
-                      <Typography variant="body1">
-                        {groupRequest.resolver == null ? (
-                          <b>Access</b>
-                        ) : (
-                          <Link
-                            to={`/users/${groupRequest.resolver?.email.toLowerCase()}`}
-                            sx={{textDecoration: 'none', color: 'inherit'}}
-                            component={RouterLink}>
-                            <b>{groupRequest.resolver?.email.toLowerCase()}</b>
-                          </Link>
-                        )}
-                        {groupRequest.status == 'APPROVED' ? (
-                          <>
-                            {' approved the request and created group '}
-                            <Link
-                              to={`/groups/${groupRequest.resolved_group_name ?? requestedGroupName}`}
-                              sx={{textDecoration: 'none', color: 'inherit'}}
-                              component={RouterLink}>
-                              <b>{groupRequest.resolved_group_name ?? requestedGroupName}</b>
-                            </Link>
-                            {'.'}
-                          </>
-                        ) : (
-                          ' rejected the request.'
-                        )}
-                      </Typography>
-                      <Typography variant="body2" sx={{py: 1}}>
-                        <b>Reason:</b>{' '}
-                        {groupRequest.resolution_reason ? groupRequest.resolution_reason : 'No reason given'}
-                      </Typography>
-                      {groupRequest.status === 'APPROVED' && approvedDetails.length > 0 && (
-                        <Box sx={{mt: 1}}>
-                          <Typography variant="body1" sx={{mb: 0.5}}>
-                            <b>Approved Details:</b>
-                          </Typography>
-                          <Grid container spacing={0.5} sx={{pl: 2}}>
-                            {approvedDetails.map((field) => {
-                              if (field.kind === 'tags') {
-                                if (field.resolvedTags.length === 0 && field.requestedTagNames.length === 0) {
-                                  return null;
-                                }
-                                return (
-                                  <Grid key="tags" size={12}>
-                                    <Stack
-                                      direction="row"
-                                      spacing={1}
-                                      sx={{
-                                        flexWrap: 'wrap',
-                                        alignItems: 'center',
-                                      }}>
-                                      <Typography variant="body2">
-                                        <b>Tags:</b>
-                                      </Typography>
-                                      {field.changed && (
-                                        <>
-                                          {requestedTags.map((tag) => (
-                                            <Chip
-                                              key={tag.id}
-                                              label={tag.name}
-                                              size="small"
-                                              sx={{textDecoration: 'line-through', opacity: 0.6}}
-                                            />
-                                          ))}
-                                          <Typography variant="body2">{'→'}</Typography>
-                                        </>
-                                      )}
-                                      {field.resolvedTags.length > 0 ? (
-                                        field.resolvedTags.map((tag) => (
-                                          <Chip key={tag.id} label={tag.name} size="small" />
-                                        ))
-                                      ) : (
-                                        <Typography variant="body2">None</Typography>
-                                      )}
-                                    </Stack>
+                                    ) : null}
                                   </Grid>
-                                );
+                                </Grid>
+                              )}
+                              {requestPluginId && (
+                                <AppGroupLifecyclePluginConfigurationForm
+                                  entityType="group"
+                                  selectedPluginId={requestPluginId}
+                                  currentConfig={
+                                    pluginDataEntry(groupRequest.requested_plugin_data, requestPluginId)
+                                      ?.configuration ?? {}
+                                  }
+                                />
+                              )}
+                              <FormControl margin="normal" fullWidth>
+                                <TextFieldElement
+                                  label="Why do the owners and members need this access?"
+                                  name="access_reason"
+                                  multiline
+                                  rows={2}
+                                  rules={{maxLength: 1024}}
+                                  helperText="Recorded as each grant's reason. Edit it if you change who is granted access."
+                                  parseError={(error) => {
+                                    if (error?.message != '') return error?.message ?? '';
+                                    if (error.type == 'maxLength')
+                                      return 'Justification can be at most 1024 characters in length';
+                                    return '';
+                                  }}
+                                />
+                              </FormControl>
+                              <Divider sx={{my: 2}} />
+                            </>
+                          )}
+
+                          <ReasonField
+                            label={
+                              ownRequest
+                                ? 'Why? (provide a reason)'
+                                : 'Why is this group creation approved or rejected? (provide a reason)'
+                            }
+                          />
+                          <ResolveButtons
+                            canApprove={canApprove}
+                            approveDisabled={tagConstraints.blocked || rolesBlocked || departedBlocked || ownersCleared}
+                            submitting={submitting}
+                            setApproved={setApproved}
+                          />
+                        </FormContainer>
+                      </Paper>
+                      {ownRequest ? (
+                        <RequestReviewers
+                          reviewers={reviewers}
+                          groupName={groupRequest.requested_group_name}
+                          appName={requestedAppData?.name}
+                        />
+                      ) : null}
+                    </Box>
+                  ) : (
+                    <RequestReviewers
+                      reviewers={reviewers}
+                      groupName={groupRequest.requested_group_name}
+                      appName={requestedAppData?.name}
+                    />
+                  )
+                ) : (
+                  <RequestResolution
+                    resolver={groupRequest.resolver}
+                    resolverServicePrincipal={groupRequest.resolver_service_principal}
+                    outcome={
+                      groupRequest.status == 'APPROVED' ? (
+                        <>
+                          {' approved the request and created group '}
+                          <InlineLink to={`/groups/${groupRequest.resolved_group_name ?? requestedGroupName}`}>
+                            <b>{groupRequest.resolved_group_name ?? requestedGroupName}</b>
+                          </InlineLink>
+                          {'.'}
+                        </>
+                      ) : (
+                        ' rejected the request.'
+                      )
+                    }
+                    reason={groupRequest.resolution_reason}
+                    reasonSx={{py: 1}}>
+                    {groupRequest.status === 'APPROVED' && approvedDetails.length > 0 && (
+                      <Box sx={{mt: 1}}>
+                        <Typography variant="body1" sx={{mb: 0.5}}>
+                          <b>Approved Details:</b>
+                        </Typography>
+                        <Grid container spacing={0.5} sx={{pl: 2}}>
+                          {approvedDetails.map((field) => {
+                            if (field.kind === 'tags') {
+                              if (field.resolvedTags.length === 0 && field.requestedTagNames.length === 0) {
+                                return null;
                               }
                               return (
-                                <Grid key={field.label} size={12}>
-                                  <Typography variant="body2">
-                                    <b>{field.label}:</b>{' '}
-                                    {field.changed ? (
+                                <Grid key="tags" size={12}>
+                                  <Stack
+                                    direction="row"
+                                    spacing={1}
+                                    sx={{
+                                      flexWrap: 'wrap',
+                                      alignItems: 'center',
+                                    }}>
+                                    <Typography variant="body2">
+                                      <b>Tags:</b>
+                                    </Typography>
+                                    {field.changed && (
                                       <>
-                                        <span style={{textDecoration: 'line-through'}}>{field.from}</span>
-                                        {' → '}
-                                        {field.value}
+                                        {requestedTags.map((tag) => (
+                                          <Chip
+                                            key={tag.id}
+                                            label={tag.name}
+                                            size="small"
+                                            sx={{textDecoration: 'line-through', opacity: 0.6}}
+                                          />
+                                        ))}
+                                        <Typography variant="body2">{'→'}</Typography>
                                       </>
-                                    ) : (
-                                      field.value
                                     )}
-                                  </Typography>
+                                    {field.resolvedTags.length > 0 ? (
+                                      field.resolvedTags.map((tag) => (
+                                        <Chip key={tag.id} label={tag.name} size="small" />
+                                      ))
+                                    ) : (
+                                      <Typography variant="body2">None</Typography>
+                                    )}
+                                  </Stack>
                                 </Grid>
                               );
-                            })}
-                          </Grid>
-                        </Box>
-                      )}
-                      {groupRequest.status === 'APPROVED' && requestPluginId && (
-                        <Box sx={{mt: 1}}>
-                          <PluginConfigDisplay
-                            label="Plugin Configuration"
-                            pluginId={requestPluginId}
-                            configuration={
-                              groupRequest.resolved_plugin_data?.[requestPluginId]?.configuration ??
-                              groupRequest.requested_plugin_data?.[requestPluginId]?.configuration ??
-                              {}
                             }
-                            previousConfiguration={
-                              groupRequest.requested_plugin_data?.[requestPluginId]?.configuration ?? {}
+                            if (field.kind === 'principals') {
+                              return (
+                                <Grid key={field.label} size={12}>
+                                  <Stack direction="row" spacing={1} sx={{flexWrap: 'wrap', alignItems: 'center'}}>
+                                    <Typography variant="body2">
+                                      <b>{field.label}:</b>
+                                    </Typography>
+                                    {field.changed && (
+                                      <>
+                                        <PrincipalChips users={field.fromUsers} roles={field.fromRoles} struck />
+                                        <Typography variant="body2">{'→'}</Typography>
+                                      </>
+                                    )}
+                                    {field.users.length + field.roles.length > 0 ? (
+                                      <PrincipalChips users={field.users} roles={field.roles} />
+                                    ) : (
+                                      <Typography variant="body2">None</Typography>
+                                    )}
+                                  </Stack>
+                                </Grid>
+                              );
                             }
-                          />
-                        </Box>
-                      )}
-                    </Paper>
-                  )}
-                </TimelineContent>
-              </TimelineItem>
-            </Timeline>
+                            return (
+                              <Grid key={field.label} size={12}>
+                                <Typography variant="body2">
+                                  <b>{field.label}:</b>{' '}
+                                  {field.changed ? (
+                                    <>
+                                      <span style={{textDecoration: 'line-through'}}>{field.from}</span>
+                                      {' → '}
+                                      {field.value}
+                                    </>
+                                  ) : (
+                                    field.value
+                                  )}
+                                </Typography>
+                              </Grid>
+                            );
+                          })}
+                        </Grid>
+                      </Box>
+                    )}
+                    {groupRequest.status === 'APPROVED' && requestPluginId && (
+                      <Box sx={{mt: 1}}>
+                        <PluginConfigDisplay
+                          label="Plugin Configuration"
+                          pluginId={requestPluginId}
+                          configuration={
+                            pluginDataEntry(groupRequest.resolved_plugin_data, requestPluginId)?.configuration ??
+                            pluginDataEntry(groupRequest.requested_plugin_data, requestPluginId)?.configuration ??
+                            {}
+                          }
+                          previousConfiguration={
+                            pluginDataEntry(groupRequest.requested_plugin_data, requestPluginId)?.configuration ?? {}
+                          }
+                        />
+                      </Box>
+                    )}
+                  </RequestResolution>
+                )
+              }
+            />
           </Grid>
         </Grid>
       </Container>

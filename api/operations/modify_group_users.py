@@ -6,6 +6,7 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import joinedload, selectin_polymorphic, selectinload
 
 from api.context import get_request_context
+from api.exceptions import InvalidRequestError
 from api.extensions import db
 from api.models import (
     AccessRequest,
@@ -47,6 +48,7 @@ class ModifyGroupUsers:
         current_user_id: str | None = None,
         created_reason: str = "",
         notify: bool = True,
+        raise_if_blocked: bool = False,
     ):
         self.group_id = group if isinstance(group, str) else group.id
         self.users_added_ended_at = users_added_ended_at
@@ -63,6 +65,8 @@ class ModifyGroupUsers:
 
         self.created_reason = created_reason
         self.notify = notify
+        # Raise instead of returning unchanged when a self-add or reason constraint blocks the change.
+        self.raise_if_blocked = raise_if_blocked
 
     async def execute(self) -> OktaGroup:
         group = (
@@ -196,23 +200,27 @@ class ModifyGroupUsers:
             return group
 
         # Check groups tags to see if self-add is allowed
-        valid, _ = await CheckForSelfAdd(
+        valid, message = await CheckForSelfAdd(
             group=group,
             current_user=self.current_user_id,
             members_to_add=[u.id for u in members_to_add],
             owners_to_add=[u.id for u in owners_to_add],
         ).execute_for_group()
         if not valid:
+            if self.raise_if_blocked:
+                raise InvalidRequestError(message)
             return group
 
         # Check group tags to see if a reason is required for adding members or owners
-        valid, _ = await CheckForReason(
+        valid, message = await CheckForReason(
             group=group,
             reason=self.created_reason,
             members_to_add=[u.id for u in members_to_add],
             owners_to_add=[u.id for u in owners_to_add],
         ).execute_for_group()
         if not valid:
+            if self.raise_if_blocked:
+                raise InvalidRequestError(message)
             return group
 
         # Audit logging
@@ -507,9 +515,6 @@ class ModifyGroupUsers:
                     members=members,
                 )
 
-        # Commit all changes so far
-        await db.session.commit()
-
         # Mark relevant OktaUserGroupMembers as 'Should expire'
         # Only relevant for the expiring groups page so not adding checks for this field anywhere else since OK if marked to expire
         # then manually renewed from group page or with an access request
@@ -528,9 +533,6 @@ class ModifyGroupUsers:
                 .values({OktaUserGroupMember.should_expire: True})
                 .execution_options(synchronize_session="fetch")
             )
-
-        # Commit all changes so far
-        await db.session.commit()
 
         # Add new group members and group owners and add them to Okta
         if len(members_to_add) > 0 or len(owners_to_add) > 0:
@@ -721,14 +723,12 @@ class ModifyGroupUsers:
                                 m for m in members_to_add if m.id in members_gaining_first_access_to_role_group_ids
                             ]
 
-            # Commit changes so far, so we can reference OktaUserGroupMember in approved AccessRequests
-            await db.session.commit()
-
-            # Invoke app group lifecycle plugin hooks for added members
-            for affected_group, members in members_gained_by_group.items():
-                await defer_or_invoke_lifecycle_hook(
-                    AppGroupLifecycleHook.GROUP_MEMBERS_ADDED, group=affected_group, members=members
-                )
+            # Membership ids for approved_membership_id. flush does not
+            # end the transaction, so a caller's FOR UPDATE on the access
+            # request stays held until the commit below. That commit also
+            # stores APPROVED. Committing the membership first would let a
+            # waiting approver insert a second one.
+            await db.session.flush()
 
             # Approve any pending access requests for access granted by this operation
             pending_requests_query = (
@@ -789,6 +789,16 @@ class ModifyGroupUsers:
                     )
                 )
 
+            await db.session.commit()
+
+            # The added memberships are durable, so the lifecycle hook can read them.
+            for affected_group, members in members_gained_by_group.items():
+                await defer_or_invoke_lifecycle_hook(
+                    AppGroupLifecycleHook.GROUP_MEMBERS_ADDED, group=affected_group, members=members
+                )
+        else:
+            # Removals commit above, before their hook. should_expire with
+            # nothing added still has to be stored before execute returns.
             await db.session.commit()
 
         # Resolve everything the notification hooks need on the main coroutine

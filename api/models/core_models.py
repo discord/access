@@ -1,12 +1,15 @@
 from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any, ClassVar, Optional
+from typing import TYPE_CHECKING, Any, ClassVar, Optional
 
 from sqlalchemy import (
     JSON,
     BigInteger,
     Boolean,
+    CheckConstraint,
+    ColumnElement,
     DateTime,
     Enum,
     ForeignKey,
@@ -15,14 +18,16 @@ from sqlalchemy import (
     TypeDecorator,
     Unicode,
     func,
+    or_,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.hybrid import hybrid_method
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 from sqlalchemy.sql import expression
 from sqlalchemy_json import mutable_json_type
 
-from api import config
+from api.config import settings
 from api.extensions import Base
 
 
@@ -46,6 +51,56 @@ class NaiveUTCDateTime(TypeDecorator[datetime]):
         if isinstance(value, datetime) and value.tzinfo is not None:
             return value.astimezone(UTC).replace(tzinfo=None)
         return value
+
+
+@dataclass
+class NamedGrants:
+    """The users and roles a request names to own a group and to be members of it.
+
+    Attributes:
+        owner_user_ids: Users to make owners.
+        owner_role_ids: Roles to make owners.
+        member_user_ids: Users to make members.
+        member_role_ids: Roles to make members.
+    """
+
+    owner_user_ids: list[str] = field(default_factory=list)
+    owner_role_ids: list[str] = field(default_factory=list)
+    member_user_ids: list[str] = field(default_factory=list)
+    member_role_ids: list[str] = field(default_factory=list)
+
+    @property
+    def user_ids(self) -> list[str]:
+        """Every named user, owners first, each once."""
+        return list(dict.fromkeys(self.owner_user_ids + self.member_user_ids))
+
+    @property
+    def role_ids(self) -> list[str]:
+        """Every named role, owners first, each once."""
+        return list(dict.fromkeys(self.owner_role_ids + self.member_role_ids))
+
+    @property
+    def has_owners(self) -> bool:
+        """Whether any owner is named."""
+        return bool(self.owner_user_ids or self.owner_role_ids)
+
+    @property
+    def has_members(self) -> bool:
+        """Whether any member is named."""
+        return bool(self.member_user_ids or self.member_role_ids)
+
+
+class NamedGrantsType(TypeDecorator[NamedGrants]):
+    """JSON column holding a `NamedGrants`, read back with every list present."""
+
+    impl = JSON().with_variant(JSONB, "postgresql")
+    cache_ok = True
+
+    def process_bind_param(self, value: NamedGrants | None, dialect: Any) -> dict[str, list[str]] | None:
+        return asdict(value) if value is not None else None
+
+    def process_result_value(self, value: dict[str, list[str]] | None, dialect: Any) -> NamedGrants | None:
+        return NamedGrants(**value) if value is not None else None
 
 
 class OktaUserGroupMember(Base):
@@ -347,6 +402,9 @@ class OktaGroup(Base):
         nullable=False,
         server_default="{}",
     )
+
+    # The service principal whose approved request created this group, if any.
+    created_by_service_principal_id: Mapped[str | None] = mapped_column(Unicode(50), ForeignKey("service_principal.id"))
 
     # See more details on specifying alternative join conditions for relationships at
     # https://docs.sqlalchemy.org/en/14/orm/join_conditions.html#specifying-alternate-join-conditions
@@ -655,6 +713,16 @@ class AppGroup(OktaGroup):
     APP_NAME_GROUP_NAME_SEPARATOR = "-"
     APP_OWNERS_GROUP_NAME_SUFFIX = "Owners"
 
+    @classmethod
+    def prefix_for(cls, app_name: str) -> str:
+        """The prefix every app group of the app named `app_name` carries, such as "App-Wiki-"."""
+        return f"{cls.APP_GROUP_NAME_PREFIX}{app_name}{cls.APP_NAME_GROUP_NAME_SEPARATOR}"
+
+    @classmethod
+    def owners_group_name_for(cls, app_name: str) -> str:
+        """The name of the owners group of the app named `app_name`, such as "App-Wiki-Owners"."""
+        return f"{cls.prefix_for(app_name)}{cls.APP_OWNERS_GROUP_NAME_SUFFIX}"
+
     __tablename__ = "app_group"
     id: Mapped[str] = mapped_column(Unicode(50), ForeignKey("okta_group.id"), primary_key=True)
 
@@ -679,7 +747,7 @@ class AppGroup(OktaGroup):
 
 
 class App(Base):
-    ACCESS_APP_RESERVED_NAME = config.APP_NAME
+    ACCESS_APP_RESERVED_NAME = settings.APP_NAME
 
     # A 20 character random string like Okta IDs
     id: Mapped[str] = mapped_column(Unicode(20), primary_key=True, nullable=False)
@@ -694,6 +762,9 @@ class App(Base):
 
     # Optional plugin ID for managing app group lifecycle
     app_group_lifecycle_plugin: Mapped[str | None] = mapped_column(Unicode(255))
+
+    # The service principal whose approved request created this app, if any.
+    created_by_service_principal_id: Mapped[str | None] = mapped_column(Unicode(50), ForeignKey("service_principal.id"))
 
     # A JSON field for App plugin integrations in the form of {"unique_plugin_name": plugin_data }
     # https://github.com/edelooff/sqlalchemy-json
@@ -943,7 +1014,50 @@ class RoleRequest(Base):
     )
 
 
-class GroupRequest(Base):
+_EMPTY_GRANTS = '{"owner_user_ids": [], "owner_role_ids": [], "member_user_ids": [], "member_role_ids": []}'
+
+
+class RequestedByMixin:
+    """Who filed a request: exactly one of a user and a service principal.
+
+    For a request model that declares `requester_user_id` and
+    `requester_service_principal_id`.
+    """
+
+    if TYPE_CHECKING:
+        requester_user_id: Mapped[str | None]
+        requester_service_principal_id: Mapped[str | None]
+
+    @property
+    def requester_id(self) -> str:
+        """The id of the user or service principal that filed the request."""
+        requester_id = self.requester_user_id or self.requester_service_principal_id
+        assert requester_id is not None
+        return requester_id
+
+    @hybrid_method
+    def is_requested_by(self, caller_id: str | None) -> bool:
+        """Whether `caller_id` (a user or service principal id) filed the request.
+
+        On the class, the same test as a SQL expression for a query's filter.
+        """
+        return caller_id is not None and caller_id == self.requester_id
+
+    @is_requested_by.expression
+    @classmethod
+    def _is_requested_by_expression(cls, caller_id: str | None) -> ColumnElement[bool]:
+        """`is_requested_by` as a SQL expression."""
+        return or_(cls.requester_user_id == caller_id, cls.requester_service_principal_id == caller_id)
+
+
+class GroupRequest(Base, RequestedByMixin):
+    __table_args__ = (
+        CheckConstraint(
+            "(requester_user_id IS NULL) != (requester_service_principal_id IS NULL)",
+            name="exactly_one_requester",
+        ),
+    )
+
     # A 20 character random string like Okta IDs
     id: Mapped[str] = mapped_column(Unicode(20), primary_key=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(NaiveUTCDateTime(), nullable=False, default=func.now())
@@ -958,9 +1072,9 @@ class GroupRequest(Base):
         default=AccessRequestStatus.PENDING,
     )
 
-    # For now, the requester will be set as the owner of the group, may expand in the future to allow the
-    # requester to set other users or roles as proposed owners
-    requester_user_id: Mapped[str] = mapped_column(Unicode(50), ForeignKey("okta_user.id"))
+    # Exactly one of the two requester columns is set.
+    requester_user_id: Mapped[str | None] = mapped_column(Unicode(50), ForeignKey("okta_user.id"))
+    requester_service_principal_id: Mapped[str | None] = mapped_column(Unicode(50), ForeignKey("service_principal.id"))
     # https://developer.okta.com/docs/reference/api/groups/#default-profile-properties
     requested_group_name: Mapped[str] = mapped_column(Unicode(255), nullable=False)
     requested_group_description: Mapped[str] = mapped_column(Unicode(1024), nullable=False, default="")
@@ -989,11 +1103,21 @@ class GroupRequest(Base):
         default=dict,
         server_default="{}",
     )
+    # Owners and members to grant on the new group.
+    requested_grants: Mapped[NamedGrants] = mapped_column(
+        NamedGrantsType(), nullable=False, default=NamedGrants, server_default=_EMPTY_GRANTS
+    )
+    # End date for the member grants; `requested_ownership_ending_at` covers the owner grants.
+    requested_membership_ending_at: Mapped[datetime | None] = mapped_column(NaiveUTCDateTime())
     # Will also be used to populate owner access reason field
     request_reason: Mapped[str] = mapped_column(Unicode(1024), nullable=False, default="")
+    # Why the named owners and members need their access; recorded as each grant's reason.
+    access_reason: Mapped[str] = mapped_column(Unicode(1024), nullable=False, default="", server_default="")
 
     # Since resolver can edit all fields before group is created, have 'resolved' version
     resolver_user_id: Mapped[str | None] = mapped_column(Unicode(50), ForeignKey("okta_user.id"))
+    # Set instead of `resolver_user_id` when a service principal withdraws its own request.
+    resolver_service_principal_id: Mapped[str | None] = mapped_column(Unicode(50), ForeignKey("service_principal.id"))
     # https://developer.okta.com/docs/reference/api/groups/#default-profile-properties
     resolved_group_name: Mapped[str] = mapped_column(Unicode(255), nullable=False, default="")
     resolved_group_description: Mapped[str] = mapped_column(Unicode(1024), nullable=False, default="")
@@ -1021,6 +1145,13 @@ class GroupRequest(Base):
         default=dict,
         server_default="{}",
     )
+    # The owners and members granted on approval; empty until then.
+    resolved_grants: Mapped[NamedGrants] = mapped_column(
+        NamedGrantsType(), nullable=False, default=NamedGrants, server_default=_EMPTY_GRANTS
+    )
+    resolved_membership_ending_at: Mapped[datetime | None] = mapped_column(NaiveUTCDateTime())
+    # The access justification the approval applied: the approver's, or the request's.
+    resolved_access_reason: Mapped[str] = mapped_column(Unicode(1024), nullable=False, default="", server_default="")
     resolution_reason: Mapped[str] = mapped_column(Unicode(1024), nullable=False, default="")
 
     approved_group_id: Mapped[str | None] = mapped_column(
@@ -1028,20 +1159,25 @@ class GroupRequest(Base):
         ForeignKey("okta_group.id"),
     )
 
-    requester: Mapped[OktaUser] = relationship(
+    requester: Mapped[OktaUser | None] = relationship(
         "OktaUser",
         primaryjoin="OktaUser.id == GroupRequest.requester_user_id",
         viewonly=True,
         lazy="raise_on_sql",
-        innerjoin=True,
     )
 
-    active_requester: Mapped[OktaUser] = relationship(
+    active_requester: Mapped[OktaUser | None] = relationship(
         "OktaUser",
         primaryjoin="and_(OktaUser.id == GroupRequest.requester_user_id, OktaUser.deleted_at.is_(None))",
         viewonly=True,
         lazy="raise_on_sql",
-        innerjoin=True,
+    )
+
+    requester_service_principal: Mapped[Optional["ServicePrincipal"]] = relationship(
+        "ServicePrincipal",
+        primaryjoin="ServicePrincipal.id == GroupRequest.requester_service_principal_id",
+        viewonly=True,
+        lazy="raise_on_sql",
     )
 
     resolver: Mapped[OktaUser] = relationship(
@@ -1058,6 +1194,13 @@ class GroupRequest(Base):
         lazy="raise_on_sql",
     )
 
+    resolver_service_principal: Mapped[Optional["ServicePrincipal"]] = relationship(
+        "ServicePrincipal",
+        primaryjoin="ServicePrincipal.id == GroupRequest.resolver_service_principal_id",
+        viewonly=True,
+        lazy="raise_on_sql",
+    )
+
     approved_group: Mapped[OktaGroup] = relationship(
         "OktaGroup",
         back_populates="group_request",
@@ -1068,6 +1211,187 @@ class GroupRequest(Base):
     requested_app: Mapped[Optional["App"]] = relationship(
         "App",
         foreign_keys=[requested_app_id],
+    )
+
+
+class AppRequest(Base, RequestedByMixin):
+    """A request to create an app, with its owners and initial app groups.
+
+    Approved by Access admins (or a conditional-access plugin). The requester is
+    a user or a service principal; exactly one of the requester columns is set.
+    """
+
+    __table_args__ = (
+        CheckConstraint(
+            "(requester_user_id IS NULL) != (requester_service_principal_id IS NULL)",
+            name="exactly_one_requester",
+        ),
+    )
+
+    # A 20 character random string like Okta IDs
+    id: Mapped[str] = mapped_column(Unicode(20), primary_key=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(NaiveUTCDateTime(), nullable=False, default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        NaiveUTCDateTime(), nullable=False, default=func.now(), onupdate=func.now()
+    )
+    resolved_at: Mapped[datetime | None] = mapped_column(NaiveUTCDateTime())
+    status: Mapped[AccessRequestStatus] = mapped_column(
+        Enum(AccessRequestStatus),
+        nullable=False,
+        default=AccessRequestStatus.PENDING,
+    )
+
+    requester_user_id: Mapped[str | None] = mapped_column(Unicode(50), ForeignKey("okta_user.id"))
+    requester_service_principal_id: Mapped[str | None] = mapped_column(Unicode(50), ForeignKey("service_principal.id"))
+
+    requested_app_name: Mapped[str] = mapped_column(Unicode(255), nullable=False)
+    requested_app_description: Mapped[str] = mapped_column(Unicode(1024), nullable=False, default="")
+    # Tag ids
+    requested_app_tags: Mapped[list[str]] = mapped_column(
+        mutable_json_type(dbtype=JSON().with_variant(JSONB, "postgresql"), nested=True),
+        nullable=False,
+        default=list,
+        server_default="[]",
+    )
+    # The app's owners, who own its owners group, and that group's members.
+    requested_owners_group: Mapped[NamedGrants] = mapped_column(
+        NamedGrantsType(), nullable=False, default=NamedGrants, server_default=_EMPTY_GRANTS
+    )
+    # Initial app groups, each {"name", "description", "grants"}, with "grants" a `NamedGrants`.
+    requested_app_groups: Mapped[list[dict[str, Any]]] = mapped_column(
+        mutable_json_type(dbtype=JSON().with_variant(JSONB, "postgresql"), nested=True),
+        nullable=False,
+        default=list,
+        server_default="[]",
+    )
+    # End dates for the owner grants (including the app's owners) and the member grants.
+    requested_ownership_ending_at: Mapped[datetime | None] = mapped_column(NaiveUTCDateTime())
+    requested_membership_ending_at: Mapped[datetime | None] = mapped_column(NaiveUTCDateTime())
+    # The app's group lifecycle plugin and its app-level config.
+    requested_app_group_lifecycle_plugin: Mapped[str | None] = mapped_column(Unicode(255))
+    requested_plugin_data: Mapped[dict[str, Any]] = mapped_column(
+        mutable_json_type(dbtype=JSON().with_variant(JSONB, "postgresql"), nested=True),
+        nullable=False,
+        default=dict,
+        server_default="{}",
+    )
+    request_reason: Mapped[str] = mapped_column(Unicode(1024), nullable=False, default="")
+    # Why the named owners and members need their access; recorded as each grant's reason.
+    access_reason: Mapped[str] = mapped_column(Unicode(1024), nullable=False, default="", server_default="")
+
+    resolver_user_id: Mapped[str | None] = mapped_column(Unicode(50), ForeignKey("okta_user.id"))
+    # Set instead of `resolver_user_id` when a service principal withdraws its own request.
+    resolver_service_principal_id: Mapped[str | None] = mapped_column(Unicode(50), ForeignKey("service_principal.id"))
+    # The end dates the approval granted, after the approver's choice, any plugin
+    # cap, and the app's tag limits.
+    resolved_ownership_ending_at: Mapped[datetime | None] = mapped_column(NaiveUTCDateTime())
+    resolved_membership_ending_at: Mapped[datetime | None] = mapped_column(NaiveUTCDateTime())
+    resolution_reason: Mapped[str] = mapped_column(Unicode(1024), nullable=False, default="")
+
+    approved_app_id: Mapped[str | None] = mapped_column(Unicode(20), ForeignKey("app.id"))
+
+    requester: Mapped[OktaUser | None] = relationship(
+        "OktaUser",
+        primaryjoin="OktaUser.id == AppRequest.requester_user_id",
+        viewonly=True,
+        lazy="raise_on_sql",
+    )
+    requester_service_principal: Mapped[Optional["ServicePrincipal"]] = relationship(
+        "ServicePrincipal",
+        primaryjoin="ServicePrincipal.id == AppRequest.requester_service_principal_id",
+        viewonly=True,
+        lazy="raise_on_sql",
+    )
+    resolver: Mapped[OktaUser | None] = relationship(
+        "OktaUser",
+        primaryjoin="OktaUser.id == AppRequest.resolver_user_id",
+        viewonly=True,
+        lazy="raise_on_sql",
+    )
+    resolver_service_principal: Mapped[Optional["ServicePrincipal"]] = relationship(
+        "ServicePrincipal",
+        primaryjoin="ServicePrincipal.id == AppRequest.resolver_service_principal_id",
+        viewonly=True,
+        lazy="raise_on_sql",
+    )
+
+
+class DeletionRequest(Base, RequestedByMixin):
+    """A request to delete a group or an app.
+
+    Approved by anyone who could delete the target directly. The requester is a
+    user or a service principal, and the target is a group or an app; exactly one
+    column of each pair is set.
+    """
+
+    __table_args__ = (
+        CheckConstraint(
+            "(requester_user_id IS NULL) != (requester_service_principal_id IS NULL)",
+            name="exactly_one_requester",
+        ),
+        CheckConstraint("(group_id IS NULL) != (app_id IS NULL)", name="exactly_one_target"),
+    )
+
+    # A 20 character random string like Okta IDs
+    id: Mapped[str] = mapped_column(Unicode(20), primary_key=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(NaiveUTCDateTime(), nullable=False, default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        NaiveUTCDateTime(), nullable=False, default=func.now(), onupdate=func.now()
+    )
+    resolved_at: Mapped[datetime | None] = mapped_column(NaiveUTCDateTime())
+    status: Mapped[AccessRequestStatus] = mapped_column(
+        Enum(AccessRequestStatus),
+        nullable=False,
+        default=AccessRequestStatus.PENDING,
+    )
+
+    requester_user_id: Mapped[str | None] = mapped_column(Unicode(50), ForeignKey("okta_user.id"))
+    requester_service_principal_id: Mapped[str | None] = mapped_column(Unicode(50), ForeignKey("service_principal.id"))
+    # Indexed for closing a target's pending requests whenever it is deleted.
+    group_id: Mapped[str | None] = mapped_column(Unicode(50), ForeignKey("okta_group.id"), index=True)
+    app_id: Mapped[str | None] = mapped_column(Unicode(20), ForeignKey("app.id"), index=True)
+    request_reason: Mapped[str] = mapped_column(Unicode(1024), nullable=False, default="")
+
+    resolver_user_id: Mapped[str | None] = mapped_column(Unicode(50), ForeignKey("okta_user.id"))
+    # Set instead of `resolver_user_id` when a service principal withdraws its own request.
+    resolver_service_principal_id: Mapped[str | None] = mapped_column(Unicode(50), ForeignKey("service_principal.id"))
+    resolution_reason: Mapped[str] = mapped_column(Unicode(1024), nullable=False, default="")
+
+    requester: Mapped[OktaUser | None] = relationship(
+        "OktaUser",
+        primaryjoin="OktaUser.id == DeletionRequest.requester_user_id",
+        viewonly=True,
+        lazy="raise_on_sql",
+    )
+    requester_service_principal: Mapped[Optional["ServicePrincipal"]] = relationship(
+        "ServicePrincipal",
+        primaryjoin="ServicePrincipal.id == DeletionRequest.requester_service_principal_id",
+        viewonly=True,
+        lazy="raise_on_sql",
+    )
+    resolver: Mapped[OktaUser | None] = relationship(
+        "OktaUser",
+        primaryjoin="OktaUser.id == DeletionRequest.resolver_user_id",
+        viewonly=True,
+        lazy="raise_on_sql",
+    )
+    resolver_service_principal: Mapped[Optional["ServicePrincipal"]] = relationship(
+        "ServicePrincipal",
+        primaryjoin="ServicePrincipal.id == DeletionRequest.resolver_service_principal_id",
+        viewonly=True,
+        lazy="raise_on_sql",
+    )
+    group: Mapped[OktaGroup | None] = relationship(
+        "OktaGroup",
+        primaryjoin="OktaGroup.id == DeletionRequest.group_id",
+        viewonly=True,
+        lazy="raise_on_sql",
+    )
+    app: Mapped[Optional["App"]] = relationship(
+        "App",
+        primaryjoin="App.id == DeletionRequest.app_id",
+        viewonly=True,
+        lazy="raise_on_sql",
     )
 
 
@@ -1326,4 +1650,100 @@ class AppTagMap(Base):
         viewonly=True,
         lazy="raise_on_sql",
         innerjoin=True,
+    )
+
+
+class ServicePrincipalProvider(StrEnum):
+    CLOUDFLARE = "cloudflare"
+
+
+class ServicePrincipal(Base):
+    """A non-human API caller authenticated by an external identity provider.
+
+    Service principals are never users: they have no `okta_user` row, so they
+    never appear in a membership or ownership record and fail every ownership
+    and admin check.
+    """
+
+    ID_PREFIX = "sp_"
+
+    @classmethod
+    def is_service_principal_id(cls, caller_id: str | None) -> bool:
+        """Whether `caller_id` is a service principal id rather than a user id."""
+        return caller_id is not None and caller_id.startswith(cls.ID_PREFIX)
+
+    # `ID_PREFIX` followed by random characters, so a service principal id can
+    # never equal an Okta user id.
+    id: Mapped[str] = mapped_column(Unicode(50), primary_key=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(NaiveUTCDateTime(), nullable=False, default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        NaiveUTCDateTime(), nullable=False, default=func.now(), onupdate=func.now()
+    )
+    deleted_at: Mapped[datetime | None] = mapped_column(NaiveUTCDateTime())
+
+    display_name: Mapped[str] = mapped_column(Unicode(100), nullable=False)
+    description: Mapped[str] = mapped_column(Unicode(1024), nullable=False, default="")
+    provider: Mapped[ServicePrincipalProvider] = mapped_column(Enum(ServicePrincipalProvider), nullable=False)
+    # The provider's identifier for the caller, e.g. a Cloudflare service token's client ID.
+    subject: Mapped[str] = mapped_column(Unicode(255), nullable=False)
+
+    __table_args__ = (
+        Index(
+            "idx_service_principal_provider_subject",
+            "provider",
+            "subject",
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL"),
+            sqlite_where=text("deleted_at IS NULL"),
+        ),
+    )
+
+    owners: Mapped[list["ServicePrincipalOwner"]] = relationship(
+        "ServicePrincipalOwner",
+        back_populates="service_principal",
+        cascade="all, delete-orphan",
+        lazy="raise_on_sql",
+    )
+
+
+class ServicePrincipalOwner(Base):
+    """A user or role accountable for a service principal.
+
+    Informational only: nothing in Access authorizes from this table.
+    """
+
+    # See https://stackoverflow.com/a/60840921
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"),
+        autoincrement=True,
+        primary_key=True,
+    )
+    service_principal_id: Mapped[str] = mapped_column(Unicode(50), ForeignKey("service_principal.id"), nullable=False)
+    user_id: Mapped[str | None] = mapped_column(Unicode(50), ForeignKey("okta_user.id"))
+    role_group_id: Mapped[str | None] = mapped_column(Unicode(50), ForeignKey("role_group.id"))
+    created_at: Mapped[datetime] = mapped_column(NaiveUTCDateTime(), nullable=False, default=func.now())
+
+    __table_args__ = (
+        CheckConstraint(
+            "(user_id IS NULL) != (role_group_id IS NULL)",
+            name="exactly_one_owner",
+        ),
+    )
+
+    service_principal: Mapped[ServicePrincipal] = relationship(
+        "ServicePrincipal",
+        back_populates="owners",
+        lazy="raise_on_sql",
+    )
+    active_user: Mapped[OktaUser | None] = relationship(
+        "OktaUser",
+        primaryjoin="and_(OktaUser.id == ServicePrincipalOwner.user_id, OktaUser.deleted_at.is_(None))",
+        viewonly=True,
+        lazy="raise_on_sql",
+    )
+    active_role_group: Mapped[RoleGroup | None] = relationship(
+        "RoleGroup",
+        primaryjoin="and_(RoleGroup.id == ServicePrincipalOwner.role_group_id, RoleGroup.deleted_at.is_(None))",
+        viewonly=True,
+        lazy="raise_on_sql",
     )

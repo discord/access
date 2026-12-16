@@ -41,7 +41,7 @@ async def _access_owner(db: Db) -> OktaUser:
 
 async def _group_request(db: Db, user: OktaUser, name: str) -> GroupRequest:
     request = await CreateGroupRequest(
-        requester_user=user,
+        requester=user,
         requested_group_name=name,
         requested_group_description="test",
         requested_group_type="okta_group",

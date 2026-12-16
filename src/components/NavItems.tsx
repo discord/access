@@ -25,9 +25,16 @@ import ExpiringOwnedByMe from '@mui/icons-material/AccountTree';
 import ExpiringRolesOwnedByMe from '@mui/icons-material/HowToReg';
 import ExpiringAll from '@mui/icons-material/SwitchAccount';
 import GroupRequestIcon from '@mui/icons-material/GroupAdd';
+import AppRequestIcon from '@mui/icons-material/AddBox';
+import DeletionRequestIcon from '@mui/icons-material/DeleteSweep';
+import ServicePrincipalIcon from '@mui/icons-material/SmartToy';
+
+import {useCurrentUser} from '../authentication';
+import {isAccessAdmin} from '../authorization';
 
 interface ListItemLinkProps extends ListItemProps {
-  to: string;
+  // Leave out to make the item only open and close its section.
+  to?: string;
   displayText: string;
   displayIcon?: React.JSX.Element;
   open?: boolean;
@@ -45,15 +52,16 @@ function ListItemLink(props: ListItemLinkProps) {
   other.sx = Object.assign({textDecoration: 'none', color: 'inherit', p: 0}, other.sx ?? {});
 
   const button = (
-    <ListItemButton>
+    <ListItemButton aria-expanded={to == null ? open : undefined}>
       <ListItemIcon>{displayIcon}</ListItemIcon>
       <ListItemText primary={displayText} />
       {icon}
     </ListItemButton>
   );
 
+  const linkProps = to == null ? {} : {component: RouterLink, to};
   return (
-    <ListItem component={RouterLink} to={to} {...other}>
+    <ListItem {...linkProps} {...other}>
       {tooltip ? (
         <Tooltip title={tooltip} placement="right" enterDelay={400}>
           {button}
@@ -77,6 +85,9 @@ const subheaderSx = {
 
 interface NavItemsProps {
   open: boolean;
+  // Section headings only open and close their sections, for a drawer that closes on navigation.
+  // Each section ends with an "All" item linking where the heading would.
+  togglingSections?: boolean;
 }
 
 // Integration MUI Link with React Router Link
@@ -84,7 +95,11 @@ interface NavItemsProps {
 export default function NavItems(props: NavItemsProps) {
   const [openAccessRequests, setOpenAccessRequests] = React.useState(false);
   const [openGroupRequests, setOpenGroupRequests] = React.useState(false);
+  const [openAppRequests, setOpenAppRequests] = React.useState(false);
+  const [openDeletionRequests, setOpenDeletionRequests] = React.useState(false);
   const [openExpiringAccess, setOpenExpiringAccess] = React.useState(false);
+  const currentUser = useCurrentUser();
+  const sectionLink = (to: string) => (props.togglingSections ? undefined : to);
 
   return (
     <List>
@@ -110,7 +125,7 @@ export default function NavItems(props: NavItemsProps) {
       />
       <Divider />
       <ListItemLink
-        to="/requests"
+        to={sectionLink('/requests')}
         displayText="Access Requests"
         displayIcon={<AccessRequestIcon />}
         open={openAccessRequests}
@@ -171,7 +186,7 @@ export default function NavItems(props: NavItemsProps) {
         </List>
       </Collapse>
       <ListItemLink
-        to="/group-requests"
+        to={sectionLink('/group-requests')}
         displayText="Group Requests"
         displayIcon={<GroupRequestIcon />}
         open={openGroupRequests}
@@ -204,9 +219,79 @@ export default function NavItems(props: NavItemsProps) {
           />
         </List>
       </Collapse>
+      <ListItemLink
+        to={sectionLink('/app-requests')}
+        displayText="App Requests"
+        displayIcon={<AppRequestIcon />}
+        open={openAppRequests}
+        onClick={() => setOpenAppRequests(!openAppRequests)}
+        sx={{pb: 1}}
+        tooltip="Requests to create new apps with their owners and initial groups"
+      />
+      <Collapse component="li" in={props.open && openAppRequests} timeout="auto" unmountOnExit>
+        <List disablePadding>
+          <ListItemLink
+            to="/app-requests?requester_user_id=@me"
+            displayText="From Me"
+            displayIcon={<RequestFromMe />}
+            sx={{pl: 4}}
+            tooltip="App creation requests you submitted"
+          />
+          {isAccessAdmin(currentUser) && (
+            <ListItemLink
+              to="/app-requests?assignee_user_id=@me"
+              displayText="Assigned to Me"
+              displayIcon={<RequestToMe />}
+              sx={{pl: 4}}
+              tooltip="App creation requests awaiting your approval"
+            />
+          )}
+          <ListItemLink
+            to="/app-requests"
+            displayText="All"
+            displayIcon={<RequestAll />}
+            sx={{pl: 4}}
+            tooltip="All app creation requests"
+          />
+        </List>
+      </Collapse>
+      <ListItemLink
+        to={sectionLink('/deletion-requests')}
+        displayText="Delete Requests"
+        displayIcon={<DeletionRequestIcon />}
+        open={openDeletionRequests}
+        onClick={() => setOpenDeletionRequests(!openDeletionRequests)}
+        sx={{pb: 1}}
+        tooltip="Requests to delete groups and apps"
+      />
+      <Collapse component="li" in={props.open && openDeletionRequests} timeout="auto" unmountOnExit>
+        <List disablePadding>
+          <ListItemLink
+            to="/deletion-requests?requester_user_id=@me"
+            displayText="From Me"
+            displayIcon={<RequestFromMe />}
+            sx={{pl: 4}}
+            tooltip="Deletion requests you submitted"
+          />
+          <ListItemLink
+            to="/deletion-requests?assignee_user_id=@me"
+            displayText="Assigned to Me"
+            displayIcon={<RequestToMe />}
+            sx={{pl: 4}}
+            tooltip="Deletion requests assigned to you for review"
+          />
+          <ListItemLink
+            to="/deletion-requests"
+            displayText="All"
+            displayIcon={<RequestAll />}
+            sx={{pl: 4}}
+            tooltip="All deletion requests"
+          />
+        </List>
+      </Collapse>
       <Divider />
       <ListItemLink
-        to="/expiring-groups"
+        to={sectionLink('/expiring-groups')}
         displayText="Expiring Access"
         displayIcon={<ExpiringGroupsIcon />}
         open={openExpiringAccess}
@@ -266,6 +351,17 @@ export default function NavItems(props: NavItemsProps) {
           />
         </List>
       </Collapse>
+      {isAccessAdmin(currentUser) && (
+        <>
+          <Divider />
+          <ListItemLink
+            to="/service-principals"
+            displayText="Service Principals"
+            displayIcon={<ServicePrincipalIcon />}
+            tooltip="View and manage services that call the Access API"
+          />
+        </>
+      )}
     </List>
   );
 }

@@ -47,7 +47,8 @@ A plugin is an ordinary Python distribution with three parts:
 1. **The implementation.** A module/package whose functions or class methods are
    decorated with the `hookimpl` marker for the plugin type and match the
    corresponding hookspec in `api/plugins/`. The effectful hooks are **async**
-   (`async def`); a hook registered as a plain `def` fails fast at load. Pure
+   (`async def`); a hook registered as a plain `def` fails fast at load, as does
+   an implementation of a hook the hookspec doesn't define. Pure
    schema/metadata/validation hooks stay synchronous. CLI-command plugins are
    ordinary Click commands and drive their own `asyncio.run(...)`.
 

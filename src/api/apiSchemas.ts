@@ -294,6 +294,70 @@ export type AppIdRef = {
   app_group_lifecycle_plugin?: string | null;
 };
 
+/**
+ * An app request as the app request routes return it.
+ */
+export type AppRequestDetail = {
+  id: string;
+  status: string;
+  requested_app_name: string;
+  /**
+   * @default
+   */
+  requested_app_description?: string | null;
+  requested_app_tags?: string[];
+  requested_owners_group?: NamedGrants;
+  requested_app_groups?: AppRequestGroup[];
+  requested_ownership_ending_at?: string | null;
+  requested_membership_ending_at?: string | null;
+  requested_app_group_lifecycle_plugin?: string | null;
+  requested_plugin_data?: {
+    [key: string]: any;
+  };
+  /**
+   * @default
+   */
+  request_reason?: string | null;
+  /**
+   * @default
+   */
+  access_reason?: string;
+  resolved_ownership_ending_at?: string | null;
+  resolved_membership_ending_at?: string | null;
+  /**
+   * @default
+   */
+  resolution_reason?: string | null;
+  resolved_at?: string | null;
+  approved_app_id?: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+  requester?: OktaUserSummary | null;
+  requester_service_principal?: ServicePrincipalSummary | null;
+  resolver?: OktaUserSummary | null;
+  resolver_service_principal?: ServicePrincipalSummary | null;
+  named_users?: OktaUserSummary[];
+  named_roles?: RoleGroupRef[];
+};
+
+/**
+ * An initial app group named by an app request, with its owners and members.
+ */
+export type AppRequestGroup = {
+  /**
+   * @maxLength 255
+   * @minLength 1
+   * @pattern ^[A-Z][A-Za-z0-9-]*$
+   */
+  name: string;
+  /**
+   * @maxLength 1024
+   * @default
+   */
+  description?: string;
+  grants?: NamedGrants;
+};
+
 export type AppSummary = {
   id: string;
   name: string;
@@ -401,6 +465,55 @@ export type CreateAppBody = {
   } | null;
 };
 
+/**
+ * Body for POST /api/app-requests.
+ *
+ * `requested_owners_group` names the app's owners, who own its owners group,
+ * and any members of that group. A user's request that names no owners makes
+ * the requester the owner; a service principal's request must name one.
+ */
+export type CreateAppRequestBody = {
+  /**
+   * @maxLength 255
+   * @minLength 1
+   */
+  requested_app_name: string;
+  /**
+   * @maxLength 1024
+   * @default
+   */
+  requested_app_description?: string;
+  requested_app_tags?: string[];
+  requested_owners_group?: NamedGrants;
+  requested_app_groups?: AppRequestGroup[];
+  requested_ownership_ending_at?: string | null;
+  requested_membership_ending_at?: string | null;
+  requested_app_group_lifecycle_plugin?: string | null;
+  requested_plugin_data?: {
+    [key: string]: any;
+  };
+  /**
+   * @default
+   */
+  request_reason?: string | null;
+  /**
+   * @default
+   */
+  access_reason?: string | null;
+};
+
+/**
+ * Body for POST /api/deletion-requests. Name exactly one of `group_id` and `app_id`.
+ */
+export type CreateDeletionRequestBody = {
+  group_id?: string | null;
+  app_id?: string | null;
+  /**
+   * @default
+   */
+  request_reason?: string | null;
+};
+
 export type CreateRoleRequestBody = {
   role_id: string;
   group_id: string;
@@ -413,6 +526,30 @@ export type CreateRoleRequestBody = {
    */
   reason?: string | null;
   ending_at?: string | null;
+};
+
+/**
+ * Body for POST /api/service-principals. At least one owner is required.
+ */
+export type CreateServicePrincipalBody = {
+  owner_user_ids?: string[];
+  owner_role_ids?: string[];
+  /**
+   * @maxLength 100
+   * @minLength 1
+   */
+  display_name: string;
+  /**
+   * @maxLength 1024
+   * @default
+   */
+  description?: string;
+  provider?: ServicePrincipalProvider;
+  /**
+   * @maxLength 255
+   * @minLength 1
+   */
+  subject: string;
 };
 
 /**
@@ -437,6 +574,33 @@ export type CreateTagBody = {
 
 export type DeleteMessage = {
   deleted: boolean;
+};
+
+/**
+ * A deletion request as the deletion request routes return it.
+ */
+export type DeletionRequestDetail = {
+  id: string;
+  status: string;
+  group_id?: string | null;
+  app_id?: string | null;
+  group?: GroupRef | null;
+  app?: AppSummary | null;
+  /**
+   * @default
+   */
+  request_reason?: string | null;
+  /**
+   * @default
+   */
+  resolution_reason?: string | null;
+  resolved_at?: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+  requester?: OktaUserSummary | null;
+  requester_service_principal?: ServicePrincipalSummary | null;
+  resolver?: OktaUserSummary | null;
+  resolver_service_principal?: ServicePrincipalSummary | null;
 };
 
 export type EffectiveConstraintDetail = {
@@ -535,10 +699,16 @@ export type GroupRequestDetail = {
   requested_app_id?: string | null;
   requested_group_tags?: string[];
   requested_ownership_ending_at?: string | null;
+  requested_grants?: NamedGrants;
+  requested_membership_ending_at?: string | null;
   /**
    * @default
    */
   request_reason?: string | null;
+  /**
+   * @default
+   */
+  access_reason?: string;
   /**
    * @default
    */
@@ -554,6 +724,12 @@ export type GroupRequestDetail = {
   resolved_app_id?: string | null;
   resolved_group_tags?: string[];
   resolved_ownership_ending_at?: string | null;
+  resolved_grants?: NamedGrants;
+  resolved_membership_ending_at?: string | null;
+  /**
+   * @default
+   */
+  resolved_access_reason?: string;
   /**
    * @default
    */
@@ -569,7 +745,11 @@ export type GroupRequestDetail = {
   created_at: string | null;
   updated_at: string | null;
   requester?: OktaUserSummary | null;
+  requester_service_principal?: ServicePrincipalSummary | null;
   resolver?: OktaUserSummary | null;
+  resolver_service_principal?: ServicePrincipalSummary | null;
+  named_users?: OktaUserSummary[];
+  named_roles?: RoleGroupRef[];
 };
 
 export type GroupSummary =
@@ -582,6 +762,22 @@ export type GroupSummary =
   | (Omit<AppGroupSummary, 'type'> & {
       type: 'app_group';
     });
+
+/**
+ * The users and roles a request names to own a group and to be members of it.
+ *
+ * Attributes:
+ *     owner_user_ids: Users to make owners.
+ *     owner_role_ids: Roles to make owners.
+ *     member_user_ids: Users to make members.
+ *     member_role_ids: Roles to make members.
+ */
+export type NamedGrants = {
+  owner_user_ids?: string[];
+  owner_role_ids?: string[];
+  member_user_ids?: string[];
+  member_role_ids?: string[];
+};
 
 export type OktaGroupDetail = {
   id: string;
@@ -766,6 +962,26 @@ export type PageTypeVarCustomizedAppGroupForAppDetail = {
   pages: number;
 };
 
+export type PageTypeVarCustomizedAppRequestDetail = {
+  items: AppRequestDetail[];
+  /**
+   * @minimum 0
+   */
+  total: number;
+  /**
+   * @minimum 1
+   */
+  page: number;
+  /**
+   * @minimum 1
+   */
+  size: number;
+  /**
+   * @minimum 0
+   */
+  pages: number;
+};
+
 export type PageTypeVarCustomizedAppSummary = {
   items: AppSummary[];
   /**
@@ -808,6 +1024,26 @@ export type PageTypeVarCustomizedAuditGroupRoleRow = {
 
 export type PageTypeVarCustomizedAuditUserGroupRow = {
   items: AuditUserGroupRow[];
+  /**
+   * @minimum 0
+   */
+  total: number;
+  /**
+   * @minimum 1
+   */
+  page: number;
+  /**
+   * @minimum 1
+   */
+  size: number;
+  /**
+   * @minimum 0
+   */
+  pages: number;
+};
+
+export type PageTypeVarCustomizedDeletionRequestDetail = {
+  items: DeletionRequestDetail[];
   /**
    * @minimum 0
    */
@@ -928,6 +1164,26 @@ export type PageTypeVarCustomizedRoleGroupListItem = {
 
 export type PageTypeVarCustomizedRoleRequestSummary = {
   items: RoleRequestSummary[];
+  /**
+   * @minimum 0
+   */
+  total: number;
+  /**
+   * @minimum 1
+   */
+  page: number;
+  /**
+   * @minimum 1
+   */
+  size: number;
+  /**
+   * @minimum 0
+   */
+  pages: number;
+};
+
+export type PageTypeVarCustomizedServicePrincipalDetail = {
+  items: ServicePrincipalDetail[];
   /**
    * @minimum 0
    */
@@ -1077,6 +1333,33 @@ export type ResolveAccessRequestBody = {
   ending_at?: string | null;
 };
 
+/**
+ * Body for PUT /api/app-requests/{id}.
+ *
+ * Each end date, when sent, replaces the requested one on approval; sent as
+ * null, it approves indefinitely. The app's tag limits still cap the result.
+ */
+export type ResolveAppRequestBody = {
+  approved: boolean;
+  /**
+   * @default
+   */
+  reason?: string | null;
+  resolved_ownership_ending_at?: string | null;
+  resolved_membership_ending_at?: string | null;
+};
+
+/**
+ * Body for PUT /api/deletion-requests/{id}.
+ */
+export type ResolveDeletionRequestBody = {
+  approved: boolean;
+  /**
+   * @default
+   */
+  reason?: string | null;
+};
+
 export type ResolveGroupRequestBody = {
   approved: boolean;
   /**
@@ -1092,6 +1375,9 @@ export type ResolveGroupRequestBody = {
   resolved_plugin_data?: {
     [key: string]: any;
   } | null;
+  resolved_grants?: NamedGrants | null;
+  access_reason?: string | null;
+  resolved_membership_ending_at?: string | null;
 };
 
 export type ResolveRoleRequestBody = {
@@ -1394,6 +1680,60 @@ export type RoleRequestSummary = {
   active_resolver?: OktaUserSummary | null;
 };
 
+/**
+ * A service principal as the service principal routes return it.
+ *
+ * `subject` (the credential's identifier) is shown to Access admins only and is
+ * null for everyone else.
+ */
+export type ServicePrincipalDetail = {
+  id: string;
+  display_name: string;
+  /**
+   * @default
+   */
+  description?: string;
+  provider: ServicePrincipalProvider;
+  created_at: string | null;
+  updated_at: string | null;
+  deleted_at?: string | null;
+  owners?: ServicePrincipalOwnerDetail[];
+  subject?: string | null;
+};
+
+/**
+ * One owner of a service principal: exactly one of `active_user` or
+ * `active_role_group` is set. Both are null when the owning user or role
+ * has been deleted.
+ */
+export type ServicePrincipalOwnerDetail = {
+  user_id?: string | null;
+  role_group_id?: string | null;
+  active_user?: OktaUserSummary | null;
+  active_role_group?: RoleGroupRef | null;
+};
+
+export type ServicePrincipalProvider = 'cloudflare';
+
+/**
+ * A service principal and the users and roles accountable for it, without its credential's subject.
+ *
+ * The shape embedded wherever a service principal appears, such as a request's requester.
+ */
+export type ServicePrincipalSummary = {
+  id: string;
+  display_name: string;
+  /**
+   * @default
+   */
+  description?: string;
+  provider: ServicePrincipalProvider;
+  created_at: string | null;
+  updated_at: string | null;
+  deleted_at?: string | null;
+  owners?: ServicePrincipalOwnerDetail[];
+};
+
 export type TagDetail = {
   id: string;
   name: string;
@@ -1468,6 +1808,19 @@ export type UpdateAppBody = {
   } | null;
   tags_to_add?: string[] | null;
   tags_to_remove?: string[] | null;
+};
+
+/**
+ * Body for PUT /api/service-principals/{id}. Every field is optional.
+ * A sent owner list replaces the owners of that kind; the resulting owner
+ * set must still name at least one owner.
+ */
+export type UpdateServicePrincipalBody = {
+  display_name?: string | null;
+  description?: string | null;
+  subject?: string | null;
+  owner_user_ids?: string[] | null;
+  owner_role_ids?: string[] | null;
 };
 
 /**
@@ -1563,11 +1916,17 @@ export type AppGroupRequestBody = {
    */
   requested_group_description?: string | null;
   requested_group_tags?: string[];
+  requested_grants?: NamedGrants;
   requested_ownership_ending_at?: string | null;
+  requested_membership_ending_at?: string | null;
   /**
    * @default
    */
   request_reason?: string | null;
+  /**
+   * @default
+   */
+  access_reason?: string | null;
   requested_group_type: string;
   requested_app_id: string;
   requested_plugin_data?: {
@@ -1658,11 +2017,17 @@ export type OktaGroupRequestBody = {
    */
   requested_group_description?: string | null;
   requested_group_tags?: string[];
+  requested_grants?: NamedGrants;
   requested_ownership_ending_at?: string | null;
+  requested_membership_ending_at?: string | null;
   /**
    * @default
    */
   request_reason?: string | null;
+  /**
+   * @default
+   */
+  access_reason?: string | null;
   requested_group_type: string;
 };
 
@@ -1745,11 +2110,17 @@ export type RoleGroupRequestBody = {
    */
   requested_group_description?: string | null;
   requested_group_tags?: string[];
+  requested_grants?: NamedGrants;
   requested_ownership_ending_at?: string | null;
+  requested_membership_ending_at?: string | null;
   /**
    * @default
    */
   request_reason?: string | null;
+  /**
+   * @default
+   */
+  access_reason?: string | null;
   requested_group_type: string;
 };
 

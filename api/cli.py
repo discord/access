@@ -22,6 +22,7 @@ import uuid
 from collections.abc import AsyncGenerator, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import datetime
+from importlib.metadata import entry_points
 from typing import Any, cast
 
 import click
@@ -129,17 +130,7 @@ def _load_plugin_commands() -> None:
     The group name must stay quoted: unquoted, TOML reads it as a `commands`
     table nested inside `access` and the command never reaches this loader.
     """
-    try:
-        from importlib.metadata import entry_points
-    except ImportError:  # pragma: no cover
-        return
-    try:
-        eps = entry_points(group="access.commands")
-    except TypeError:
-        # Older importlib.metadata returns a dict keyed by group; `EntryPoints`
-        # (3.12+) has no `.get`, hence the ignore on this back-compat branch.
-        eps = entry_points().get("access.commands", [])  # ty: ignore[unresolved-attribute]
-    for ep in eps:
+    for ep in entry_points(group="access.commands"):
         try:
             command = ep.load()
         except Exception:  # noqa: BLE001, S112 - a plugin command that fails to load must not break the CLI

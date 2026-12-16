@@ -41,6 +41,8 @@ from api.operations import (
     ModifyGroupType,
     ModifyGroupUsers,
 )
+from api.operations._deletion_requests import lock_active_target
+from api.operations._service_principals import require_role_owns_no_service_principal
 from api.operations.constraints import CheckForReason, CheckForSelfAdd
 from api.pagination import Page, validated
 from api.plugins.app_group_lifecycle import validate_group_plugin_config_or_raise
@@ -321,6 +323,9 @@ async def put_group(
     type_changed = body.type != group.type
     if type_changed and not await is_access_admin(db, current_user_id):
         raise HTTPException(403, "Current user is not an Access admin and not allowed to change group types")
+    # Checked before the rename below commits; ModifyGroupType checks it again.
+    if type_changed and isinstance(group, RoleGroup):
+        await require_role_owns_no_service_principal(group)
 
     new_plugin_data = (
         body.plugin_data if isinstance(body, _AppGroupUpdateBody) and "plugin_data" in fields_set else None
@@ -579,12 +584,14 @@ async def delete_group(group_id: str, db: DbSession, current_user_id: CurrentUse
     group = await _load_group_with_options(db, group_id)
     if group is None:
         raise HTTPException(404, "Not Found")
-    if not await _perms.can_delete_group(db, current_user_id, group):
+    if not await _perms.can_manage_group(db, current_user_id, group):
         raise HTTPException(403, "Current user is not allowed to perform this action")
     if not group.is_managed:
         raise HTTPException(400, "Groups not managed by Access cannot be modified")
     if type(group) is AppGroup and group.is_owner:
         raise HTTPException(400, "Application owner groups cannot be deleted without first deleting the application")
+    if not await lock_active_target(group_id=group.id):
+        raise HTTPException(404, "Not Found")
     await DeleteGroup(group=group, current_user_id=current_user_id).execute()
     return DeleteMessage(deleted=True)
 

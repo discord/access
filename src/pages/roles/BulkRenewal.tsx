@@ -18,6 +18,7 @@ import Select from '@mui/material/Select';
 import ToggleButton from '@mui/material/ToggleButton';
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Tooltip from '@mui/material/Tooltip';
+import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 
 import AccessRequestIcon from '../../components/icons/MoreTime';
@@ -27,10 +28,11 @@ import {DatePickerElement} from 'react-hook-form-mui/date-pickers';
 
 import {GridColDef, GridRenderCellParams} from '@mui/x-data-grid';
 import {useTheme} from '@mui/material';
+import useMediaQuery from '@mui/material/useMediaQuery';
 
 import dayjs, {Dayjs} from 'dayjs';
 
-import {displayUserName} from '../../helpers';
+import {displayUserName, requestErrorMessage} from '../../helpers';
 import {timeLimitLabel, useConstraintsForGroups} from '../../constraints';
 import ConstraintsUnavailableAlert from '../../components/ConstraintsUnavailableAlert';
 
@@ -46,6 +48,17 @@ import {
 } from '../../api/apiSchemas';
 import {isAccessAdmin} from '../../authorization';
 import BulkRenewalDataGrid from '../../components/BulkRenewalDataGrid';
+import {
+  BulkRenewalPhoneLayout,
+  BulkRenewalRows,
+  RenewalDetails,
+  phoneLayoutFormProps,
+  renewalRowName,
+  renewalStatusTint,
+  useRenewalDetails,
+} from '../../components/BulkRenewalRows';
+import {RowBadge} from '../../components/rows/RowChips';
+import {endingPhrase} from '../../components/Ending';
 import accessConfig from '../../config/accessConfig';
 
 interface Data {
@@ -64,7 +77,7 @@ interface Data {
 function createData(row: RoleGroupMapDetail, selected: number | undefined, renewValue: 'yes' | 'no' | '' = ''): Data {
   const highlight = row.id == selected ? 'Selected-' : '';
   return {
-    id: row.id!,
+    id: row.id,
     groupName: row.group?.name,
     roleName: row.role_group?.name,
     groupType: row.group?.type == 'okta_group' ? 'Group' : row.group?.type == 'app_group' ? 'App Group' : 'Role Group',
@@ -98,7 +111,7 @@ const UNTIL_JUST_NUMERIC_ID_TO_LABELS: Record<string, string> = Object.fromEntri
 const UNTIL_OPTIONS = Object.entries(UNTIL_ID_TO_LABELS).map(([id, label]) => ({id: id, label: label}));
 
 interface BulkRenewalDialogProps {
-  setOpen(open: boolean): void;
+  setOpen: (open: boolean) => void;
   rows: RoleGroupMapDetail[];
   select?: number;
 }
@@ -124,9 +137,9 @@ function BulkRenewalDialog(props: BulkRenewalDialogProps) {
     const initialStates: Record<number, 'yes' | 'no' | ''> = {};
     props.rows.forEach((row) => {
       if (row.should_expire) {
-        initialStates[row.id!] = 'no';
+        initialStates[row.id] = 'no';
       } else {
-        initialStates[row.id!] = '';
+        initialStates[row.id] = '';
       }
     });
     return initialStates;
@@ -142,6 +155,9 @@ function BulkRenewalDialog(props: BulkRenewalDialogProps) {
 
   const [until, setUntil] = React.useState(accessConfig.DEFAULT_ACCESS_TIME);
 
+  // Below `md` the grid's eight columns become rows with their own Yes and No; below `sm` the dialog fills the screen.
+  const compact = useMediaQuery(useTheme().breakpoints.down('md'), {noSsr: true});
+
   const [paginationModel, setPaginationModel] = React.useState({
     pageSize: 10,
     page: props.select != undefined ? Math.ceil((props.rows.map((e) => e.id).indexOf(props.select) + 1) / 10) - 1 : 0,
@@ -153,7 +169,7 @@ function BulkRenewalDialog(props: BulkRenewalDialogProps) {
     () =>
       currentUser.active_group_memberships?.reduce((out: Set<string>, curr: OktaUserGroupMemberDetail) => {
         if (curr.active_group?.type == 'role_group') {
-          out.add(curr.active_group!.name!);
+          out.add(curr.active_group.name);
         }
         return out;
       }, new Set<string>()) ?? new Set<string>(),
@@ -189,45 +205,53 @@ function BulkRenewalDialog(props: BulkRenewalDialogProps) {
     return [owners, members];
   }, [props.rows, rowDisallowsSelfAdd]);
 
+  // Determine if toggle should be disabled based on your conditional
+  const toggleEnabled = ({roleName, groupName, memberOrOwner}: Data) =>
+    isAccessAdmin(currentUser)
+      ? true
+      : !(
+          roleName != null &&
+          role_memberships.has(roleName) &&
+          groupName != null &&
+          ((groups_cant_add_self_owner.has(groupName) && memberOrOwner == 'Owner') ||
+            (groups_cant_add_self_member.has(groupName) && memberOrOwner == 'Member'))
+        );
+
+  // Records a Yes or No for a row, from the grid or the phone rows.
+  const setRenew = (rowId: number, newValue: string | null) => {
+    const currentValue = toggleStates[rowId] || '';
+
+    // If clicking the same button, deselect it
+    const finalValue = newValue === currentValue ? '' : (newValue as 'yes' | 'no' | '');
+
+    setToggleStates((prev) => ({
+      ...prev,
+      [rowId]: finalValue,
+    }));
+
+    // Update selected arrays
+    const rowData = props.rows.find((row) => row.id === rowId);
+    if (!rowData) return;
+
+    setSelectedYes((prev) => {
+      const filtered = prev.filter((row) => row.id !== rowId);
+      return finalValue === 'yes' ? [...filtered, rowData] : filtered;
+    });
+
+    setSelectedNo((prev) => {
+      const filtered = prev.filter((row) => row.id !== rowId);
+      return finalValue === 'no' ? [...filtered, rowData] : filtered;
+    });
+  };
+
   // Custom cell renderer for the ToggleButtonGroup
-  const renderToggleButtons = (params: GridRenderCellParams) => {
-    const handleToggleChange = (event: React.MouseEvent<HTMLElement>, newValue: string | null) => {
-      const rowId = params.row.id;
-      const currentValue = toggleStates[rowId] || '';
-
-      // If clicking the same button, deselect it
-      const finalValue = newValue === currentValue ? '' : (newValue as 'yes' | 'no' | '');
-
-      setToggleStates((prev) => ({
-        ...prev,
-        [rowId]: finalValue,
-      }));
-
-      // Update selected arrays
-      const rowData = props.rows.find((row) => row.id === rowId);
-      if (!rowData) return;
-
-      setSelectedYes((prev) => {
-        const filtered = prev.filter((row) => row.id !== rowId);
-        return finalValue === 'yes' ? [...filtered, rowData] : filtered;
-      });
-
-      setSelectedNo((prev) => {
-        const filtered = prev.filter((row) => row.id !== rowId);
-        return finalValue === 'no' ? [...filtered, rowData] : filtered;
-      });
-    };
+  const renderToggleButtons = (params: GridRenderCellParams<Data>) => {
+    const handleToggleChange = (event: React.MouseEvent<HTMLElement>, newValue: string | null) =>
+      setRenew(params.row.id, newValue);
 
     const currentValue = toggleStates[params.row.id] || '';
 
-    // Determine if toggle should be disabled based on your conditional
-    const isToggleEnabled = isAccessAdmin(currentUser)
-      ? true
-      : !(
-          role_memberships.has(params.row.roleName) &&
-          ((groups_cant_add_self_owner.has(params.row.groupName) && params.row.memberOrOwner == 'Owner') ||
-            (groups_cant_add_self_member.has(params.row.groupName) && params.row.memberOrOwner == 'Member'))
-        );
+    const isToggleEnabled = toggleEnabled(params.row);
 
     return (
       <ToggleButtonGroup
@@ -278,7 +302,7 @@ function BulkRenewalDialog(props: BulkRenewalDialogProps) {
   // on: a group's owner limit governs only the rows being renewed as
   // ownerships, and its member limit only the rest.
   const renewalMemberships = React.useMemo(
-    () => [...selectedYes, ...selectedNo].filter((m) => toggleStates[m.id!] === 'yes'),
+    () => [...selectedYes, ...selectedNo].filter((m) => toggleStates[m.id] === 'yes'),
     [selectedYes, selectedNo, toggleStates],
   );
   const ownerGroupIds = React.useMemo(
@@ -312,6 +336,10 @@ function BulkRenewalDialog(props: BulkRenewalDialogProps) {
         : Math.min(ownerTimeLimit, memberTimeLimit);
 
   const requiredReason = ownerSideConstraints.isReasonRequired(true) || memberSideConstraints.isReasonRequired(false);
+
+  // `requiredReason` fails closed while a lookup is in flight; the phone details go by the answer.
+  const reasonKnownRequired = requiredReason && !constraintsBlocked;
+  const details = useRenewalDetails(reasonKnownRequired);
 
   // Bound the duration control to whatever limit is in force, and pull the
   // user's selection down if it now exceeds it.
@@ -356,7 +384,7 @@ function BulkRenewalDialog(props: BulkRenewalDialogProps) {
 
   const complete = (completedUsersChange: RoleMembersSummary | undefined, error: RoleMembersByIdPutError | null) => {
     if (error != null) {
-      setRequestError(error.payload.toString());
+      setRequestError(requestErrorMessage(error));
       setGroupUpdatesErrored((prevValue) => prevValue + 1);
     } else {
       setGroupUpdatesCompleted((prevValue) => prevValue + 1);
@@ -374,7 +402,7 @@ function BulkRenewalDialog(props: BulkRenewalDialogProps) {
           setGroupUpdatesErrored(0);
         } else {
           setOpen(false);
-          navigate(0);
+          void navigate(0);
         }
       }
     }
@@ -432,7 +460,7 @@ function BulkRenewalDialog(props: BulkRenewalDialogProps) {
     ) {
       setSubmitting(false);
       props.setOpen(false);
-      navigate(0);
+      void navigate(0);
       return;
     }
 
@@ -440,8 +468,8 @@ function BulkRenewalDialog(props: BulkRenewalDialogProps) {
     // creates map  { role ids : {'owner' : [group ids], 'member' : [group ids]} }
     const grouped = selectedYes.reduce(
       (groups, item) => {
-        (groups[item.role_group!.id!] ||= {owner: [], member: []})[item.is_owner ? 'owner' : 'member'].push(
-          item.group!.id!,
+        (groups[item.role_group!.id] ||= {owner: [], member: []})[item.is_owner ? 'owner' : 'member'].push(
+          item.group!.id,
         );
         return groups;
       },
@@ -454,7 +482,7 @@ function BulkRenewalDialog(props: BulkRenewalDialogProps) {
     const doNotRenew = selectedNo.reduce(
       (groups, item) => {
         if (!item.should_expire && dayjs(item.ended_at) >= dayjs()) {
-          (groups[item.role_group!.id!] ||= {owner: [], member: []})[item.is_owner ? 'owner' : 'member'].push(item.id!);
+          (groups[item.role_group!.id] ||= {owner: [], member: []})[item.is_owner ? 'owner' : 'member'].push(item.id);
         }
         return groups;
       },
@@ -498,7 +526,133 @@ function BulkRenewalDialog(props: BulkRenewalDialogProps) {
   };
 
   // Generate rows with current toggle states
-  const dataRows = props.rows.map((row) => createData(row, props.select, toggleStates[row.id!] || ''));
+  const dataRows = props.rows.map((row) => createData(row, props.select, toggleStates[row.id] || ''));
+
+  const reasonField = (
+    <FormControl fullWidth sx={{margin: '7px 0'}}>
+      <TextFieldElement
+        label="Why? (provide a reason)"
+        name="reason"
+        multiline
+        rows={1}
+        required={requiredReason}
+        rules={{maxLength: 1024}}
+        parseError={(error) => {
+          if (error?.message != '') {
+            return error?.message ?? '';
+          }
+          if (error.type == 'maxLength') {
+            return 'Reason can be at most 1024 characters in length';
+          }
+          return '';
+        }}
+      />
+    </FormControl>
+  );
+
+  const durationField = (
+    <FormControl margin="normal" fullWidth sx={{margin: '7px 0'}}>
+      <InputLabel>For how long?</InputLabel>
+      <Select
+        label="For how long?"
+        name="until"
+        value={until}
+        onChange={(event) => setUntil(event.target.value)}
+        required>
+        {labels.map((label) => {
+          return (
+            <MenuItem value={label.id} key={label.id}>
+              {label.label}
+            </MenuItem>
+          );
+        })}
+      </Select>
+    </FormControl>
+  );
+
+  const customField = (
+    <FormControl margin="normal" fullWidth required sx={{margin: '7px 0'}}>
+      <DatePickerElement
+        label="Custom End Date"
+        name="customUntil"
+        shouldDisableDate={(date: Dayjs) => date.isSameOrBefore(dayjs(), 'day')}
+        maxDate={timeLimit ? dayjs().add(timeLimit, 'second') : undefined}
+        required
+      />
+    </FormControl>
+  );
+
+  // When each row's access ends or ended, with the review it already had.
+  const ending = (id: number) => {
+    const row = props.rows.find((r) => r.id === id);
+    return endingPhrase(row?.ended_at) + (row?.should_expire ? ' · reviewed, not renewed' : '');
+  };
+
+  const phoneRows = dataRows.map((row) => ({
+    id: row.id,
+    name: renewalRowName(row.roleName ?? 'The role', row.memberOrOwner, row.groupName),
+    primary: row.roleName,
+    badge: <RowBadge label={row.memberOrOwner} />,
+    lines: [row.groupType == 'Group' ? row.groupName : `${row.groupName} (${row.groupType})`, ending(row.id)],
+    tint: renewalStatusTint(row.status),
+    selected: row.id === props.select,
+    disabled: !toggleEnabled(row),
+  }));
+
+  const durationLabel = labels.find((label) => label.id === until)?.label ?? '';
+
+  if (compact) {
+    return (
+      <Dialog open fullWidth maxWidth="xl" onClose={() => props.setOpen(false)}>
+        <FormContainer<CreateRequestForm>
+          FormProps={phoneLayoutFormProps}
+          onSuccess={(formData) => submit(formData)}
+          onError={details.show}>
+          <BulkRenewalPhoneLayout
+            title="Bulk Renew Role Access"
+            onClose={() => props.setOpen(false)}
+            notices={
+              <>
+                {timeLimit ? (
+                  <Typography variant="subtitle1" sx={{color: 'text.accent', mb: 1}}>
+                    {'Access to one or more selected groups is limited to ' + timeLimitLabel(timeLimit) + '.'}
+                  </Typography>
+                ) : null}
+                {display_owner_add_constraint ? (
+                  <Typography variant="body2" sx={{color: 'text.accent', mb: 1}}>
+                    Due to group tag constraints, some roles may not be renewed since you are both a member of the role
+                    and an owner of the group. Please reach out to another group owner to renew the role membership to
+                    the group or create a role request if you own the role.
+                  </Typography>
+                ) : null}
+                <ConstraintsUnavailableAlert constraints={constraintsError} action="renewal" />
+              </>
+            }
+            error={requestError}
+            details={
+              <RenewalDetails
+                until={until}
+                duration={durationLabel}
+                reasonRequired={reasonKnownRequired}
+                open={details.open}
+                onToggle={details.toggle}>
+                <Stack sx={{gap: 1}}>
+                  {reasonField}
+                  {durationField}
+                  {until == 'custom' ? customField : null}
+                </Stack>
+              </RenewalDetails>
+            }
+            rows={<BulkRenewalRows items={phoneRows} value={(id) => toggleStates[id] || ''} onChange={setRenew} />}
+            renewing={selectedYes.length}
+            expiring={selectedNo.length}
+            submitDisabled={submitting || constraintsBlocked}
+            submitting={submitting}
+          />
+        </FormContainer>
+      </Dialog>
+    );
+  }
 
   return (
     <Dialog open fullWidth maxWidth="xl" onClose={() => props.setOpen(false)}>
@@ -534,63 +688,11 @@ function BulkRenewalDialog(props: BulkRenewalDialogProps) {
           {requestError != '' ? <Alert severity="error">{requestError}</Alert> : null}
           <ConstraintsUnavailableAlert constraints={constraintsError} action="renewal" />
           <Grid container spacing={1}>
-            <Grid size={6}>
-              <FormControl fullWidth sx={{margin: '7px 0'}}>
-                <TextFieldElement
-                  label="Why? (provide a reason)"
-                  name="reason"
-                  multiline
-                  rows={1}
-                  required={requiredReason}
-                  rules={{maxLength: 1024}}
-                  parseError={(error) => {
-                    if (error?.message != '') {
-                      return error?.message ?? '';
-                    }
-                    if (error.type == 'maxLength') {
-                      return 'Reason can be at most 1024 characters in length';
-                    }
-                    return '';
-                  }}
-                />
-              </FormControl>
-            </Grid>
+            <Grid size={6}>{reasonField}</Grid>
             <Grid size={3}>
-              <Box>
-                <FormControl margin="normal" fullWidth sx={{margin: '7px 0'}}>
-                  <InputLabel>For how long?</InputLabel>
-                  <Select
-                    label="For how long?"
-                    name="until"
-                    value={until}
-                    onChange={(event) => setUntil(event.target.value)}
-                    required>
-                    {labels.map((label) => {
-                      return (
-                        <MenuItem value={label.id} key={label.id}>
-                          {label.label}
-                        </MenuItem>
-                      );
-                    })}
-                  </Select>
-                </FormControl>
-              </Box>
+              <Box>{durationField}</Box>
             </Grid>
-            <Grid size={3}>
-              {until == 'custom' ? (
-                <Box>
-                  <FormControl margin="normal" fullWidth required sx={{margin: '7px 0'}}>
-                    <DatePickerElement
-                      label="Custom End Date"
-                      name="customUntil"
-                      shouldDisableDate={(date: Dayjs) => date.isSameOrBefore(dayjs(), 'day')}
-                      maxDate={timeLimit ? dayjs().add(timeLimit, 'second') : undefined}
-                      required
-                    />
-                  </FormControl>
-                </Box>
-              ) : null}
-            </Grid>
+            <Grid size={3}>{until == 'custom' ? <Box>{customField}</Box> : null}</Grid>
           </Grid>
           <BulkRenewalDataGrid
             rows={dataRows}
@@ -620,7 +722,7 @@ function BulkRenewalDialog(props: BulkRenewalDialogProps) {
 }
 
 interface BulkRenewalButtonProps {
-  setOpen(open: boolean): void;
+  setOpen: (open: boolean) => void;
   bulk: boolean;
   rereview?: boolean;
 }

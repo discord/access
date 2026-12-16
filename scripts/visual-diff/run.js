@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 /*
  * Renders every frontend page on the current branch and on its merge base with main, then
- * reports what changed. Run it with `npm run visual-diff`; `--help` lists the options.
+ * reports what changed. Run it with `npm run visual-diff`; `--help` lists the options, among them
+ * the widths to render at, a capture mode that saves the current branch's screenshots without
+ * diffing, and a serve mode that keeps the seeded current branch up for looking around by hand.
  *
  * The current branch is built from the working tree as it stands, uncommitted changes
  * included. The base is checked out into a temporary git worktree, and its dependency install
@@ -11,7 +13,8 @@
  * talks to Okta.
  *
  * Exits 1 when the current branch shows a console, network, or render error the base doesn't,
- * and 0 otherwise; a screenshot diff alone does not fail, since it may be intended.
+ * and 0 otherwise; a screenshot diff alone does not fail, since it may be intended. A capture
+ * exits 1 when a page fails to render; see the capture branch of `main` for what counts.
  */
 import {spawn, spawnSync} from 'node:child_process';
 import crypto from 'node:crypto';
@@ -29,16 +32,25 @@ const CACHE_DIR = path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir()
 const FIXTURES = JSON.parse(fs.readFileSync(path.join(SCRIPT_DIR, 'fixtures.json'), 'utf8'));
 const KEEP_CACHED_BUILDS = 5;
 const KEEP_CACHED_VENVS = 3;
+// The projects in playwright.config.ts.
+const WIDTHS = ['375', '768', '1440'];
 
 const USAGE = `Usage: npm run visual-diff -- [options]
 
 Renders every page on the current branch and on its merge base, and reports what changed.
 
 Options:
-  --base <ref>   Ref to diff against; the merge base of HEAD and this ref is rendered
-                 (default: origin/main)
-  --open         Serve the HTML report once the run finishes
-  --help         Show this message`;
+  --base <ref>       Ref to diff against; the merge base of HEAD and this ref is rendered
+                     (default: origin/main)
+  --widths <list>    Comma-separated widths to render at, from ${WIDTHS.join(', ')}, or "all"
+                     (default: 1440). 375 and 768 emulate a touch screen.
+  --capture          Render the current branch only and save its screenshots under
+                     .visual-diff/screenshots/<width>/ instead of diffing; fails when a page
+                     doesn't render
+  --serve            Serve the current branch on the seeded database until Ctrl-C instead of
+                     rendering, to look around by hand
+  --open             Serve the HTML report once the run finishes
+  --help             Show this message`;
 
 // ---------------------------------------------------------------------------------------------
 // Process and cleanup bookkeeping
@@ -381,12 +393,12 @@ function startStaticServer(buildDir, backendPort) {
 // Comparing the two sides
 // ---------------------------------------------------------------------------------------------
 
-/** Loads the per-page records one Playwright run wrote, keyed by page name. */
+/** Loads the per-page records one Playwright run wrote, keyed by `<width>/<page>`. */
 function readRecords(dir) {
   if (!fs.existsSync(dir)) return new Map();
   return new Map(
     fs
-      .readdirSync(dir)
+      .readdirSync(dir, {recursive: true})
       .filter((f) => f.endsWith('.json'))
       .map((f) => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')))
       .map((record) => [record.name, record]),
@@ -438,10 +450,41 @@ function summarize(baseRecords, headRecords, expectedNames) {
 // Main
 // ---------------------------------------------------------------------------------------------
 
+/** Parses `--widths` into project names, failing on a width playwright.config.ts doesn't define. */
+function parseWidths(value) {
+  const widths = value === 'all' ? WIDTHS : value.split(',').map((w) => w.trim().replace(/px$/, ''));
+  const unknown = widths.filter((w) => !WIDTHS.includes(w));
+  if (unknown.length > 0 || widths.length === 0) {
+    throw new Error(`--widths takes a comma-separated list of ${WIDTHS.join(', ')}, or "all"; got "${value}"`);
+  }
+  return [...new Set(widths)];
+}
+
+/**
+ * Seeds a side's database, starts its backend and static server, and sets `side.url`. `side`
+ * holds the checkout root, Python, and built frontend.
+ */
+async function startSide(name, side, {scratch, anchor, logs}) {
+  const db = path.join(scratch, `${name}.db`);
+  const backendLog = path.join(logs, `${name}-backend.log`);
+  await seed(side.python, side.root, db, anchor, scratch, backendLog);
+  const backendPort = await startBackend(side.python, side.root, db, scratch, backendLog);
+  side.url = `http://127.0.0.1:${await startStaticServer(side.build, backendPort)}`;
+}
+
+/** Prints a titled list, or "none" when it is empty. */
+function printList(title, items) {
+  console.log(`  ${title}:${items.length === 0 ? ' none' : ''}`);
+  for (const item of items) console.log(`    - ${item}`);
+}
+
 async function main() {
   const {values} = parseArgs({
     options: {
       base: {type: 'string', default: 'origin/main'},
+      widths: {type: 'string', default: '1440'},
+      capture: {type: 'boolean', default: false},
+      serve: {type: 'boolean', default: false},
       open: {type: 'boolean', default: false},
       help: {type: 'boolean', default: false},
     },
@@ -450,6 +493,9 @@ async function main() {
     console.log(USAGE);
     return 0;
   }
+  if (values.capture && values.serve) throw new Error('--capture and --serve are separate modes; pick one');
+  const mode = values.serve ? 'serve' : values.capture ? 'capture' : 'diff';
+  const widths = parseWidths(values.widths);
 
   const playwright = path.join(HEAD_ROOT, 'node_modules', '.bin', 'playwright');
   if (!fs.existsSync(playwright)) {
@@ -459,16 +505,94 @@ async function main() {
     throw new Error('uv is not on PATH; see the README for setup');
   });
 
-  const sha = await capture('git', ['merge-base', 'HEAD', values.base], {cwd: HEAD_ROOT});
-  const subject = await capture('git', ['log', '-1', '--format=%h %s', sha], {cwd: HEAD_ROOT});
-  log(`base: ${subject} (merge base of HEAD and ${values.base})`);
-
   fs.rmSync(OUT_DIR, {recursive: true, force: true});
   const logs = path.join(OUT_DIR, 'logs');
   fs.mkdirSync(logs, {recursive: true});
   fs.mkdirSync(path.join(CACHE_DIR, 'builds'), {recursive: true});
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'access-visual-diff-'));
   cleanups.push(() => fs.rmSync(scratch, {recursive: true, force: true}));
+
+  // Every timestamp the seed writes is an offset from this, and the browser clock is frozen
+  // relative to it. Computed once so both sides agree even across midnight.
+  const today = new Date();
+  today.setUTCHours(0, 0, 0, 0);
+  const anchor = today.toISOString();
+
+  const head = {root: HEAD_ROOT, python: null, build: path.join(scratch, 'head-build')};
+  const buildHead = async () => {
+    log('building current branch frontend');
+    await buildFrontend(HEAD_ROOT, head.build, path.join(logs, 'head-frontend.log'));
+  };
+  const browsers = () =>
+    run(playwright, ['install', 'chromium'], {cwd: HEAD_ROOT, logFile: path.join(logs, 'playwright-install.log')});
+  const config = path.join(SCRIPT_DIR, 'playwright.config.ts');
+  const playwrightEnv = (name, url, extra = {}) => ({
+    ...process.env,
+    VISUAL_DIFF_SIDE: name,
+    VISUAL_DIFF_BASE_URL: url,
+    VISUAL_DIFF_OUT_DIR: OUT_DIR,
+    VISUAL_DIFF_RESULTS_DIR: path.join(OUT_DIR, 'results', name),
+    VISUAL_DIFF_ANCHOR: anchor,
+    VISUAL_DIFF_WIDTHS: widths.join(','),
+    ...extra,
+  });
+
+  if (mode !== 'diff') {
+    head.python = await prepareVenv(HEAD_ROOT, path.join(logs, 'head-python.log'));
+    await Promise.all([buildHead(), mode === 'capture' ? browsers() : null]);
+    pruneCache(path.join(CACHE_DIR, 'venvs'), KEEP_CACHED_VENVS);
+    log('seeding and starting the backend');
+    await startSide('head', head, {scratch, anchor, logs});
+
+    if (mode === 'serve') {
+      console.log('');
+      console.log(`Serving the current branch at ${head.url}, signed in as ${FIXTURES.adminEmail}.`);
+      console.log(`Logs: ${path.relative(process.cwd(), logs)}. Press Ctrl-C to stop.`);
+      // The signal handler stops the servers and exits.
+      await new Promise(() => {});
+    }
+
+    const screenshots = path.join(OUT_DIR, 'screenshots');
+    log(`rendering current branch at ${widths.join(', ')}px`);
+    const code = await run(playwright, ['test', '--config', config], {
+      cwd: HEAD_ROOT,
+      env: playwrightEnv('head', head.url, {VISUAL_DIFF_CAPTURE_DIR: screenshots}),
+      logFile: path.join(logs, 'head-playwright.log'),
+      allowFailure: true,
+    });
+    const records = [...readRecords(path.join(OUT_DIR, 'results', 'head')).values()];
+    // With no base to tell old errors from new ones, console output and failed API calls, which
+    // main already has on many pages, are counted without failing the capture. What fails it is
+    // a page that didn't render as captured: an exception, the error or not-found page, a page
+    // still loading, a case whose `open` step failed, or a route with no case. A page that
+    // rendered only on its second attempt is listed without failing it; a page that failed both
+    // leaves no record and fails the capture through Playwright's exit code.
+    const isWarning = (error) => error.startsWith('console.error:') || error.startsWith('api:');
+    const isRetry = (error) => error.startsWith('retry:');
+    const lines = (keep) =>
+      records.flatMap(({name, errors}) => errors.filter(keep).map((error) => `${name}: ${error.split('\n')[0]}`));
+    const errors = lines((error) => !isWarning(error) && !isRetry(error));
+    const warnings = lines(isWarning);
+    const retried = records.filter(({errors}) => errors.some(isRetry)).map(({name}) => name);
+    if (code !== 0) errors.push(`Playwright exited with ${code}; see ${path.relative(process.cwd(), logs)}`);
+    fs.writeFileSync(path.join(OUT_DIR, 'summary.json'), JSON.stringify({errors, warnings, retried, records}, null, 2));
+
+    const captured = records.filter((r) => r.screenshot === 'captured').length;
+    console.log('');
+    console.log(`Captured ${captured} pages at ${widths.join(', ')}px, ${log.elapsed()}:`);
+    printList('Errors', errors);
+    if (retried.length > 0) printList('Rendered on a second attempt (the first is in the logs)', retried);
+    console.log(`  Console errors and failed API calls, listed in summary.json: ${warnings.length}`);
+    console.log('');
+    console.log(`Screenshots: ${path.relative(process.cwd(), screenshots)}`);
+    console.log(`Logs: ${path.relative(process.cwd(), logs)}`);
+    await cleanup();
+    return errors.length > 0 ? 1 : 0;
+  }
+
+  const sha = await capture('git', ['merge-base', 'HEAD', values.base], {cwd: HEAD_ROOT});
+  const subject = await capture('git', ['log', '-1', '--format=%h %s', sha], {cwd: HEAD_ROOT});
+  log(`base: ${subject} (merge base of HEAD and ${values.base})`);
 
   const worktree = path.join(scratch, 'base');
   // Registered first so an interrupted `worktree add` is undone too. Synchronous, because it
@@ -479,67 +603,34 @@ async function main() {
   });
   await run('git', ['worktree', 'add', '--quiet', '--detach', worktree, sha], {cwd: HEAD_ROOT});
 
-  // Every timestamp the seed writes is an offset from this, and the browser clock is frozen
-  // relative to it. Computed once so both sides agree even across midnight.
-  const today = new Date();
-  today.setUTCHours(0, 0, 0, 0);
-  const anchor = today.toISOString();
-
-  const browsers = run(playwright, ['install', 'chromium'], {
-    cwd: HEAD_ROOT,
-    logFile: path.join(logs, 'playwright-install.log'),
-  });
+  const installing = browsers();
   // Sequential: both sides share one venv when the lockfile is unchanged.
   const basePython = await prepareVenv(worktree, path.join(logs, 'base-python.log'));
-  const headPython = await prepareVenv(HEAD_ROOT, path.join(logs, 'head-python.log'));
+  head.python = await prepareVenv(HEAD_ROOT, path.join(logs, 'head-python.log'));
 
-  const headBuild = path.join(scratch, 'head-build');
   const [baseBuild] = await Promise.all([
     prepareBaseFrontend(worktree, sha, path.join(logs, 'base-frontend.log')),
-    (async () => {
-      log('building current branch frontend');
-      await buildFrontend(HEAD_ROOT, headBuild, path.join(logs, 'head-frontend.log'));
-    })(),
-    browsers,
+    buildHead(),
+    installing,
   ]);
   pruneCache(path.join(CACHE_DIR, 'builds'), KEEP_CACHED_BUILDS);
   pruneCache(path.join(CACHE_DIR, 'venvs'), KEEP_CACHED_VENVS);
 
   log('seeding and starting both backends');
-  const sides = {
-    base: {root: worktree, python: basePython, build: baseBuild},
-    head: {root: HEAD_ROOT, python: headPython, build: headBuild},
-  };
-  await Promise.all(
-    Object.entries(sides).map(async ([name, side]) => {
-      const db = path.join(scratch, `${name}.db`);
-      const backendLog = path.join(logs, `${name}-backend.log`);
-      await seed(side.python, side.root, db, anchor, scratch, backendLog);
-      const backendPort = await startBackend(side.python, side.root, db, scratch, backendLog);
-      side.url = `http://127.0.0.1:${await startStaticServer(side.build, backendPort)}`;
-    }),
-  );
+  const sides = {base: {root: worktree, python: basePython, build: baseBuild}, head};
+  await Promise.all(Object.entries(sides).map(([name, side]) => startSide(name, side, {scratch, anchor, logs})));
 
-  const config = path.join(SCRIPT_DIR, 'playwright.config.ts');
-  const playwrightEnv = (name) => ({
-    ...process.env,
-    VISUAL_DIFF_SIDE: name,
-    VISUAL_DIFF_BASE_URL: sides[name].url,
-    VISUAL_DIFF_OUT_DIR: OUT_DIR,
-    VISUAL_DIFF_RESULTS_DIR: path.join(OUT_DIR, 'results', name),
-    VISUAL_DIFF_ANCHOR: anchor,
-  });
-  log('rendering base');
+  log(`rendering base at ${widths.join(', ')}px`);
   await run(playwright, ['test', '--config', config, '--update-snapshots=all'], {
     cwd: HEAD_ROOT,
-    env: playwrightEnv('base'),
+    env: playwrightEnv('base', sides.base.url),
     logFile: path.join(logs, 'base-playwright.log'),
     allowFailure: true,
   });
   log('rendering current branch');
   await run(playwright, ['test', '--config', config], {
     cwd: HEAD_ROOT,
-    env: playwrightEnv('head'),
+    env: playwrightEnv('head', sides.head.url),
     logFile: path.join(logs, 'head-playwright.log'),
     allowFailure: true,
   });
@@ -552,14 +643,12 @@ async function main() {
 
   const report = path.relative(process.cwd(), path.join(OUT_DIR, 'report'));
   console.log('');
-  console.log(`Visual diff against ${subject}, ${expectedNames.length} pages, ${log.elapsed()}:`);
-  const list = (title, items) => {
-    console.log(`  ${title}:${items.length === 0 ? ' none' : ''}`);
-    for (const item of items) console.log(`    - ${item}`);
-  };
-  list('Changed pages', summary.changed);
-  list('New pages', summary.added);
-  list(
+  console.log(
+    `Visual diff against ${subject}, ${expectedNames.length} pages at ${widths.join(', ')}px, ${log.elapsed()}:`,
+  );
+  printList('Changed pages', summary.changed);
+  printList('New pages', summary.added);
+  printList(
     'Errors only on this branch',
     // React's warnings carry a component stack; the first line is enough to find it in summary.json.
     summary.newErrors.map(({name, error}) => `${name}: ${error.split('\n')[0]}`),

@@ -16,7 +16,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from api.auth.dependencies import CurrentUserId
-from api.config import settings
 from api.database import DbSession
 from api.models import App, AppGroup, OktaGroup, OktaUserGroupMember
 
@@ -112,10 +111,26 @@ async def can_manage_group(db: AsyncSession, current_user_id: str, group: OktaGr
     return await is_access_admin(db, current_user_id)
 
 
-async def can_delete_group(db: AsyncSession, current_user_id: str, group: OktaGroup) -> bool:
-    if current_user_id in settings.app_group_deleter_ids and type(group) is AppGroup and group.is_managed:
-        return True
-    return await can_manage_group(db, current_user_id, group)
+async def can_approve_deletion(
+    db: AsyncSession, current_user_id: str, *, group: OktaGroup | None = None, app: App | None = None
+) -> bool:
+    """Whether `current_user_id` may approve a request to delete `group` or `app`.
+
+    Anyone who could delete the target directly may.
+
+    Args:
+        db: The session.
+        current_user_id: The would-be approver.
+        group: The group to delete. Exactly one of `group` and `app` is given.
+        app: The app to delete.
+
+    Returns:
+        True when the user owns the group (or its app), owns the app, or is an Access admin.
+    """
+    if group is not None:
+        return await can_manage_group(db, current_user_id, group)
+    assert app is not None
+    return await is_app_owner_group_owner(db, current_user_id, app=app) or await is_access_admin(db, current_user_id)
 
 
 # --- Depends factories -----------------------------------------------------
@@ -128,17 +143,6 @@ async def require_access_admin(
     if not await is_access_admin(db, current_user_id):
         raise HTTPException(status_code=403, detail="Current user is not allowed to perform this action")
     return current_user_id
-
-
-async def require_access_admin_or_app_creator(
-    db: DbSession,
-    current_user_id: CurrentUserId,
-) -> str:
-    if current_user_id in settings.app_creator_ids:
-        return current_user_id
-    if await is_access_admin(db, current_user_id):
-        return current_user_id
-    raise HTTPException(status_code=403, detail="Current user is not allowed to perform this action")
 
 
 async def require_app_owner_or_access_admin_for_app(

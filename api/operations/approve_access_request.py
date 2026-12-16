@@ -46,6 +46,9 @@ class ApproveAccessRequest:
                 .options(joinedload(AccessRequest.active_requested_group))
                 .where(AccessRequest.id == self.access_request_id)
                 .with_for_update(of=AccessRequest)
+                # The route loads the request before calling us. Without this, the
+                # lock wait returns that cached PENDING row.
+                .execution_options(populate_existing=True)
             )
         ).first()
         assert access_request is not None

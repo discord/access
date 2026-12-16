@@ -19,7 +19,6 @@ import Typography from '@mui/material/Typography';
 
 import {FormContainer, AutocompleteElement, SelectElement, TextFieldElement} from 'react-hook-form-mui';
 import {DatePickerElement} from 'react-hook-form-mui/date-pickers';
-import {useFormContext, useWatch} from 'react-hook-form';
 
 import {
   useGroupRequestsCreate,
@@ -32,16 +31,20 @@ import {
 import AppGroupLifecyclePluginConfigurationForm from '../../components/AppGroupLifecyclePluginConfigurationForm';
 import {pluginIdForApp, extractRequestedPluginData} from './pluginConfig';
 import TagsField, {inheritedAppTags} from './TagsField';
+import {AccessLengthField, endingAt} from '../../components/AccessDuration';
+import {PrincipalsField, ROLES_IN_ROLE_ERROR, RoleOption} from '../../components/Principals';
 import {
   AppDetail,
   AppSummary,
   OktaUserDetail,
+  OktaUserSummary,
   GroupRequestDetail,
   GroupSummary,
   TagListItem,
 } from '../../api/apiSchemas';
 import {timeLimitLabel, useConstraintsForTags} from '../../constraints';
 import accessConfig, {requireDescriptions} from '../../config/accessConfig';
+import {requestErrorMessage} from '../../helpers';
 
 dayjs.extend(IsSameOrBefore);
 
@@ -53,81 +56,9 @@ const GROUP_TYPE_ID_TO_LABELS: Record<string, string> = {
 
 const GROUP_TYPE_OPTIONS = Object.entries(GROUP_TYPE_ID_TO_LABELS).map(([id, label]) => ({id, label}));
 
-// Offers only the durations the tags in force allow, and moves the field off
-// one they do not. A request the constraints forbid is not refused on submit --
-// `ApproveGroupRequest` shortens it on approval instead -- so a duration left
-// on offer here is one the requester is told they asked for and does not get.
-function OwnershipLengthField({
-  timeLimit,
-  blocked,
-  onChange,
-}: {
-  timeLimit: number | null;
-  blocked: boolean;
-  onChange: (value: string) => void;
-}) {
-  const {control, setValue} = useFormContext();
-  const selected = useWatch({control, name: 'ownershipUntil'});
-
-  const [options, defaultId] = React.useMemo<[Array<{id: string; label: string}>, string]>(() => {
-    // While the answer is unknown the limit reads as null. Holding the narrower
-    // list rather than re-offering the full one keeps a duration the tags forbid
-    // from being briefly clickable.
-    if (timeLimit == null) {
-      return blocked ? [[], accessConfig.DEFAULT_ACCESS_TIME] : [UNTIL_OPTIONS, accessConfig.DEFAULT_ACCESS_TIME];
-    }
-    const [lastId, filtered] = filterUntilLabels(timeLimit);
-    return [filtered, lastId];
-  }, [timeLimit, blocked]);
-
-  React.useEffect(() => {
-    if (timeLimit == null) return;
-    if (!options.some((option) => option.id === selected)) {
-      setValue('ownershipUntil', defaultId);
-      onChange(defaultId);
-    }
-  }, [timeLimit, options, defaultId, selected, setValue, onChange]);
-
-  return (
-    <SelectElement
-      fullWidth
-      label="Requested ownership length"
-      name="ownershipUntil"
-      options={options}
-      onChange={(value) => onChange(value)}
-      required
-    />
-  );
-}
-
 const APP_GROUP_PREFIX = 'App-';
 const APP_NAME_APP_GROUP_SEPARATOR = '-';
 const ROLE_GROUP_PREFIX = 'Role-';
-
-const UNTIL_ID_TO_LABELS: Record<string, string> = {
-  '43200': '12 Hours',
-  '432000': '5 Days',
-  '1209600': 'Two Weeks',
-  '2592000': '30 Days',
-  '7776000': '90 Days',
-  indefinite: 'Indefinite',
-  custom: 'Custom',
-} as const;
-
-const UNTIL_OPTIONS = Object.entries(UNTIL_ID_TO_LABELS).map(([id, label]) => ({id, label}));
-
-const UNTIL_NUMERIC_ID_TO_LABELS: Record<string, string> = Object.fromEntries(
-  Object.entries(UNTIL_ID_TO_LABELS).filter(([key]) => !isNaN(Number(key))),
-);
-
-// The durations still on offer under `timeLimit`, and the longest of them.
-// Indefinite is not among them, and neither is any duration over the limit;
-// Custom stays, since its own picker is bounded separately.
-function filterUntilLabels(timeLimit: number): [string, Array<{id: string; label: string}>] {
-  const withinLimit = Object.entries(UNTIL_NUMERIC_ID_TO_LABELS).filter(([key]) => Number(key) <= timeLimit);
-  const labels = [...withinLimit, ['custom', 'Custom']].map(([id, label]) => ({id, label}));
-  return [withinLimit.at(-1)?.[0] ?? 'custom', labels];
-}
 
 /**
  * The full name a request would ask for: the typed name with the prefix its type
@@ -164,7 +95,10 @@ interface CreateGroupRequestForm {
   description?: string;
   ownershipUntil?: string;
   customOwnershipUntil?: string;
+  membershipUntil?: string;
+  customMembershipUntil?: string;
   reason?: string;
+  accessReason?: string;
 }
 
 interface CreateRequestButtonProps {
@@ -198,16 +132,21 @@ function CreateRequestContainer(props: CreateRequestContainerProps) {
   const [nameInput, setNameInput] = React.useState('');
   const [selectedTags, setSelectedTags] = React.useState<Array<TagListItem>>([]);
   const [ownershipUntil, setOwnershipUntil] = React.useState(accessConfig.DEFAULT_ACCESS_TIME);
+  const [membershipUntil, setMembershipUntil] = React.useState(accessConfig.DEFAULT_ACCESS_TIME);
+  const [ownerUsers, setOwnerUsers] = React.useState<OktaUserSummary[]>([]);
+  const [ownerRoles, setOwnerRoles] = React.useState<RoleOption[]>([]);
+  const [memberUsers, setMemberUsers] = React.useState<OktaUserSummary[]>([]);
+  const [memberRoles, setMemberRoles] = React.useState<RoleOption[]>([]);
   const [requestError, setRequestError] = React.useState('');
   const [submitting, setSubmitting] = React.useState(false);
 
   const complete = (completedRequest: GroupRequestDetail | undefined, error: GroupRequestsCreateError | null) => {
     setSubmitting(false);
     if (error != null) {
-      setRequestError(error.payload.toString());
+      setRequestError(requestErrorMessage(error));
     } else {
       props.setOpen(false);
-      navigate('/group-requests/' + encodeURIComponent(completedRequest?.id ?? ''));
+      void navigate('/group-requests/' + encodeURIComponent(completedRequest?.id ?? ''));
     }
   };
 
@@ -262,6 +201,21 @@ function CreateRequestContainer(props: CreateRequestContainerProps) {
     ...(inheritedTags?.tags ?? []).map((tag) => tag.id),
   ]);
   const ownershipTimeLimit = constraints.timeLimit(true);
+  const membershipTimeLimit = constraints.timeLimit(false);
+
+  const noOwners = ownerUsers.length === 0 && ownerRoles.length === 0;
+  const namesMembers = memberUsers.length > 0 || memberRoles.length > 0;
+  const requesterNamedOwner = ownerUsers.some((u) => u.id === props.currentUser.id);
+  const namesOtherOwners = ownerRoles.length > 0 || ownerUsers.some((u) => u.id !== props.currentUser.id);
+  // The requester owning the group alone needs no justification. Once anyone else is named, every
+  // owner grant needs one when the tags require it, the requester's default ownership included.
+  const accessReasonRequired =
+    ((namesOtherOwners || namesMembers) && constraints.isReasonRequired(true)) ||
+    (namesMembers && constraints.isReasonRequired(false));
+  // A plain group named "Role-..." is filed as a role, so it cannot take roles either.
+  const requestsRole =
+    groupType === 'role_group' || (groupType === 'okta_group' && nameInput.startsWith(ROLE_GROUP_PREFIX));
+  const rolesBlocked = requestsRole && (ownerRoles.length > 0 || memberRoles.length > 0);
 
   // Look up the requested name so a taken one is flagged before submitting.
   // The search matches substrings of names and descriptions, so compare the
@@ -290,6 +244,12 @@ function CreateRequestContainer(props: CreateRequestContainerProps) {
 
     let effectiveType = formData.type;
     let appId: string | undefined = undefined;
+
+    if (rolesBlocked) {
+      setSubmitting(false);
+      setRequestError(ROLES_IN_ROLE_ERROR);
+      return;
+    }
 
     if (formData.type === 'okta_group' && formData.name.startsWith(APP_GROUP_PREFIX) && detectedAppName === '') {
       setSubmitting(false);
@@ -322,6 +282,13 @@ function CreateRequestContainer(props: CreateRequestContainerProps) {
       requested_app_id: appId,
       request_reason: formData.reason ?? '',
       requested_group_tags: selectedTags.map((t) => t.id),
+      requested_grants: {
+        owner_user_ids: ownerUsers.map((u) => u.id),
+        owner_role_ids: ownerRoles.map((r) => r.id),
+        member_user_ids: memberUsers.map((u) => u.id),
+        member_role_ids: memberRoles.map((r) => r.id),
+      },
+      access_reason: namesOtherOwners || namesMembers ? (formData.accessReason ?? '') : '',
       ...(effectiveType === 'app_group' && requestPluginId ? {requested_plugin_data: requestedPluginData} : {}),
     } as Parameters<typeof createRequest.mutate>[0]['body'];
 
@@ -330,17 +297,9 @@ function CreateRequestContainer(props: CreateRequestContainerProps) {
       return;
     }
 
-    switch (formData.ownershipUntil) {
-      case 'indefinite':
-        break;
-      case 'custom':
-        body.requested_ownership_ending_at = (formData.customOwnershipUntil as unknown as Dayjs).toISOString();
-        break;
-      default:
-        body.requested_ownership_ending_at = dayjs()
-          .add(parseInt(formData.ownershipUntil ?? '0', 10), 'seconds')
-          .toISOString();
-        break;
+    body.requested_ownership_ending_at = endingAt(formData.ownershipUntil, formData.customOwnershipUntil);
+    if (namesMembers) {
+      body.requested_membership_ending_at = endingAt(formData.membershipUntil, formData.customMembershipUntil);
     }
 
     createRequest.mutate({body});
@@ -348,7 +307,7 @@ function CreateRequestContainer(props: CreateRequestContainerProps) {
 
   return (
     <FormContainer<CreateGroupRequestForm>
-      defaultValues={{type: 'okta_group', ownershipUntil: '1209600'}}
+      defaultValues={{type: 'okta_group', ownershipUntil: '1209600', membershipUntil: '1209600'}}
       onSuccess={(formData) => submit(formData)}>
       <DialogTitle> Create Group Request</DialogTitle>
       <DialogContent>
@@ -358,14 +317,18 @@ function CreateRequestContainer(props: CreateRequestContainerProps) {
           sx={{
             color: 'text.accent',
           }}>
-          If this request is approved, you will be added as the group owner.
+          {noOwners
+            ? 'If this request is approved, you will be added as the group owner.'
+            : requesterNamedOwner
+              ? 'If this request is approved, you and the other owners named below will be the group owners.'
+              : 'If this request is approved, the owners named below will be the group owners. You will not be one.'}
         </Typography>
         <FormControl size="small" margin="normal" fullWidth>
           <SelectElement
             label="Group Type"
             name="type"
             options={GROUP_TYPE_OPTIONS}
-            onChange={(value) => {
+            onChange={(value: 'okta_group' | 'app_group' | 'role_group') => {
               setGroupType(value);
             }}
             required
@@ -381,7 +344,7 @@ function CreateRequestContainer(props: CreateRequestContainerProps) {
               // Show the app the form holds. rhf-mui otherwise displays the entry of `options`
               // matching the form value, and `options` is a search this field's input drives: an
               // in-flight search empties it, so the selection blanks and the input resets.
-              transform={{input: (app) => app ?? null}}
+              transform={{input: (app?: (typeof appSearchOptions)[number] | null) => app ?? null}}
               autocompleteProps={{
                 getOptionLabel: (option) => option.name,
                 isOptionEqualToValue: (option, value) => option.id === value?.id,
@@ -465,6 +428,15 @@ function CreateRequestContainer(props: CreateRequestContainerProps) {
             onSearchChange={setTagSearchInput}
           />
         </FormControl>
+        <PrincipalsField
+          label="Owners"
+          users={ownerUsers}
+          roles={ownerRoles}
+          onUsersChange={setOwnerUsers}
+          onRolesChange={setOwnerRoles}
+          rolesDisallowed={requestsRole}
+          helperText="Leave empty to make yourself the owner."
+        />
         <FormControl margin="normal" fullWidth>
           {ownershipTimeLimit != null && (
             <Typography
@@ -483,7 +455,9 @@ function CreateRequestContainer(props: CreateRequestContainerProps) {
               alignItems: 'flex-start',
             }}>
             <Grid size={6}>
-              <OwnershipLengthField
+              <AccessLengthField
+                name="ownershipUntil"
+                label="Requested ownership length"
                 timeLimit={ownershipTimeLimit}
                 blocked={constraints.blocked}
                 onChange={setOwnershipUntil}
@@ -502,6 +476,55 @@ function CreateRequestContainer(props: CreateRequestContainerProps) {
             </Grid>
           </Grid>
         </FormControl>
+        <PrincipalsField
+          label="Members"
+          users={memberUsers}
+          roles={memberRoles}
+          onUsersChange={setMemberUsers}
+          onRolesChange={setMemberRoles}
+          rolesDisallowed={requestsRole}
+        />
+        {namesMembers && (
+          <FormControl margin="normal" fullWidth>
+            {membershipTimeLimit != null && (
+              <Typography
+                variant="subtitle2"
+                sx={{
+                  color: 'text.accent',
+                  marginBottom: '12px',
+                }}>
+                {'Membership is limited to ' + timeLimitLabel(membershipTimeLimit) + ' by a tag constraint.'}
+              </Typography>
+            )}
+            <Grid
+              container
+              spacing={2}
+              sx={{
+                alignItems: 'flex-start',
+              }}>
+              <Grid size={6}>
+                <AccessLengthField
+                  name="membershipUntil"
+                  label="Requested membership length"
+                  timeLimit={membershipTimeLimit}
+                  blocked={constraints.blocked}
+                  onChange={setMembershipUntil}
+                />
+              </Grid>
+              <Grid size={6}>
+                {membershipUntil === 'custom' && (
+                  <DatePickerElement
+                    label="Custom Membership End Date"
+                    name="customMembershipUntil"
+                    shouldDisableDate={(date: Dayjs) => date.isSameOrBefore(dayjs(), 'day')}
+                    sx={{width: '100%'}}
+                    required
+                  />
+                )}
+              </Grid>
+            </Grid>
+          </FormControl>
+        )}
         <FormControl margin="normal" fullWidth>
           <TextFieldElement
             label="Why do you need this group?"
@@ -517,13 +540,35 @@ function CreateRequestContainer(props: CreateRequestContainerProps) {
             required
           />
         </FormControl>
+        {(namesOtherOwners || namesMembers) && (
+          <FormControl margin="normal" fullWidth>
+            <TextFieldElement
+              label="Why do the owners and members named above need this access?"
+              name="accessReason"
+              multiline
+              rows={3}
+              rules={{maxLength: 1024}}
+              parseError={(error) => {
+                if (error?.message) return error.message;
+                if (error?.type === 'maxLength') return 'Justification can be at most 1024 characters';
+                return '';
+              }}
+              helperText={
+                accessReasonRequired
+                  ? "This group's tags require a justification for the access you named."
+                  : 'Recorded as the reason for each owner and member you named.'
+              }
+              required={accessReasonRequired}
+            />
+          </FormControl>
+        )}
         {requestPluginId && (
           <AppGroupLifecyclePluginConfigurationForm entityType="group" selectedPluginId={requestPluginId} />
         )}
       </DialogContent>
       <DialogActions>
         <Button onClick={() => props.setOpen(false)}>Cancel</Button>
-        <Button type="submit" disabled={submitting || nameTaken}>
+        <Button type="submit" disabled={submitting || nameTaken || rolesBlocked}>
           {submitting ? <CircularProgress size={24} /> : 'Submit'}
         </Button>
       </DialogActions>

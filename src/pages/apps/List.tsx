@@ -17,6 +17,8 @@ import TableRow from '@mui/material/TableRow';
 import {useCurrentUser} from '../../authentication';
 import ChangeTitle from '../../tab-title';
 import CreateUpdateApp from './CreateUpdate';
+import {isAccessAdmin} from '../../authorization';
+import CreateAppRequest from '../app_requests/Create';
 import {emptyTableRows, perPage} from '../../helpers';
 import {useApps} from '../../api/apiComponents';
 import {AppSummary} from '../../api/apiSchemas';
@@ -25,9 +27,16 @@ import TableTopBar, {TableTopBarAutocomplete} from '../../components/TableTopBar
 import LinkTableRow from '../../components/LinkTableRow';
 import MarkdownDescription from '../../components/MarkdownDescription';
 import {useSearchInput} from '../../useSearchInput';
+import useMediaQuery from '@mui/material/useMediaQuery';
+import {useTheme} from '@mui/material/styles';
+import {AccessRow, AccessRowList} from '../../components/rows/AccessRow';
+import {RowsPagination} from '../../components/rows/RowsPagination';
+import {RowsFallback} from '../../components/rows/EmptyRows';
 
 export default function ListApps() {
   const navigate = useNavigate();
+  // Below `md` the table, at least 650px wide, becomes rows.
+  const compact = useMediaQuery(useTheme().breakpoints.down('md'), {noSsr: true});
   const currentUser = useCurrentUser();
 
   const [searchParams, setSearchParams] = useSearchParams();
@@ -44,7 +53,7 @@ export default function ListApps() {
     setRowsPerPage(parseInt(searchParams.get('size') ?? '20', 10));
   }, [searchParams]);
 
-  const {data} = useApps({
+  const {data, error} = useApps({
     queryParams: Object.assign({page: page + 1, size: rowsPerPage}, searchQuery == null ? null : {q: searchQuery}),
   });
 
@@ -57,7 +66,7 @@ export default function ListApps() {
 
   // If there's only one search result, just redirect to that app's page
   if (searchQuery != null && totalRows == 1) {
-    navigate('/apps/' + rows[0].name, {
+    void navigate('/apps/' + rows[0].name, {
       replace: true,
     });
   }
@@ -102,21 +111,61 @@ export default function ListApps() {
     setSearchQuery(newValue);
   };
 
+  const search = (
+    <TableTopBarAutocomplete
+      options={searchRows.map((row: AppSummary) => row.name)}
+      onChange={handleSearchSubmit}
+      onInputChange={(event, newInputValue) => setSearchInput(newInputValue)}
+      defaultValue={searchQuery}
+    />
+  );
+
+  if (compact) {
+    return (
+      <>
+        <ChangeTitle title="Apps" />
+        <Paper>
+          <TableTopBar title="Applications" search={search}>
+            <Button variant="contained" onClick={() => void navigate('/tags/')} endIcon={<TagIcon />}>
+              Tags
+            </Button>
+            <CreateUpdateApp currentUser={currentUser}></CreateUpdateApp>
+            {!isAccessAdmin(currentUser) && <CreateAppRequest currentUser={currentUser} />}
+          </TableTopBar>
+          <AccessRowList aria-label="apps">
+            {rows.map((row: AppSummary) => (
+              <AccessRow
+                key={row.id}
+                to={`/apps/${row.name}`}
+                primary={row.name}
+                secondary={<MarkdownDescription description={row.description} inline />}
+              />
+            ))}
+          </AccessRowList>
+          <RowsFallback data={data} error={error} />
+          <RowsPagination
+            count={totalRows}
+            rowsPerPage={rowsPerPage}
+            page={page}
+            onPageChange={handleChangePage}
+            onRowsPerPageChange={handleChangeRowsPerPage}
+          />
+        </Paper>
+      </>
+    );
+  }
+
   return (
     <>
       <ChangeTitle title="Apps" />
       <TableContainer component={Paper}>
         <TableTopBar title="Applications">
-          <Button variant="contained" onClick={() => navigate('/tags/')} endIcon={<TagIcon />}>
+          <Button variant="contained" onClick={() => void navigate('/tags/')} endIcon={<TagIcon />}>
             Tags
           </Button>
           <CreateUpdateApp currentUser={currentUser}></CreateUpdateApp>
-          <TableTopBarAutocomplete
-            options={searchRows.map((row: AppSummary) => row.name)}
-            onChange={handleSearchSubmit}
-            onInputChange={(event, newInputValue) => setSearchInput(newInputValue)}
-            defaultValue={searchQuery}
-          />
+          {!isAccessAdmin(currentUser) && <CreateAppRequest currentUser={currentUser} />}
+          {search}
         </TableTopBar>
         <Table sx={{minWidth: 650}} size="small" aria-label="apps">
           <TableHead>

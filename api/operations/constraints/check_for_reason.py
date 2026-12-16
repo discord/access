@@ -1,4 +1,6 @@
-from sqlalchemy import select
+from collections.abc import Sequence
+
+from sqlalchemy import inspect, select
 from sqlalchemy.orm import (
     selectin_polymorphic,
     selectinload,
@@ -15,13 +17,16 @@ class CheckForReason:
         self,
         group: OktaGroup | str,
         reason: str | None,
-        members_to_add: list[str] | None = None,
-        owners_to_add: list[str] | None = None,
+        members_to_add: Sequence[str | OktaGroup] | None = None,
+        owners_to_add: Sequence[str | OktaGroup] | None = None,
     ):
         # `members_to_add` / `owners_to_add` are id lists: OktaUser ids for the
         # direct group path (execute_for_group), or the group ids a role is
-        # added to for the role path (execute_for_role).
+        # added to for the role path (execute_for_role). An unsaved group, as
+        # prepared by `prospective_group`, can stand in for a group not created
+        # yet: as `group` on the direct path, or in the lists on the role path.
         self.group_id = group if isinstance(group, str) else group.id
+        self.prospective = group if isinstance(group, OktaGroup) and _unsaved(group) else None
 
         self.reason = reason
 
@@ -34,16 +39,19 @@ class CheckForReason:
 
     async def execute_for_group(self) -> tuple[bool, str]:
         group = (
-            await db.session.scalars(
-                select(OktaGroup)
-                .options(
-                    selectin_polymorphic(OktaGroup, [AppGroup, RoleGroup]),
-                    *effective_constraint_options(),
+            self.prospective
+            or (
+                await db.session.scalars(
+                    select(OktaGroup)
+                    .options(
+                        selectin_polymorphic(OktaGroup, [AppGroup, RoleGroup]),
+                        *effective_constraint_options(),
+                    )
+                    .where(OktaGroup.deleted_at.is_(None))
+                    .where(OktaGroup.id == self.group_id)
                 )
-                .where(OktaGroup.deleted_at.is_(None))
-                .where(OktaGroup.id == self.group_id)
-            )
-        ).first()
+            ).first()
+        )
         assert group is not None
 
         if self.invalid_reason(self.reason):
@@ -77,15 +85,7 @@ class CheckForReason:
 
         if self.invalid_reason(self.reason):
             if len(self.members_to_add) > 0:
-                new_member_groups = (
-                    await db.session.scalars(
-                        select(OktaGroup)
-                        .options(selectinload(OktaGroup.active_group_tags).joinedload(OktaGroupTagMap.active_tag))
-                        .where(OktaGroup.is_managed.is_(True))
-                        .where(OktaGroup.id.in_(self.members_to_add))
-                        .where(OktaGroup.deleted_at.is_(None))
-                    )
-                ).all()
+                new_member_groups = await _target_groups(self.members_to_add)
                 for member_group in new_member_groups:
                     require_member_reason = coalesce_constraints(
                         constraint_key=Tag.REQUIRE_MEMBER_REASON_CONSTRAINT_KEY,
@@ -99,15 +99,7 @@ class CheckForReason:
                         )
 
             if len(self.owners_to_add) > 0:
-                new_owner_groups = (
-                    await db.session.scalars(
-                        select(OktaGroup)
-                        .options(selectinload(OktaGroup.active_group_tags).joinedload(OktaGroupTagMap.active_tag))
-                        .where(OktaGroup.is_managed.is_(True))
-                        .where(OktaGroup.id.in_(self.owners_to_add))
-                        .where(OktaGroup.deleted_at.is_(None))
-                    )
-                ).all()
+                new_owner_groups = await _target_groups(self.owners_to_add)
                 for owner_group in new_owner_groups:
                     require_owner_reason = coalesce_constraints(
                         constraint_key=Tag.REQUIRE_OWNER_REASON_CONSTRAINT_KEY,
@@ -120,3 +112,27 @@ class CheckForReason:
                             + f"to {owner_group.name} group is required due to group tags",
                         )
         return True, ""
+
+
+def _unsaved(group: OktaGroup) -> bool:
+    """Whether `group` has not been added to the database."""
+    return inspect(group).transient
+
+
+async def _target_groups(groups: Sequence[str | OktaGroup]) -> list[OktaGroup]:
+    """The managed groups a role is being added to: unsaved ones as given, the rest loaded with their tags."""
+    ids = [g for g in groups if isinstance(g, str)]
+    loaded = (
+        (
+            await db.session.scalars(
+                select(OktaGroup)
+                .options(selectinload(OktaGroup.active_group_tags).joinedload(OktaGroupTagMap.active_tag))
+                .where(OktaGroup.is_managed.is_(True))
+                .where(OktaGroup.id.in_(ids))
+                .where(OktaGroup.deleted_at.is_(None))
+            )
+        ).all()
+        if ids
+        else []
+    )
+    return list(loaded) + [g for g in groups if isinstance(g, OktaGroup)]

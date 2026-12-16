@@ -465,31 +465,37 @@ def create_app(testing: bool | None = False) -> FastAPI:
     # Routers
     from api.routers import (
         access_requests,
+        app_requests,
         apps,
         audit,
         bugs,
         constraints,
+        deletion_requests,
         group_requests,
         groups,
         health,
         plugins,
         role_requests,
         roles,
+        service_principals,
         tags,
         users,
     )
 
     app.include_router(health.router, responses=DEFAULT_ERROR_RESPONSES)
     app.include_router(access_requests.router, responses=DEFAULT_ERROR_RESPONSES)
+    app.include_router(app_requests.router, responses=DEFAULT_ERROR_RESPONSES)
     app.include_router(apps.router, responses=DEFAULT_ERROR_RESPONSES)
     app.include_router(audit.router, responses=DEFAULT_ERROR_RESPONSES)
     app.include_router(bugs.router, responses=DEFAULT_ERROR_RESPONSES)
     app.include_router(constraints.router, responses=DEFAULT_ERROR_RESPONSES)
+    app.include_router(deletion_requests.router, responses=DEFAULT_ERROR_RESPONSES)
     app.include_router(group_requests.router, responses=DEFAULT_ERROR_RESPONSES)
     app.include_router(groups.router, responses=DEFAULT_ERROR_RESPONSES)
     app.include_router(plugins.router, responses=DEFAULT_ERROR_RESPONSES)
     app.include_router(role_requests.router, responses=DEFAULT_ERROR_RESPONSES)
     app.include_router(roles.router, responses=DEFAULT_ERROR_RESPONSES)
+    app.include_router(service_principals.router, responses=DEFAULT_ERROR_RESPONSES)
     app.include_router(tags.router, responses=DEFAULT_ERROR_RESPONSES)
     app.include_router(users.router, responses=DEFAULT_ERROR_RESPONSES)
 

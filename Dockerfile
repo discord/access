@@ -48,12 +48,14 @@ RUN --mount=type=secret,id=ACCESS_CONFIG_OVERRIDE \
   ACCESS_CONFIG_FILE=$(test -f config/config.override.json && echo config.override.json) npm run build
 
 # Build step #2: build the API with the client as static files
-FROM python:3.15
+# Keep the tag's version in step with .python-version; the docker-build workflow
+# fails when they differ.
+FROM python:3.13
 ARG SENTRY_RELEASE=""
 WORKDIR /app
 
 # Pull the uv binary from its published image and point it at the base
-# image's interpreter (UV_PYTHON_DOWNLOADS=0 — no managed-Python download).
+# image's interpreter (UV_PYTHON_DOWNLOADS=0: no managed-Python download).
 # The project venv lives at /app/.venv; putting it on PATH exposes both
 # `gunicorn` and the `access` console script (entry point api.cli:cli)
 # for CronJobs and other CLI invocations.
@@ -68,14 +70,20 @@ COPY --from=build-step /app/build ./build
 # Install dependencies first from the frozen lockfile (this layer is cached
 # until pyproject.toml/uv.lock change), then the project itself. --no-dev
 # keeps the dev/test dependency groups out of the production image.
+#
+# --python names the base image's interpreter by path because the image also
+# carries Debian's system Python under /usr/bin, which uv would otherwise accept
+# for a matching version. It is a flag rather than UV_PYTHON so that later
+# `uv pip install`s (the plugins below, and images built FROM this one) still
+# target /app/.venv instead of that interpreter.
 COPY pyproject.toml uv.lock .python-version ./
-RUN uv sync --frozen --no-install-project --no-dev
+RUN uv sync --frozen --no-install-project --no-dev --python /usr/local/bin/python3
 COPY ./api ./api
 COPY ./migrations ./migrations
 COPY ./config ./config
 COPY alembic.ini ./
 
-RUN uv sync --frozen --no-dev
+RUN uv sync --frozen --no-dev --python /usr/local/bin/python3
 
 # Constrain every later `uv pip install` (the plugin installs below, and any in an
 # image built FROM this one) to the exact versions in uv.lock. `uv pip install`

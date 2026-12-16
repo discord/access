@@ -17,6 +17,5 @@ from api.auth.permissions import (  # noqa: F401
     is_app_owner_group_owner,
     is_group_owner,
     require_access_admin,
-    require_access_admin_or_app_creator,
     require_app_owner_or_access_admin_for_app,
 )

@@ -23,6 +23,14 @@ that area:
 - **Syncer or notification-plugin work** → `.claude/access-dev-sync.md` — the sync authority
   model and notification cadence.
 
+`REVIEWING.md` at the repository root is the review policy distilled from this file and the
+companion docs. The AI review gate (`.github/workflows/ai-review.yml`, scripts under
+`.github/ai-review/`) builds its prompt from it, adding a companion doc to the prompt when the
+pull request touches the paths that doc covers (the mapping is `COMPANION_DOCS` in
+`.github/ai-review/runner.mjs`). When a rule here changes, update `REVIEWING.md` in the same
+change, and keep its "Enforced by other checks" list current as deterministic CI checks are added
+so the gate does not re-report what they catch.
+
 ## Stack
 
 **Backend:** FastAPI + Pydantic v2 + **async** SQLAlchemy 2.0 (asyncio) + Alembic
@@ -546,8 +554,6 @@ per-group `Depends` factory):
    tag constraints. Can approve any request. When building flows where an admin overrides a
    tag constraint, prefer surfacing the constraint to them first rather than silently bypassing
    it — the exemption is intentional, but the admin should know what they're overriding.
-   (`require_access_admin_or_app_creator` is a related variant that also admits configured app
-   creators.)
 2. **App owner** — member or owner of an app's owner group.
    `require_app_owner_or_access_admin_for_app` (exposed as the `AppForOwner` type alias).
 3. **Group/role owner** — designated owner of a specific group or role. Checked **inline** in
@@ -621,9 +627,11 @@ belongs in one of those plugins, not upstream.
 **The plugin interface is async (Access 2.0).** `pluggy` never awaits, so a hook call returns a
 list of coroutines that Access drives to completion via `run_hooks_to_completion`
 (`api/plugins/_async_dispatch.py`). Consequently hook implementations across all four surfaces —
-notifications, conditional access, `metrics_reporter` (`record_*` etc.; `batch_metrics` is an
-async context manager), and the app-group-lifecycle *lifecycle* hooks — must be `async def`, and
-`verify_async_impls` fails fast at hook load if one is registered as a plain `def`. Do blocking
+notifications, conditional access, `metrics_reporter` (`record_counter`, `record_histogram`), and
+the app-group-lifecycle *lifecycle* hooks — must be `async def`, and
+`verify_async_impls` fails fast at hook load if one is registered as a plain `def`;
+`verify_known_hooks` likewise rejects an implementation of a hook the spec doesn't define
+(unless marked `optionalhook=True`), so a removed hook can't linger uncalled. Do blocking
 I/O off the event loop: prefer a native async client (`httpx`, an SDK's async client) and fall
 back to `await asyncio.to_thread(...)` only for sync-only dependencies. The pure
 metadata/config/status/validation hooks stay **sync**. Plugin-contributed

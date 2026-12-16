@@ -1,10 +1,19 @@
 import React from 'react';
+import Chip from '@mui/material/Chip';
 import Select, {SelectChangeEvent} from '@mui/material/Select';
 import MenuItem from '@mui/material/MenuItem';
 import FormControl from '@mui/material/FormControl';
 import InputLabel from '@mui/material/InputLabel';
+import Stack from '@mui/material/Stack';
 
 export type StatusFilterValue = 'PENDING' | 'APPROVED' | 'REJECTED' | 'ALL';
+
+const OPTIONS: Array<[StatusFilterValue, string]> = [
+  ['ALL', 'All'],
+  ['PENDING', 'Pending'],
+  ['APPROVED', 'Approved'],
+  ['REJECTED', 'Rejected'],
+];
 
 interface StatusFilterProps {
   value: StatusFilterValue;
@@ -16,11 +25,35 @@ export default function StatusFilter({value, onChange}: StatusFilterProps) {
     <FormControl size="small" sx={{minWidth: 120}}>
       <InputLabel id="status-filter-label">Status</InputLabel>
       <Select labelId="status-filter-label" value={value} label="Status" onChange={onChange}>
-        <MenuItem value="ALL">All</MenuItem>
-        <MenuItem value="PENDING">Pending</MenuItem>
-        <MenuItem value="APPROVED">Approved</MenuItem>
-        <MenuItem value="REJECTED">Rejected</MenuItem>
+        {OPTIONS.map(([option, label]) => (
+          <MenuItem key={option} value={option}>
+            {label}
+          </MenuItem>
+        ))}
       </Select>
     </FormControl>
+  );
+}
+
+interface StatusFilterChipsProps {
+  value: StatusFilterValue;
+  onChange: (value: StatusFilterValue) => void;
+}
+
+// The same filter as a row of chips, one tap per status.
+export function StatusFilterChips({value, onChange}: StatusFilterChipsProps) {
+  return (
+    <Stack direction="row" role="group" aria-label="Status" useFlexGap sx={{gap: 1, flexWrap: 'wrap'}}>
+      {OPTIONS.map(([option, label]) => (
+        <Chip
+          key={option}
+          label={label}
+          color={option === value ? 'primary' : 'default'}
+          variant={option === value ? 'filled' : 'outlined'}
+          aria-pressed={option === value}
+          onClick={() => onChange(option)}
+        />
+      ))}
+    </Stack>
   );
 }

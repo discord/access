@@ -15,7 +15,6 @@ import Divider from '@mui/material/Divider';
 import EditIcon from '@mui/icons-material/Edit';
 import FormControl from '@mui/material/FormControl';
 import Grid from '@mui/material/Grid';
-import IconButton from '@mui/material/IconButton';
 import Typography from '@mui/material/Typography';
 
 import {CheckboxElement, FormContainer, RadioButtonGroup, TextFieldElement} from 'react-hook-form-mui';
@@ -43,6 +42,8 @@ import {DORMANT_UNTIL_ENABLED, TagSettings, tighteningEffects} from './tagChange
 import {OktaUserDetail, TagDetail} from '../../api/apiSchemas';
 import {isAccessAdmin} from '../../authorization';
 import accessConfig, {requireDescriptions} from '../../config/accessConfig';
+import {requestErrorMessage} from '../../helpers';
+import {HeaderAction} from '../../components/HeaderActions';
 
 interface TagButtonProps {
   setOpen(open: boolean): void;
@@ -58,9 +59,13 @@ function TagButton(props: TagButtonProps) {
     );
   } else {
     return (
-      <IconButton aria-label="edit" onClick={() => props.setOpen(true)}>
-        <EditIcon />
-      </IconButton>
+      <HeaderAction
+        label="Edit"
+        aria-label="edit"
+        icon={<EditIcon />}
+        onClick={() => props.setOpen(true)}
+        opensDialog
+      />
     );
   }
 }
@@ -480,13 +485,13 @@ function TagDialog(props: TagDialogProps) {
   const complete = (completedTag: TagDetail | undefined, error: TagsCreateError | TagByIdPutError | null) => {
     setSubmitting(false);
     if (error != null) {
-      setRequestError(error.payload.toString());
+      setRequestError(requestErrorMessage(error));
     } else {
       props.setOpen(false);
       if ((props.tag?.name ?? '') == (completedTag?.name ?? '')) {
-        navigate(0);
+        void navigate(0);
       } else {
-        navigate('/tags/' + encodeURIComponent(completedTag?.name ?? ''));
+        void navigate('/tags/' + encodeURIComponent(completedTag?.name ?? ''));
       }
     }
   };

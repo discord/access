@@ -17,6 +17,10 @@ from api.models import (
     RoleGroupMap,
 )
 from api.operations._lifecycle_fan_out import defer_or_invoke_lifecycle_hook
+from api.operations._service_principals import (
+    remove_deleted_service_principal_owners,
+    require_role_owns_no_service_principal,
+)
 from api.operations.modify_group_users import ModifyGroupUsers
 from api.operations.modify_groups_time_limit import ModifyGroupsTimeLimit
 from api.operations.modify_role_groups import ModifyRoleGroups
@@ -75,6 +79,7 @@ class ModifyGroupType:
 
             # Clean-up the old child table row
             if type(group) is RoleGroup:
+                await require_role_owns_no_service_principal(group)
                 # Bail if changing away from RoleGroup for a group whose name uses the
                 # reserved Role- prefix; non-RoleGroup groups must not carry that prefix
                 if type(self.group_changes) is not RoleGroup and group.name.startswith(
@@ -105,6 +110,7 @@ class ModifyGroupType:
                 ).execute()
                 await db.session.commit()
 
+                await remove_deleted_service_principal_owners(group)
                 await db.session.execute(
                     delete(cast(Table, RoleGroup.__table__)).where(RoleGroup.__table__.c.id == group_id)
                 )
