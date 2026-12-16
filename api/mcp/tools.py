@@ -55,6 +55,7 @@ import json
 import logging
 from typing import TYPE_CHECKING, Any
 
+from fastapi import HTTPException
 from mcp.types import ToolAnnotations
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import func, nullsfirst, or_, select
@@ -62,7 +63,7 @@ from sqlalchemy.orm import joinedload, noload, selectin_polymorphic, selectinloa
 
 from api.auth.permissions import can_manage_group
 from api.context import get_request_context
-from api.exceptions import ConflictError, InvalidRequestError
+from api.exceptions import AccessException, ConflictError, InvalidRequestError
 from api.extensions import db as _db_shim
 from api.mcp.auth import (
     MCP_SCOPE_CREATE_REQUESTS,
@@ -114,6 +115,8 @@ from api.schemas import (
     TagDetail,
     TagListItem,
 )
+from api.schemas.app_requests import CreateAppRequestBody
+from api.schemas.deletion_requests import CreateDeletionRequestBody
 from api.schemas.requests_schemas import _AppGroupRequestBody
 
 if TYPE_CHECKING:
@@ -131,9 +134,8 @@ MCP_DEFAULT_PAGE_SIZE = 50
 # Tool annotations. These are advisory hints — compliant MCP clients use
 # them to decide whether to auto-allow a call in modes like Claude Code's
 # `--dangerously-skip-permissions`. They do not enforce anything on the
-# server side and a non-compliant client can ignore them. The structural
-# defense remains: writes only file PENDING proposals, and approval is
-# never exposed via MCP.
+# server side. Only requests can be submitted. Existing conditional
+# access policies can resolve them during submission.
 #
 # Reads: pure DB reads of Access state. open_world_hint=False because the
 # tool's domain of interaction is bounded (Access's DB).
@@ -141,11 +143,7 @@ _READ_ANNOTATIONS = ToolAnnotations(
     read_only_hint=True,
     open_world_hint=False,
 )
-# Writes: file PENDING request rows. destructive_hint=False is the honest
-# framing — these tools do not effect a state change on their own; a
-# human still has to approve through a different surface. Not idempotent
-# (each call creates a fresh request record and emits an audit log entry,
-# even though the supersede-prior-pending logic ends older duplicates).
+# Retrying a proposal can supersede an earlier pending request.
 _WRITE_PROPOSAL_ANNOTATIONS = ToolAnnotations(
     read_only_hint=False,
     destructive_hint=False,
@@ -373,6 +371,7 @@ def register_tools(mcp: MCPServer) -> None:
     _register_access_request_tools(mcp)
     _register_role_request_tools(mcp)
     _register_group_request_tools(mcp)
+    _register_app_request_tools(mcp)
     _register_audit_tool(mcp)
     _register_write_tools(mcp)
 
@@ -1551,3 +1550,117 @@ def _register_write_tools(mcp: MCPServer) -> None:
                     body.requested_group_type,
                 )
             return GroupRequestDetail.model_validate(refreshed or gr, from_attributes=True).model_dump_json()
+
+
+async def _submit_app_request(body: CreateAppRequestBody | CreateDeletionRequestBody) -> str:
+    from api.routers.app_requests import post_app_request
+    from api.routers.deletion_requests import post_deletion_request
+
+    user_id = get_mcp_user_id()
+    try:
+        async with mcp_db_session() as db:
+            requester = await db.scalar(select(OktaUser).where(OktaUser.id == user_id, OktaUser.deleted_at.is_(None)))
+            if requester is None:
+                return _error("Current user is not allowed to perform this action")
+
+            if isinstance(body, CreateAppRequestBody):
+                return (await post_app_request(body, db, requester)).model_dump_json()
+            return (await post_deletion_request(body, db, requester)).model_dump_json()
+    except (AccessException, HTTPException) as exc:
+        return _error(exc.detail)
+
+
+def _register_app_request_tools(mcp: MCPServer) -> None:
+    @mcp.tool(
+        name="create_app_request",
+        title="Submit app request",
+        description=(
+            "Request a new app as the signed-in user. The requester owns it by default. "
+            "owners_group and each app_groups entry's grants accept owner_user_ids, owner_role_ids, "
+            "member_user_ids and member_role_ids. Each group needs a name and may include a description. "
+            "A retry replaces your pending request for the same name. Requires 'create_requests'."
+        ),
+        annotations=_WRITE_PROPOSAL_ANNOTATIONS,
+    )
+    @requires_scope(MCP_SCOPE_CREATE_REQUESTS)
+    async def create_app_request(
+        app_name: str,
+        description: str = "",
+        tags_to_apply: list[str] | None = None,
+        owners_group: dict[str, list[str]] | None = None,
+        app_groups: list[dict[str, Any]] | None = None,
+        ownership_ending_at: str = "",
+        membership_ending_at: str = "",
+        app_group_lifecycle_plugin: str | None = None,
+        plugin_data: dict[str, Any] | None = None,
+        reason: str = "",
+        access_reason: str = "",
+    ) -> str:
+        try:
+            body = CreateAppRequestBody.model_validate(
+                {
+                    "requested_app_name": app_name,
+                    "requested_app_description": description,
+                    "requested_app_tags": tags_to_apply or [],
+                    "requested_owners_group": owners_group or {},
+                    "requested_app_groups": app_groups or [],
+                    "requested_ownership_ending_at": ownership_ending_at or None,
+                    "requested_membership_ending_at": membership_ending_at or None,
+                    "requested_app_group_lifecycle_plugin": app_group_lifecycle_plugin,
+                    "requested_plugin_data": plugin_data or {},
+                    "request_reason": reason,
+                    "access_reason": access_reason,
+                }
+            )
+        except ValidationError as exc:
+            return _validation_error(exc)
+        return await _submit_app_request(body)
+
+    @mcp.tool(
+        name="get_app_request",
+        title="Get app request",
+        description="Get status and approved_app_id by app request ID. Requires 'read_all'.",
+        annotations=_READ_ANNOTATIONS,
+    )
+    @requires_scope(MCP_SCOPE_READ_ALL)
+    async def get_app_request(app_request_id: str) -> str:
+        from api.routers.app_requests import get_app_request as read_app_request
+
+        try:
+            detail = await read_app_request(app_request_id, _db_shim.session, get_mcp_user_id())
+        except HTTPException as exc:
+            return _error(exc.detail)
+        return detail.model_dump_json()
+
+    @mcp.tool(
+        name="create_deletion_request",
+        title="Submit app deletion request",
+        description=(
+            "Request deletion of an app and its groups by app ID. Existing policies may resolve it immediately. "
+            "A retry replaces your pending request for this app. Requires 'create_requests'."
+        ),
+        annotations=_WRITE_PROPOSAL_ANNOTATIONS.model_copy(update={"destructive_hint": True}),
+    )
+    @requires_scope(MCP_SCOPE_CREATE_REQUESTS)
+    async def create_deletion_request(app_id: str, reason: str = "") -> str:
+        try:
+            body = CreateDeletionRequestBody(app_id=app_id, request_reason=reason)
+        except ValidationError as exc:
+            return _validation_error(exc)
+        return await _submit_app_request(body)
+
+    @mcp.tool(
+        name="get_deletion_request",
+        title="Get deletion request",
+        description="Get deletion request status and target by deletion request ID. Requires 'read_all'.",
+        annotations=_READ_ANNOTATIONS,
+    )
+    @requires_scope(MCP_SCOPE_READ_ALL)
+    async def get_deletion_request(deletion_request_id: str) -> str:
+        from api.routers.deletion_requests import get_deletion_request as read_deletion_request
+
+        try:
+            detail = await read_deletion_request(deletion_request_id, _db_shim.session, get_mcp_user_id())
+        except HTTPException as exc:
+            return _error(exc.detail)
+        return detail.model_dump_json()

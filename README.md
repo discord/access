@@ -561,13 +561,38 @@ Set `ENABLE_MCP=true` in your `.env.production`. When the flag is on, Access mou
 
 ### Tool surface (v1)
 
-21 tools and one prompt. Reads (`list_*` / `get_*`) cover groups, roles, apps, users, tags, audit entries, group memberships, and all three request types. Writes are limited to filing **pending** requests — approval, rejection, and direct mutation of groups/roles/apps are intentionally **not** exposed via MCP:
+Reads (`list_*` / `get_*`) cover groups, roles, apps, users, tags, audit entries, group memberships, and all five request types. Writes are limited to filing requests — approval, rejection, and direct mutation of groups/roles/apps are intentionally **not** exposed via MCP:
 
 - `create_access_request` — user requests membership or ownership for themselves
 - `create_role_request` — role owner requests that a role be granted access to a group
 - `create_group_request` — user requests creation of a new group, role, or app group
+- `create_app_request` — request an app with owners and initial groups
+- `create_deletion_request` — request deletion of an app and its groups
 
 Every tool runs the same authorization predicate and operation pipeline the matching REST endpoint uses, so MCP cannot grant an LLM agent more than the user it's authenticating as.
+
+### App request client contract
+
+Call `create_app_request` as the signed-in user. For example, a client linking an optional Access app to a skill can send these arguments.
+
+```json
+{
+  "app_name": "Reports",
+  "description": "Controls who can read and edit reports",
+  "app_groups": [{"name": "Readers"}, {"name": "Editors"}],
+  "reason": "Separate report viewing from editing"
+}
+```
+
+Access creates the Owners group on approval. Omitting owners makes the requester the owner. To specify owners explicitly, pass `owners_group` with `owner_user_ids` or `owner_role_ids` and include the requester if they should remain an owner. Each entry in `app_groups` takes a name, optional description and optional `grants`. Both `grants` and `owners_group` accept arrays of Access IDs under `owner_user_ids`, `owner_role_ids`, `member_user_ids` and `member_role_ids`.
+
+Only `app_name` is always required. Other optional inputs are `tags_to_apply` (tag IDs), `ownership_ending_at` and `membership_ending_at` (ISO timestamps), `access_reason` for the grants, `app_group_lifecycle_plugin` and `plugin_data` (object). REST description, reason, tag and plugin requirements apply.
+
+1. Save the returned `id` with the client record. Poll `get_app_request(app_request_id)` while `status` is `PENDING`. Existing policy can return `APPROVED` or `REJECTED` immediately.
+2. On approval, save `approved_app_id`. Resolve the full names in `requested_app_groups` and the generated Owners group (here `App-Reports-Owners`) with `get_group(group_id_or_name)`. Check the app association before saving each group ID.
+3. To retire the linked app, call `create_deletion_request(app_id, reason)` with the saved app ID. The reason defaults to an empty string. Save the separate deletion request `id` and poll `get_deletion_request(deletion_request_id)`. Check `app_id` and `status` before removing the link. A rejection leaves the app in place.
+
+Submission and lookup return JSON strings matching the REST detail responses for `/api/app-requests` and `/api/deletion-requests`, including `resolution_reason`. Tool errors use `{"error":"..."}`. Poll by ID instead of resubmitting. A valid retry replaces the same user's pending request for the same app name (case insensitive) or deletion target.
 
 ### Scopes (`MCP_FALLBACK_SCOPES`)
 
@@ -576,11 +601,11 @@ Two coarse scopes:
 | Scope             | Required by                                                            |
 |-------------------|------------------------------------------------------------------------|
 | `read_all`        | every `list_*` / `get_*` tool                                          |
-| `create_requests` | `create_access_request`, `create_role_request`, `create_group_request` |
+| `create_requests` | `create_access_request`, `create_role_request`, `create_group_request`, `create_app_request`, `create_deletion_request` |
 
 When an MCP token carries an explicit `scope` (space-separated) or `scp` (list) claim, that set controls the session. When the claim is absent — the typical case under Cloudflare Managed OAuth today, which does not currently issue scope claims — the operator-configured `MCP_FALLBACK_SCOPES` value is applied. Three meaningful settings:
 
-- `MCP_FALLBACK_SCOPES=read_all,create_requests` *(default)* — read tools plus the three write tools (`create_access_request`, `create_role_request`, `create_group_request`). Per-tool authorization still applies, so users get no capability beyond what they have via REST.
+- `MCP_FALLBACK_SCOPES=read_all,create_requests` *(default)* — read tools plus all request submission tools. Per-tool authorization still applies, so users get no capability beyond what they have via REST.
 - `MCP_FALLBACK_SCOPES=read_all` — read-only sessions; LLM agents can browse but cannot file any request via MCP.
 - `MCP_FALLBACK_SCOPES=""` — fail-closed; tokens with no scope claim cannot call any tool. The right setting once your provider starts emitting scope claims.
 

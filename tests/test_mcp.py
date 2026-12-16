@@ -46,7 +46,7 @@ from api.mcp.auth import (
 )
 from api.models import App, AppGroup, OktaGroup, OktaUser, RoleGroup
 from api.operations import ModifyGroupUsers, ModifyRoleGroups
-from tests.factories import OktaGroupFactory, RoleGroupFactory
+from tests.factories import AppFactory, OktaGroupFactory, RoleGroupFactory
 
 
 @asynccontextmanager
@@ -1334,3 +1334,177 @@ async def test_list_group_requests_filters_by_service_principal_requester(with_m
     finally:
         reset_mcp_identity(token)
     assert [r["id"] for r in json.loads(result)["results"]] == [gr_id]
+
+
+async def test_mcp_app_request_and_invalid_retry(with_mcp_enabled: None, db: Db, user: OktaUser) -> None:
+    from api.mcp.auth import reset_mcp_identity
+    from api.mcp.server import create_mcp_server
+
+    db.session.add(user)
+    await db.session.commit()
+    mcp = create_mcp_server()
+    token = set_mcp_identity(MCPIdentity(user_id=user.id, scopes=ALL_V1_SCOPES))
+    try:
+        args = {"app_name": "Reports", "description": "Team reports", "reason": "Share reports"}
+        result = await _call_tool(
+            mcp, "create_app_request", **args, app_groups=[{"name": "Readers"}, {"name": "Editors"}]
+        )
+        request = json.loads(result)
+        assert request["requester"]["id"] == user.id
+        assert request["requested_owners_group"]["owner_user_ids"] == [user.id]
+        assert {g["name"] for g in request["requested_app_groups"]} == {"App-Reports-Readers", "App-Reports-Editors"}
+
+        retry = await _call_tool(mcp, "create_app_request", **args, app_groups=[{"name": "Owners"}])
+        assert "error" in json.loads(retry)
+        status = json.loads(await _call_tool(mcp, "get_app_request", app_request_id=request["id"]))
+        assert status["status"] == "PENDING"
+        assert status["approved_app_id"] is None
+    finally:
+        reset_mcp_identity(token)
+
+
+async def test_mcp_app_deletion_request(with_mcp_enabled: None, db: Db, user: OktaUser) -> None:
+    from api.mcp.auth import reset_mcp_identity
+    from api.mcp.server import create_mcp_server
+
+    db.session.add(user)
+    await db.session.commit()
+    access_app = (await db.session.scalars(select(App).where(App.name == App.ACCESS_APP_RESERVED_NAME))).one()
+    app = await AppFactory.create_async()
+    mcp = create_mcp_server()
+    token = set_mcp_identity(MCPIdentity(user_id=user.id, scopes=ALL_V1_SCOPES))
+    try:
+        blocked = await _call_tool(mcp, "create_deletion_request", app_id=access_app.id, reason="Retire app")
+        assert "error" in json.loads(blocked)
+        request = json.loads(await _call_tool(mcp, "create_deletion_request", app_id=app.id, reason="Retire app"))
+        status = json.loads(await _call_tool(mcp, "get_deletion_request", deletion_request_id=request["id"]))
+        assert status["status"] == "PENDING"
+        assert status["app_id"] == app.id
+        assert status["requester"]["id"] == user.id
+        assert await db.session.get(App, app.id, populate_existing=True) is not None
+        assert app.deleted_at is None
+    finally:
+        reset_mcp_identity(token)
+
+
+@pytest.mark.parametrize(
+    ("tool", "args", "required"),
+    [
+        ("create_app_request", {"app_name": "Reports"}, MCP_SCOPE_CREATE_REQUESTS),
+        ("create_deletion_request", {"app_id": "app"}, MCP_SCOPE_CREATE_REQUESTS),
+        ("get_app_request", {"app_request_id": "request"}, MCP_SCOPE_READ_ALL),
+        ("get_deletion_request", {"deletion_request_id": "request"}, MCP_SCOPE_READ_ALL),
+    ],
+)
+async def test_mcp_app_request_scopes(with_mcp_enabled: None, tool: str, args: dict[str, str], required: str) -> None:
+    from api.mcp.auth import reset_mcp_identity
+    from api.mcp.server import create_mcp_server
+
+    token = set_mcp_identity(MCPIdentity(user_id="user", scopes=ALL_V1_SCOPES - {required}))
+    try:
+        result = await _call_tool(create_mcp_server(), tool, **args)
+        assert required in json.loads(result)["error"]
+    finally:
+        reset_mcp_identity(token)
+
+
+async def test_mcp_app_request_after_review(
+    with_mcp_enabled: None, db: Db, user: OktaUser, client: httpx.AsyncClient, mock_user: Any, mocker: Any
+) -> None:
+    from uuid import uuid4
+
+    from okta.models import Group
+
+    from api.mcp.auth import reset_mcp_identity
+    from api.mcp.server import create_mcp_server
+    from api.services import okta
+    from tests.factories import OktaUserFactory
+
+    mocker.patch.object(okta, "create_group", side_effect=lambda name, desc: Group.from_dict({"id": uuid4().hex[:20]}))
+    mocker.patch.object(okta, "add_owner_to_group")
+    mocker.patch.object(okta, "add_user_to_group")
+    mocker.patch.object(okta, "delete_group")
+    db.session.add(user)
+    await db.session.commit()
+    owner = await OktaUserFactory.create_async()
+    mcp = create_mcp_server()
+    token = set_mcp_identity(MCPIdentity(user_id=user.id, scopes=ALL_V1_SCOPES))
+    try:
+        result = await _call_tool(
+            mcp,
+            "create_app_request",
+            app_name="Reports",
+            description="Team reports",
+            owners_group={"owner_user_ids": [owner.id]},
+            app_groups=[{"name": "Readers", "grants": {"member_user_ids": [user.id]}}, {"name": "Editors"}],
+            reason="Share reports",
+            access_reason="Maintain reports",
+        )
+        request = json.loads(result)
+        assert request["requested_owners_group"]["owner_user_ids"] == [owner.id]
+        assert request["requester"]["id"] == user.id
+        review = await client.put(f"/api/app-requests/{request['id']}", json={"approved": True})
+        assert review.status_code == 200, review.text
+        approved = json.loads(await _call_tool(mcp, "get_app_request", app_request_id=request["id"]))
+        assert approved["status"] == "APPROVED"
+        app_id = approved["approved_app_id"]
+        assert app_id == review.json()["approved_app_id"]
+        for suffix in ("Owners", "Readers", "Editors"):
+            group = json.loads(await _call_tool(mcp, "get_group", group_id_or_name=f"App-Reports-{suffix}"))
+            assert group["app_id"] == app_id
+            assert group["id"]
+
+        deletion = json.loads(await _call_tool(mcp, "create_deletion_request", app_id=app_id, reason="Retire reports"))
+        mock_user(owner)
+        review = await client.put(f"/api/deletion-requests/{deletion['id']}", json={"approved": True})
+        assert review.status_code == 200, review.text
+        deleted = json.loads(await _call_tool(mcp, "get_deletion_request", deletion_request_id=deletion["id"]))
+        assert deleted["status"] == "APPROVED"
+        assert deleted["app_id"] == app_id
+        assert deleted["app"]["deleted_at"] is not None
+    finally:
+        reset_mcp_identity(token)
+
+
+async def test_mcp_app_request_audit_identity(
+    override_mcp_auth: Any, db: Db, user: OktaUser, caplog: pytest.LogCaptureFixture
+) -> None:
+    import logging
+
+    from api.app import create_app
+
+    db.session.add(user)
+    await db.session.commit()
+    override_mcp_auth(MCPIdentity(user_id=user.id, scopes=ALL_V1_SCOPES))
+    headers = {"Accept": "application/json, text/event-stream"}
+    body = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+            "name": "create_app_request",
+            "arguments": {"app_name": "Reports", "description": "Team reports", "reason": "Share reports"},
+        },
+    }
+    with caplog.at_level(logging.INFO, logger="access.audit"):
+        async with _mcp_client(create_app(testing=True)) as client:
+            response = await client.post("/mcp", headers=headers, json=body)
+            assert response.status_code == 200, response.text
+            assert "PENDING" in response.text
+    events = [json.loads(r.message) for r in caplog.records if r.name == "access.audit"]
+    assert any(e["source"] == "mcp" and e["current_user_id"] == user.id for e in events)
+
+
+async def test_mcp_app_requests_require_active_user(with_mcp_enabled: None, db: Db) -> None:
+    from api.mcp.auth import reset_mcp_identity
+    from api.mcp.server import create_mcp_server
+
+    mcp = create_mcp_server()
+    token = set_mcp_identity(MCPIdentity(user_id="missing", scopes=ALL_V1_SCOPES))
+    try:
+        creation = await _call_tool(mcp, "create_app_request", app_name="Reports", reason="Share reports")
+        deletion = await _call_tool(mcp, "create_deletion_request", app_id="app", reason="Retire app")
+        for result in (creation, deletion):
+            assert "not allowed" in json.loads(result)["error"]
+    finally:
+        reset_mcp_identity(token)

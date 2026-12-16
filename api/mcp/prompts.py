@@ -64,7 +64,8 @@ type names as a vestigial label, not a deployment requirement.
   ``get_user``, ``list_tags`` / ``get_tag``, ``list_access_requests`` /
   ``get_access_request``, ``list_role_requests`` /
   ``get_role_request``, ``list_group_requests`` /
-  ``get_group_request``, ``list_group_memberships``. All require the
+  ``get_group_request``, ``get_app_request``, ``get_deletion_request``,
+  ``list_group_memberships``. All require the
   ``read_all`` scope.
 - ``list_audit_entries`` — query by ``user_id`` (use ``@me``) or
   ``group_id`` to inspect membership/ownership history. When a user
@@ -82,18 +83,18 @@ type names as a vestigial label, not a deployment requirement.
   - ``create_group_request`` — request the creation of a new group,
     role, or app group. Open to any authenticated user; app-group
     requests require ``app_id``.
+  - ``create_app_request`` — request an app with initial groups. Save
+    the request ID and check ``get_app_request`` for ``approved_app_id``.
+  - ``create_deletion_request`` — request deletion of an app by ID.
+    Check ``get_deletion_request`` with the returned request ID.
   Approvals, rejections, and direct membership edits are
   intentionally not exposed in v1.
 
 ## Scopes
-The token attenuates which tools are available. The default token
-session under Cloudflare Managed OAuth (or any provider that does
-not issue scope claims) is **read-only**: tools that require
-``create_requests`` will return an authorization error unless the
-operator has explicitly opted into write capability for default
-sessions. A token that does carry ``create_requests`` can submit
-access / role / group requests but still cannot approve them —
-approvals are not exposed via MCP at all.
+Reads require ``read_all``. Filing requests requires ``create_requests``.
+When the token carries no scopes, the server uses its configured
+fallback scopes. Access policies may resolve a request immediately.
+Check its status before reporting an outcome.
 """
 
 
