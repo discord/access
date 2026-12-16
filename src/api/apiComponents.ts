@@ -80,7 +80,7 @@ export const useHealthCheck = <TData = void>(
 
 export type AccessRequestsQueryParams = {
   q?: string | null;
-  status?: string | null;
+  status?: Schemas.AccessRequestStatus | null;
   requester_user_id?: string | null;
   assignee_user_id?: string | null;
   requested_group_id?: string | null;
@@ -428,7 +428,7 @@ export const useAccessRequestReviewers = <TData = Schemas.RequestReviewers>(
 
 export type AppRequestsQueryParams = {
   q?: string | null;
-  status?: string | null;
+  status?: Schemas.AccessRequestStatus | null;
   requester_user_id?: string | null;
   assignee_user_id?: string | null;
   resolver_user_id?: string | null;
@@ -1550,7 +1550,7 @@ export const useEffectiveConstraints = <TData = Schemas.EffectiveConstraintsResp
 
 export type DeletionRequestsQueryParams = {
   q?: string | null;
-  status?: string | null;
+  status?: Schemas.AccessRequestStatus | null;
   requester_user_id?: string | null;
   assignee_user_id?: string | null;
   group_id?: string | null;
@@ -1909,7 +1909,7 @@ export const useDeletionRequestReviewers = <TData = Schemas.RequestReviewers>(
 
 export type GroupRequestsQueryParams = {
   q?: string | null;
-  status?: string | null;
+  status?: Schemas.AccessRequestStatus | null;
   requester_user_id?: string | null;
   assignee_user_id?: string | null;
   requested_group_id?: string | null;
@@ -3443,7 +3443,7 @@ export const useAppGroupLifecyclePluginGroupStatusProps = <TData = Schemas.AppGr
 
 export type RoleRequestsQueryParams = {
   q?: string | null;
-  status?: string | null;
+  status?: Schemas.AccessRequestStatus | null;
   requester_user_id?: string | null;
   assignee_user_id?: string | null;
   requested_group_id?: string | null;

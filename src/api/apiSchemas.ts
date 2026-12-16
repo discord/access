@@ -26,7 +26,7 @@ export type AccessRequestDetail = {
    */
   request_reason?: string | null;
   request_ending_at?: string | null;
-  status: string;
+  status: AccessRequestStatus;
   resolver_user_id?: string | null;
   /**
    * @default
@@ -56,6 +56,8 @@ export type AccessRequestDetail = {
   active_resolver?: OktaUserSummary | null;
 };
 
+export type AccessRequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+
 /**
  * Response for `GET /api/requests`, `POST /api/requests`, and
  * `PUT /api/requests/{id}`. Scalar fields the frontend reads
@@ -76,7 +78,7 @@ export type AccessRequestSummary = {
    */
   request_reason?: string | null;
   request_ending_at?: string | null;
-  status: string;
+  status: AccessRequestStatus;
   resolver_user_id?: string | null;
   /**
    * @default
@@ -299,7 +301,7 @@ export type AppIdRef = {
  */
 export type AppRequestDetail = {
   id: string;
-  status: string;
+  status: AccessRequestStatus;
   requested_app_name: string;
   /**
    * @default
@@ -581,7 +583,7 @@ export type DeleteMessage = {
  */
 export type DeletionRequestDetail = {
   id: string;
-  status: string;
+  status: AccessRequestStatus;
   group_id?: string | null;
   app_id?: string | null;
   group?: GroupRef | null;
@@ -689,7 +691,7 @@ export type GroupRef =
 
 export type GroupRequestDetail = {
   id: string;
-  status: string;
+  status: AccessRequestStatus;
   requested_group_name?: string | null;
   /**
    * @default
@@ -1551,7 +1553,7 @@ export type RoleRequestDetail = {
    */
   request_reason?: string | null;
   request_ending_at?: string | null;
-  status: string;
+  status: AccessRequestStatus;
   resolver_user_id?: string | null;
   /**
    * @default
@@ -1661,7 +1663,7 @@ export type RoleRequestSummary = {
    */
   request_reason?: string | null;
   request_ending_at?: string | null;
-  status: string;
+  status: AccessRequestStatus;
   resolver_user_id?: string | null;
   /**
    * @default

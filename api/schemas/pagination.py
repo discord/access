@@ -12,6 +12,8 @@ from enum import StrEnum
 
 from pydantic import BaseModel
 
+from api.models import AccessRequestStatus
+
 
 class SearchQuery(BaseModel):
     """Base free-text filter — every list endpoint accepts `?q=...`."""
@@ -40,7 +42,7 @@ class SearchRoleQuery(SearchQuery):
 
 
 class SearchAccessRequestQuery(SearchQuery):
-    status: str | None = None
+    status: AccessRequestStatus | None = None
     requester_user_id: str | None = None
     assignee_user_id: str | None = None
     requested_group_id: str | None = None

@@ -827,7 +827,7 @@ def _register_access_request_tools(mcp: MCPServer) -> None:
     @requires_scope(MCP_SCOPE_READ_ALL)
     async def list_access_requests(
         q: str = "",
-        status: str = "",
+        status: AccessRequestStatus | None = None,
         requester_user_id: str = "",
         requested_group_id: str = "",
         resolver_user_id: str = "",
@@ -917,7 +917,7 @@ def _register_role_request_tools(mcp: MCPServer) -> None:
     @requires_scope(MCP_SCOPE_READ_ALL)
     async def list_role_requests(
         q: str = "",
-        status: str = "",
+        status: AccessRequestStatus | None = None,
         requester_user_id: str = "",
         requester_role_id: str = "",
         requested_group_id: str = "",
@@ -996,7 +996,7 @@ def _register_group_request_tools(mcp: MCPServer) -> None:
     @requires_scope(MCP_SCOPE_READ_ALL)
     async def list_group_requests(
         q: str = "",
-        status: str = "",
+        status: AccessRequestStatus | None = None,
         requester_user_id: str = "",
         requested_group_type: str = "",
         requested_app_id: str = "",

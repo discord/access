@@ -29,7 +29,7 @@ from pydantic import (
 
 from api.access_config import get_access_config
 from api.config import settings
-from api.models import NamedGrants
+from api.models import AccessRequestStatus, NamedGrants
 from api.models.request_reviewers import OwnerLevel
 from api.schemas.core_schemas import (
     AppIdRef,
@@ -164,7 +164,7 @@ class AccessRequestDetail(BaseModel):
     request_ownership: bool = False
     request_reason: str | None = ""
     request_ending_at: FlexibleDatetime | None = None
-    status: str
+    status: AccessRequestStatus
     resolver_user_id: str | None = None
     resolution_reason: str | None = ""
     resolved_at: FlexibleDatetime | None = None
@@ -193,7 +193,7 @@ class AccessRequestSummary(BaseModel):
     request_ownership: bool = False
     request_reason: str | None = ""
     request_ending_at: FlexibleDatetime | None = None
-    status: str
+    status: AccessRequestStatus
     resolver_user_id: str | None = None
     resolution_reason: str | None = ""
     resolved_at: FlexibleDatetime | None = None
@@ -272,7 +272,7 @@ class RoleRequestDetail(BaseModel):
     request_ownership: bool = False
     request_reason: str | None = ""
     request_ending_at: FlexibleDatetime | None = None
-    status: str
+    status: AccessRequestStatus
     resolver_user_id: str | None = None
     resolution_reason: str | None = ""
     resolved_at: FlexibleDatetime | None = None
@@ -308,7 +308,7 @@ class RoleRequestSummary(BaseModel):
     request_ownership: bool = False
     request_reason: str | None = ""
     request_ending_at: FlexibleDatetime | None = None
-    status: str
+    status: AccessRequestStatus
     resolver_user_id: str | None = None
     resolution_reason: str | None = ""
     resolved_at: FlexibleDatetime | None = None
@@ -343,7 +343,7 @@ class ResolveRoleRequestBody(ResolveAccessRequestBody):
 class GroupRequestDetail(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: str
-    status: str
+    status: AccessRequestStatus
     # Column names use `requested_*` and `resolved_*` to mirror the underlying
     # ORM fields the React frontend's apiSchemas already consume.
     requested_group_name: str | None = None

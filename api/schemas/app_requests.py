@@ -7,7 +7,7 @@ from typing import Any, Self
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 
 from api.config import settings
-from api.models import NamedGrants
+from api.models import AccessRequestStatus, NamedGrants
 from api.schemas.core_schemas import OktaUserSummary, RoleGroupRef
 from api.schemas.datetimes import FlexibleDatetime
 from api.schemas.pagination import SearchQuery
@@ -82,7 +82,7 @@ class AppRequestDetail(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
     id: str
-    status: str
+    status: AccessRequestStatus
     requested_app_name: str
     requested_app_description: str | None = ""
     requested_app_tags: list[str] = Field(default_factory=list)
@@ -120,7 +120,7 @@ class AppRequestDetail(BaseModel):
 class SearchAppRequestQuery(SearchQuery):
     """Filters for GET /api/app-requests."""
 
-    status: str | None = None
+    status: AccessRequestStatus | None = None
     requester_user_id: str | None = None
     assignee_user_id: str | None = None
     resolver_user_id: str | None = None

@@ -6,6 +6,7 @@ from typing import Self
 
 from pydantic import BaseModel, ConfigDict, StrictBool, model_validator
 
+from api.models import AccessRequestStatus
 from api.schemas.core_schemas import AppSummary, GroupRef, OktaUserSummary
 from api.schemas.datetimes import FlexibleDatetime
 from api.schemas.pagination import SearchQuery
@@ -41,7 +42,7 @@ class DeletionRequestDetail(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
     id: str
-    status: str
+    status: AccessRequestStatus
     # Exactly one target is set; `group` / `app` stay set after the target is deleted.
     group_id: str | None = None
     app_id: str | None = None
@@ -63,7 +64,7 @@ class DeletionRequestDetail(BaseModel):
 class SearchDeletionRequestQuery(SearchQuery):
     """Filters for GET /api/deletion-requests."""
 
-    status: str | None = None
+    status: AccessRequestStatus | None = None
     requester_user_id: str | None = None
     assignee_user_id: str | None = None
     group_id: str | None = None
