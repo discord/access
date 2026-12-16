@@ -114,11 +114,29 @@ async def list_deletion_requests(
     return await apaginate(db, stmt, transformer=validated(DeletionRequestDetail))
 
 
+async def read_deletion_request(db: DbSession, deletion_request_id: str) -> DeletionRequestDetail:
+    """Return a deletion request as `GET /api/deletion-requests/{id}` serializes it.
+
+    Shared by that route and the MCP `get_deletion_request` tool.
+
+    Args:
+        db: The session.
+        deletion_request_id: The deletion request's id.
+
+    Returns:
+        The request and its target.
+
+    Raises:
+        HTTPException: 404 when no deletion request has that id.
+    """
+    return await _detail(db, deletion_request_id)
+
+
 @router.get("/{deletion_request_id}", name="deletion_request_by_id")
 async def get_deletion_request(
     deletion_request_id: str, db: DbSession, current_user_id: CurrentUserId
 ) -> DeletionRequestDetail:
-    return await _detail(db, deletion_request_id)
+    return await read_deletion_request(db, deletion_request_id)
 
 
 @router.get("/{deletion_request_id}/reviewers", name="deletion_request_reviewers")
@@ -132,12 +150,26 @@ async def get_deletion_request_reviewers(
     return await request_reviewers_response(request)
 
 
-@router.post("", name="deletion_requests_create", status_code=201)
-async def post_deletion_request(
-    body: CreateDeletionRequestBody,
-    db: DbSession,
-    requester: CurrentRequester,
+async def submit_deletion_request(
+    db: DbSession, requester: OktaUser | ServicePrincipal, body: CreateDeletionRequestBody
 ) -> DeletionRequestDetail:
+    """File a deletion request, replacing the requester's pending request for the same target.
+
+    Shared by `POST /api/deletion-requests` and the MCP `create_deletion_request` tool.
+    Conditional access may resolve the request before this returns, so check its `status`.
+
+    Args:
+        db: The session.
+        requester: The active user or service principal filing the request.
+        body: The group or app to delete, and why.
+
+    Returns:
+        The new request and its target.
+
+    Raises:
+        AccessException: When the target is missing or can't be deleted, or the request
+            fails validation.
+    """
     # Validate the target before cancelling anything, so a bad retry leaves the pending one alone.
     await load_deletable_target(group_id=body.group_id, app_id=body.app_id)
 
@@ -162,6 +194,15 @@ async def post_deletion_request(
         request_reason=body.request_reason or "",
     ).execute()
     return await _detail(db, deletion_request.id)
+
+
+@router.post("", name="deletion_requests_create", status_code=201)
+async def post_deletion_request(
+    body: CreateDeletionRequestBody,
+    db: DbSession,
+    requester: CurrentRequester,
+) -> DeletionRequestDetail:
+    return await submit_deletion_request(db, requester, body)
 
 
 @router.put("/{deletion_request_id}", name="deletion_request_by_id_put")

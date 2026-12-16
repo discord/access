@@ -18,7 +18,7 @@ from sqlalchemy.orm import aliased, joinedload
 from api.auth.dependencies import CurrentRequester, CurrentUserId
 from api.auth.permissions import is_access_admin
 from api.database import DbSession
-from api.models import AccessRequestStatus, AppRequest, OktaUser
+from api.models import AccessRequestStatus, AppRequest, OktaUser, ServicePrincipal
 from api.models.request_reviewers import is_assigned_reviewer
 from api.operations import ApproveAppRequest, CreateAppRequest, RejectAppRequest
 from api.operations._ending_at import KEEP, Keep
@@ -132,11 +132,29 @@ async def list_app_requests(
     return page
 
 
-@router.get("/{app_request_id}", name="app_request_by_id")
-async def get_app_request(app_request_id: str, db: DbSession, current_user_id: CurrentUserId) -> AppRequestDetail:
+async def read_app_request(db: DbSession, app_request_id: str) -> AppRequestDetail:
+    """Return an app request as `GET /api/app-requests/{id}` serializes it.
+
+    Shared by that route and the MCP `get_app_request` tool.
+
+    Args:
+        db: The session.
+        app_request_id: The app request's id.
+
+    Returns:
+        The request, with the users and roles it names.
+
+    Raises:
+        HTTPException: 404 when no app request has that id.
+    """
     if await _load(db, app_request_id) is None:
         raise HTTPException(404, "Not Found")
     return await _detail(db, app_request_id)
+
+
+@router.get("/{app_request_id}", name="app_request_by_id")
+async def get_app_request(app_request_id: str, db: DbSession, current_user_id: CurrentUserId) -> AppRequestDetail:
+    return await read_app_request(db, app_request_id)
 
 
 @router.get("/{app_request_id}/reviewers", name="app_request_reviewers")
@@ -155,12 +173,27 @@ def _ending_at_choice(body: ResolveAppRequestBody, field: str) -> datetime | Non
     return getattr(body, field) if field in body.model_fields_set else KEEP
 
 
-@router.post("", name="app_requests_create", status_code=201)
-async def post_app_request(
-    body: CreateAppRequestBody,
-    db: DbSession,
-    requester: CurrentRequester,
+async def submit_app_request(
+    db: DbSession, requester: OktaUser | ServicePrincipal, body: CreateAppRequestBody
 ) -> AppRequestDetail:
+    """File an app request, replacing the requester's pending request for the same app name.
+
+    Shared by `POST /api/app-requests` and the MCP `create_app_request` tool. Conditional
+    access may resolve the request before this returns, so check its `status`.
+
+    Args:
+        db: The session.
+        requester: The active user or service principal filing the request.
+        body: What to request.
+
+    Returns:
+        The new request, with the users and roles it names.
+
+    Raises:
+        AccessException: When the request fails validation.
+        HTTPException: 400 for invalid lifecycle plugin config or an unknown plugin id, 500
+            for a misconfigured plugin.
+    """
     # Validate before replacing anything, so a bad retry leaves the pending request alone.
     create = CreateAppRequest(
         requester=requester,
@@ -201,6 +234,15 @@ async def post_app_request(
     except AppGroupLifecyclePluginFilteringError as e:
         raise_http_for_plugin_filtering_error(e)
     return await _detail(db, app_request.id)
+
+
+@router.post("", name="app_requests_create", status_code=201)
+async def post_app_request(
+    body: CreateAppRequestBody,
+    db: DbSession,
+    requester: CurrentRequester,
+) -> AppRequestDetail:
+    return await submit_app_request(db, requester, body)
 
 
 @router.put("/{app_request_id}", name="app_request_by_id_put")

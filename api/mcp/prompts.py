@@ -83,10 +83,13 @@ type names as a vestigial label, not a deployment requirement.
   - ``create_group_request`` — request the creation of a new group,
     role, or app group. Open to any authenticated user; app-group
     requests require ``app_id``.
-  - ``create_app_request`` — request an app with initial groups. Save
-    the request ID and check ``get_app_request`` for ``approved_app_id``.
-  - ``create_deletion_request`` — request deletion of an app by ID.
-    Check ``get_deletion_request`` with the returned request ID.
+  - ``create_app_request`` — request a new app with its owners and
+    initial app groups. Open to any authenticated user; Access admins
+    review it. Check ``get_app_request`` for ``status`` and, once
+    approved, ``approved_app_id``.
+  - ``create_deletion_request`` — request deletion of a group or of an
+    app and all its groups; give exactly one of ``group_id`` and
+    ``app_id``. Check ``get_deletion_request`` for ``status``.
   Approvals, rejections, and direct membership edits are
   intentionally not exposed in v1.
 

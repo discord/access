@@ -1508,3 +1508,45 @@ async def test_mcp_app_requests_require_active_user(with_mcp_enabled: None, db: 
             assert "not allowed" in json.loads(result)["error"]
     finally:
         reset_mcp_identity(token)
+
+
+async def test_mcp_group_deletion_request_and_target_validation(with_mcp_enabled: None, db: Db, user: OktaUser) -> None:
+    from api.mcp.auth import reset_mcp_identity
+    from api.mcp.server import create_mcp_server
+
+    db.session.add(user)
+    await db.session.commit()
+    group = await OktaGroupFactory.create_async()
+    mcp = create_mcp_server()
+    token = set_mcp_identity(MCPIdentity(user_id=user.id, scopes=ALL_V1_SCOPES))
+    try:
+        for args in ({}, {"group_id": group.id, "app_id": "app"}):
+            result = await _call_tool(mcp, "create_deletion_request", reason="Retire group", **args)
+            assert "exactly one" in json.loads(result)["error"]
+
+        request = json.loads(await _call_tool(mcp, "create_deletion_request", group_id=group.id, reason="Retire"))
+        status = json.loads(await _call_tool(mcp, "get_deletion_request", deletion_request_id=request["id"]))
+        assert status["status"] == "PENDING"
+        assert status["group_id"] == group.id
+        assert status["app_id"] is None
+
+        missing = await _call_tool(mcp, "get_deletion_request", deletion_request_id="missing")
+        assert json.loads(missing) == {"error": "Not Found"}
+    finally:
+        reset_mcp_identity(token)
+
+
+async def test_mcp_app_request_input_schema_is_typed(with_mcp_enabled: None) -> None:
+    from api.mcp.server import create_mcp_server
+
+    schema = create_mcp_server()._tool_manager._tools["create_app_request"].parameters
+    props = schema["properties"]
+    assert props["app_name"]["minLength"] == 1
+    group = schema["$defs"]["AppRequestGroup"]
+    assert group["required"] == ["name"]
+    assert "pattern" in group["properties"]["name"]
+    grants = set(schema["$defs"]["NamedGrants"]["properties"])
+    assert grants == {"owner_user_ids", "owner_role_ids", "member_user_ids", "member_role_ids"}
+    for field in ("ownership_ending_at", "membership_ending_at"):
+        assert {"format": "date-time", "type": "string"} in props[field]["anyOf"]
+    assert all(props[name].get("description") for name in props)
