@@ -1334,3 +1334,295 @@ async def test_list_group_requests_filters_by_service_principal_requester(with_m
     finally:
         reset_mcp_identity(token)
     assert [r["id"] for r in json.loads(result)["results"]] == [gr_id]
+
+
+async def _call_as(user_id: str, scopes: frozenset[str], tool_name: str, **kwargs: Any) -> Any:
+    """Call a tool as `user_id` holding `scopes` and return its decoded JSON result."""
+    from api.mcp.auth import reset_mcp_identity
+    from api.mcp.server import create_mcp_server
+
+    mcp = create_mcp_server()
+    token = set_mcp_identity(MCPIdentity(user_id=user_id, scopes=scopes))
+    try:
+        return json.loads(await _call_tool(mcp, tool_name, **kwargs))
+    finally:
+        reset_mcp_identity(token)
+
+
+_WRITE_ONLY = frozenset({MCP_SCOPE_CREATE_REQUESTS})
+_READ_ONLY = frozenset({MCP_SCOPE_READ_ALL})
+
+
+async def test_create_app_request_makes_the_caller_its_owner(with_mcp_enabled: None, db: Db) -> None:
+    from tests.factories import OktaUserFactory
+
+    user_id = (await OktaUserFactory.create_async()).id
+
+    payload = await _call_as(user_id, _WRITE_ONLY, "create_app_request", app_name="NewTool", reason="new tool")
+    assert "error" not in payload, payload
+    assert payload["status"] == "PENDING"
+    assert payload["requested_app_name"] == "NewTool"
+    assert payload["requester"]["id"] == user_id
+    assert payload["requested_owners_group"]["owner_user_ids"] == [user_id]
+    assert [u["id"] for u in payload["named_users"]] == [user_id]
+
+
+async def test_create_app_request_requires_create_requests_scope(with_mcp_enabled: None, db: Db) -> None:
+    from api.models import AppRequest
+    from tests.factories import OktaUserFactory
+
+    user_id = (await OktaUserFactory.create_async()).id
+
+    payload = await _call_as(user_id, _READ_ONLY, "create_app_request", app_name="NewTool")
+    assert "create_requests" in payload["error"]
+    assert (await db.session.scalars(select(AppRequest))).first() is None
+
+
+async def test_create_app_request_with_taken_name_returns_error(with_mcp_enabled: None, db: Db) -> None:
+    from tests.factories import AppFactory, OktaUserFactory
+
+    user_id = (await OktaUserFactory.create_async()).id
+    await AppFactory.create_async(name="Taken")
+
+    payload = await _call_as(user_id, _WRITE_ONLY, "create_app_request", app_name="Taken")
+    assert payload == {"error": "An app named 'Taken' already exists."}
+
+
+async def test_create_app_request_retry_replaces_the_pending_request(with_mcp_enabled: None, db: Db) -> None:
+    from api.models import AppRequest
+    from tests.factories import OktaUserFactory
+
+    user_id = (await OktaUserFactory.create_async()).id
+
+    first = await _call_as(user_id, _WRITE_ONLY, "create_app_request", app_name="NewTool")
+    second = await _call_as(user_id, _WRITE_ONLY, "create_app_request", app_name="newtool")
+    assert second["status"] == "PENDING"
+    db.session.expire_all()
+    prior = await db.session.get(AppRequest, first["id"])
+    assert prior is not None
+    assert prior.status == "REJECTED"
+
+
+async def test_create_deletion_request_for_a_group(with_mcp_enabled: None, db: Db) -> None:
+    from tests.factories import OktaUserFactory
+
+    user_id = (await OktaUserFactory.create_async()).id
+    group_id = (await OktaGroupFactory.create_async()).id
+
+    payload = await _call_as(user_id, _WRITE_ONLY, "create_deletion_request", group_id=group_id, reason="unused")
+    assert "error" not in payload, payload
+    assert payload["status"] == "PENDING"
+    assert payload["group"]["id"] == group_id
+    assert payload["app_id"] is None
+    assert payload["requester"]["id"] == user_id
+    # Filing the request deletes nothing.
+    db.session.expire_all()
+    group = await db.session.get(OktaGroup, group_id)
+    assert group is not None
+    assert group.deleted_at is None
+
+
+async def test_create_deletion_request_for_an_app(with_mcp_enabled: None, db: Db) -> None:
+    from tests.factories import AppFactory, OktaUserFactory
+
+    user_id = (await OktaUserFactory.create_async()).id
+    app_id = (await AppFactory.create_async()).id
+
+    payload = await _call_as(user_id, _WRITE_ONLY, "create_deletion_request", app_id=app_id)
+    assert "error" not in payload, payload
+    assert payload["app"]["id"] == app_id
+    assert payload["group_id"] is None
+
+
+@pytest.mark.parametrize("targets", [{}, {"group_id": "g", "app_id": "a"}])
+async def test_create_deletion_request_needs_exactly_one_target(
+    with_mcp_enabled: None, db: Db, targets: dict[str, str]
+) -> None:
+    from tests.factories import OktaUserFactory
+
+    user_id = (await OktaUserFactory.create_async()).id
+
+    payload = await _call_as(user_id, _WRITE_ONLY, "create_deletion_request", **targets)
+    assert "exactly one of group_id and app_id" in payload["error"]
+
+
+async def test_create_deletion_request_rejects_an_unmanaged_group(with_mcp_enabled: None, db: Db) -> None:
+    from tests.factories import OktaUserFactory
+
+    user_id = (await OktaUserFactory.create_async()).id
+    group_id = (await OktaGroupFactory.create_async(is_managed=False)).id
+
+    payload = await _call_as(user_id, _WRITE_ONLY, "create_deletion_request", group_id=group_id)
+    assert payload == {"error": "Groups not managed by Access cannot be modified"}
+
+
+async def test_create_deletion_request_requires_create_requests_scope(with_mcp_enabled: None, db: Db) -> None:
+    from api.models import DeletionRequest
+    from tests.factories import OktaUserFactory
+
+    user_id = (await OktaUserFactory.create_async()).id
+    group_id = (await OktaGroupFactory.create_async()).id
+
+    payload = await _call_as(user_id, _READ_ONLY, "create_deletion_request", group_id=group_id)
+    assert "create_requests" in payload["error"]
+    assert (await db.session.scalars(select(DeletionRequest))).first() is None
+
+
+async def test_list_and_get_app_and_deletion_requests(with_mcp_enabled: None, db: Db) -> None:
+    from api.operations import CreateAppRequest, CreateDeletionRequest
+    from tests.factories import AppFactory, OktaUserFactory
+
+    user_id = (await OktaUserFactory.create_async()).id
+    other_id = (await OktaUserFactory.create_async()).id
+    group_id = (await OktaGroupFactory.create_async(name="DoomedGroup")).id
+    app_id = (await AppFactory.create_async()).id
+    mine_app = (await CreateAppRequest(requester=user_id, requested_app_name="MineApp").execute()).id
+    theirs_app = (await CreateAppRequest(requester=other_id, requested_app_name="TheirsApp").execute()).id
+    mine_deletion = (await CreateDeletionRequest(requester=user_id, group_id=group_id).execute()).id
+    theirs_deletion = (await CreateDeletionRequest(requester=other_id, app_id=app_id).execute()).id
+
+    listed = await _call_as(user_id, _READ_ONLY, "list_app_requests")
+    assert {r["id"] for r in listed["results"]} == {mine_app, theirs_app}
+    listed = await _call_as(user_id, _READ_ONLY, "list_app_requests", requester_user_id="@me")
+    assert [r["id"] for r in listed["results"]] == [mine_app]
+    listed = await _call_as(user_id, _READ_ONLY, "list_app_requests", q="Theirs")
+    assert [r["id"] for r in listed["results"]] == [theirs_app]
+    listed = await _call_as(user_id, _READ_ONLY, "list_app_requests", status="APPROVED")
+    assert listed["results"] == []
+    assert await _call_as(user_id, _READ_ONLY, "list_app_requests", page=-1) == {"error": "page must be >= 0"}
+    got = await _call_as(user_id, _READ_ONLY, "get_app_request", app_request_id=theirs_app)
+    assert [u["id"] for u in got["named_users"]] == [other_id]
+
+    listed = await _call_as(user_id, _READ_ONLY, "list_deletion_requests", group_id=group_id)
+    assert [r["id"] for r in listed["results"]] == [mine_deletion]
+    listed = await _call_as(user_id, _READ_ONLY, "list_deletion_requests", q="Doomed")
+    assert [r["id"] for r in listed["results"]] == [mine_deletion]
+    listed = await _call_as(user_id, _READ_ONLY, "list_deletion_requests", app_id=app_id)
+    assert [r["id"] for r in listed["results"]] == [theirs_deletion]
+    listed = await _call_as(user_id, _READ_ONLY, "list_deletion_requests", requester_user_id="@me", status="PENDING")
+    assert [r["id"] for r in listed["results"]] == [mine_deletion]
+    assert await _call_as(user_id, _READ_ONLY, "list_deletion_requests", size=0) == {"error": "size must be >= 1"}
+    got = await _call_as(user_id, _READ_ONLY, "get_deletion_request", deletion_request_id=mine_deletion)
+    assert got["group"]["name"] == "DoomedGroup"
+
+    assert await _call_as(user_id, _READ_ONLY, "get_app_request", app_request_id="nope") == {
+        "error": "App request not found"
+    }
+    assert await _call_as(user_id, _READ_ONLY, "get_deletion_request", deletion_request_id="nope") == {
+        "error": "Deletion request not found"
+    }
+
+
+async def test_create_group_request_names_owners_members_and_plugin_data(with_mcp_enabled: None, db: Db) -> None:
+    from tests.factories import AppFactory, OktaUserFactory
+
+    user_id = (await OktaUserFactory.create_async()).id
+    member_id = (await OktaUserFactory.create_async()).id
+    role_id = (await RoleGroupFactory.create_async()).id
+    app = await AppFactory.create_async()
+    app_id, app_name = app.id, app.name
+
+    payload = await _call_as(
+        user_id,
+        _WRITE_ONLY,
+        "create_group_request",
+        group_name=f"{AppGroup.APP_GROUP_NAME_PREFIX}{app_name}{AppGroup.APP_NAME_GROUP_NAME_SEPARATOR}Team",
+        group_type="app_group",
+        app_id=app_id,
+        owner_user_ids=[user_id],
+        member_user_ids=[member_id],
+        member_role_ids=[role_id],
+        membership_ending_at="2099-01-01T00:00:00Z",
+        plugin_data={"setting": "value"},
+        access_reason="the team needs it",
+    )
+    assert "error" not in payload, payload
+    assert payload["requested_grants"] == {
+        "owner_user_ids": [user_id],
+        "owner_role_ids": [],
+        "member_user_ids": [member_id],
+        "member_role_ids": [role_id],
+    }
+    assert payload["requested_membership_ending_at"].startswith("2099-01-01")
+    assert payload["requested_plugin_data"] == {"setting": "value"}
+    assert payload["access_reason"] == "the team needs it"
+
+
+async def test_create_group_request_reports_an_unknown_app_plugin(with_mcp_enabled: None, db: Db) -> None:
+    from tests.factories import AppFactory, OktaUserFactory
+
+    user_id = (await OktaUserFactory.create_async()).id
+    app = await AppFactory.create_async(app_group_lifecycle_plugin="unregistered_plugin")
+    app_id, app_name = app.id, app.name
+
+    payload = await _call_as(
+        user_id,
+        _WRITE_ONLY,
+        "create_group_request",
+        group_name=f"{AppGroup.APP_GROUP_NAME_PREFIX}{app_name}{AppGroup.APP_NAME_GROUP_NAME_SEPARATOR}Team",
+        group_type="app_group",
+        app_id=app_id,
+    )
+    assert payload == {"error": "The plugin unregistered_plugin is not known"}
+
+
+async def test_create_app_request_names_owners_and_app_groups(with_mcp_enabled: None, db: Db) -> None:
+    from tests.factories import OktaUserFactory
+
+    user_id = (await OktaUserFactory.create_async()).id
+    owner_id = (await OktaUserFactory.create_async()).id
+    member_id = (await OktaUserFactory.create_async()).id
+    prefix = f"{AppGroup.APP_GROUP_NAME_PREFIX}NewTool{AppGroup.APP_NAME_GROUP_NAME_SEPARATOR}"
+
+    payload = await _call_as(
+        user_id,
+        _WRITE_ONLY,
+        "create_app_request",
+        app_name="NewTool",
+        owner_user_ids=[owner_id],
+        app_groups=[
+            {"name": f"{prefix}Users", "description": "users", "grants": {"member_user_ids": [member_id]}},
+        ],
+        ownership_ending_at="2098-01-01T00:00:00Z",
+        membership_ending_at="2099-01-01T00:00:00Z",
+        access_reason="new team tool",
+    )
+    assert "error" not in payload, payload
+    assert payload["requested_owners_group"]["owner_user_ids"] == [owner_id]
+    assert payload["requested_ownership_ending_at"].startswith("2098-01-01")
+    assert [(g["name"], g["grants"]["member_user_ids"]) for g in payload["requested_app_groups"]] == [
+        (f"{prefix}Users", [member_id])
+    ]
+    assert payload["requested_membership_ending_at"].startswith("2099-01-01")
+    assert payload["access_reason"] == "new team tool"
+    assert {u["id"] for u in payload["named_users"]} == {owner_id, member_id}
+
+
+async def test_create_app_request_rejects_a_malformed_app_group(with_mcp_enabled: None, db: Db) -> None:
+    from tests.factories import OktaUserFactory
+
+    user_id = (await OktaUserFactory.create_async()).id
+
+    payload = await _call_as(
+        user_id, _WRITE_ONLY, "create_app_request", app_name="NewTool", app_groups=[{"description": "no name"}]
+    )
+    assert payload["error"].startswith("requested_app_groups.0.name:")
+
+
+async def test_create_app_request_reports_an_unknown_plugin(with_mcp_enabled: None, db: Db) -> None:
+    from tests.factories import OktaUserFactory
+
+    user_id = (await OktaUserFactory.create_async()).id
+
+    payload = await _call_as(
+        user_id, _WRITE_ONLY, "create_app_request", app_name="NewTool", app_group_lifecycle_plugin="unregistered_plugin"
+    )
+    assert payload == {"error": "The plugin unregistered_plugin is not known"}
+
+
+async def test_only_the_deletion_request_tool_is_marked_destructive(with_mcp_enabled: None) -> None:
+    from api.mcp.server import create_mcp_server
+
+    tools = create_mcp_server()._tool_manager._tools.values()
+    destructive = {t.name for t in tools if t.annotations is not None and t.annotations.destructive_hint}
+    assert destructive == {"create_deletion_request"}

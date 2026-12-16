@@ -28,7 +28,11 @@ Each tool mirrors the corresponding REST endpoint:
         ``can_manage_group(role)`` — the tool calls that predicate
         directly. ``create_group_request`` mirrors
         ``POST /api/group-requests``, which is open to any
-        authenticated user.
+        authenticated user, as are ``create_app_request`` and
+        ``create_deletion_request``, which mirror
+        ``POST /api/app-requests`` and ``POST /api/deletion-requests``.
+        Every write tool needs an active ``OktaUser``: MCP identities are
+        human users, never service principals.
 
     When adding a future tool that mirrors an admin- or owner-gated
     REST endpoint, call the corresponding ``is_*`` / ``can_*``
@@ -55,14 +59,15 @@ import json
 import logging
 from typing import TYPE_CHECKING, Any
 
+from fastapi import HTTPException
 from mcp.types import ToolAnnotations
 from pydantic import TypeAdapter, ValidationError
-from sqlalchemy import func, nullsfirst, or_, select
-from sqlalchemy.orm import joinedload, noload, selectin_polymorphic, selectinload
+from sqlalchemy import String, cast, func, nullsfirst, or_, select
+from sqlalchemy.orm import aliased, joinedload, noload, selectin_polymorphic, selectinload
 
 from api.auth.permissions import can_manage_group
 from api.context import get_request_context
-from api.exceptions import ConflictError, InvalidRequestError
+from api.exceptions import AccessException, ConflictError, InvalidRequestError
 from api.extensions import db as _db_shim
 from api.mcp.auth import (
     MCP_SCOPE_CREATE_REQUESTS,
@@ -76,7 +81,9 @@ from api.models import (
     AccessRequestStatus,
     App,
     AppGroup,
+    AppRequest,
     AppTagMap,
+    DeletionRequest,
     GroupRequest,
     OktaGroup,
     OktaUser,
@@ -85,8 +92,15 @@ from api.models import (
     RoleRequest,
     Tag,
 )
+from api.plugins.app_group_lifecycle import (
+    AppGroupLifecyclePluginFilteringError,
+    raise_http_for_plugin_filtering_error,
+    validate_group_plugin_config_or_raise,
+)
 from api.routers._eager import (
+    app_request_options,
     bind_role_group_map_own_groups,
+    deletion_request_options,
     group_tag_map_options,
     polymorphic_group_options,
     role_group_map_options,
@@ -94,6 +108,8 @@ from api.routers._eager import (
     service_principal_options,
     user_group_member_options,
 )
+from api.routers._named_principals import attach_app_request_named_principals
+from api.routers._requests import filter_by_requester, join_requester_for_search, withdraw_prior_requests
 from api.schemas import (
     AccessRequestDetail,
     AccessRequestSummary,
@@ -114,6 +130,8 @@ from api.schemas import (
     TagDetail,
     TagListItem,
 )
+from api.schemas.app_requests import AppRequestDetail, CreateAppRequestBody
+from api.schemas.deletion_requests import CreateDeletionRequestBody, DeletionRequestDetail
 from api.schemas.requests_schemas import _AppGroupRequestBody
 
 if TYPE_CHECKING:
@@ -152,6 +170,16 @@ _WRITE_PROPOSAL_ANNOTATIONS = ToolAnnotations(
     idempotent_hint=False,
     open_world_hint=False,
 )
+# Deletion requests: filing one deletes nothing, but a conditional-access
+# plugin can approve it on creation, and approval deletes the target and
+# ends every grant in it. Marked destructive so a client that auto-allows
+# non-destructive tools still asks the user first.
+_DELETION_REQUEST_ANNOTATIONS = ToolAnnotations(
+    read_only_hint=False,
+    destructive_hint=True,
+    idempotent_hint=False,
+    open_world_hint=False,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -178,6 +206,44 @@ def _validation_error(exc: ValidationError) -> str:
     err = exc.errors()[0]
     loc = ".".join(str(p) for p in err["loc"]) or "input"
     return _error(f"{loc}: {err['msg']}")
+
+
+def _http_error(exc: HTTPException) -> str:
+    """Return an ``HTTPException`` from a shared REST validator as the error envelope, with the same message."""
+    return _error(str(exc.detail))
+
+
+def _plugin_filtering_error(exc: AppGroupLifecyclePluginFilteringError) -> str:
+    """Return a lifecycle plugin lookup failure with the message ``raise_http_for_plugin_filtering_error`` gives REST."""
+    try:
+        raise_http_for_plugin_filtering_error(exc)
+    except HTTPException as http_exc:
+        return _http_error(http_exc)
+
+
+def _named_grants(
+    owner_user_ids: list[str] | None,
+    owner_role_ids: list[str] | None,
+    member_user_ids: list[str] | None,
+    member_role_ids: list[str] | None,
+) -> dict[str, list[str]]:
+    """Build the ``NamedGrants`` body field from a create tool's flat owner and member lists."""
+    return {
+        "owner_user_ids": owner_user_ids or [],
+        "owner_role_ids": owner_role_ids or [],
+        "member_user_ids": member_user_ids or [],
+        "member_role_ids": member_role_ids or [],
+    }
+
+
+# Shared wording for the owner/member arguments of the create tools that name grants.
+_GRANTS_DESCRIPTION = (
+    "'owner_user_ids', 'owner_role_ids', 'member_user_ids', and 'member_role_ids' name the users and roles "
+    "to make owners and members{target}; when no owner is named, the calling user is the owner. Naming anyone "
+    "other than yourself may require 'access_reason' when a tag on the target requires a reason. "
+    "'membership_ending_at' (ISO 8601) ends the named memberships and 'ownership_ending_at' the ownerships; "
+    "tag time limits still cap both."
+)
 
 
 def _clamp_pagination(page: int, size: int) -> tuple[int, int, str | None]:
@@ -373,6 +439,8 @@ def register_tools(mcp: MCPServer) -> None:
     _register_access_request_tools(mcp)
     _register_role_request_tools(mcp)
     _register_group_request_tools(mcp)
+    _register_app_request_tools(mcp)
+    _register_deletion_request_tools(mcp)
     _register_audit_tool(mcp)
     _register_write_tools(mcp)
 
@@ -1051,6 +1119,169 @@ def _register_group_request_tools(mcp: MCPServer) -> None:
         return GroupRequestDetail.model_validate(gr, from_attributes=True).model_dump_json()
 
 
+# --- App requests -----------------------------------------------------------
+
+
+def _register_app_request_tools(mcp: MCPServer) -> None:
+    @mcp.tool(
+        name="list_app_requests",
+        title="List app requests",
+        description=(
+            "List app requests (a request to create a new app, with its owners group). Filter by 'status' and "
+            "'requester_user_id' (a user's id or email, a service principal's id or name, or '@me'); 'q' matches "
+            "the id prefix, status, app name, description, or requester. Requires the 'read_all' scope."
+        ),
+        annotations=_READ_ANNOTATIONS,
+    )
+    @requires_scope(MCP_SCOPE_READ_ALL)
+    async def list_app_requests(
+        q: str = "",
+        status: str = "",
+        requester_user_id: str = "",
+        page: int = 0,
+        size: int = MCP_DEFAULT_PAGE_SIZE,
+    ) -> str:
+        page, size, err = _clamp_pagination(page, size)
+        if err:
+            return _error(err)
+        db = _db_shim.session
+        current_user_id = get_mcp_user_id()
+        query = select(AppRequest).options(*app_request_options()).order_by(AppRequest.created_at.desc())
+        if status:
+            query = query.where(AppRequest.status == status)
+        if requester_user_id:
+            query = filter_by_requester(query, AppRequest, requester_user_id, current_user_id)
+        if q:
+            like = f"%{q}%"
+            query, requester_clauses = join_requester_for_search(query, AppRequest, like)
+            query = query.where(
+                or_(
+                    AppRequest.id.like(f"{q}%"),
+                    cast(AppRequest.status, String).ilike(like),
+                    AppRequest.requested_app_name.ilike(like),
+                    AppRequest.requested_app_description.ilike(like),
+                    *requester_clauses,
+                )
+            )
+        page_data = await _paginate_query(db, query, page, size)
+        details = [AppRequestDetail.model_validate(row, from_attributes=True) for row in page_data["items"]]
+        await attach_app_request_named_principals(db, details)
+        results = [_serialize_model(d) for d in details]
+        return json.dumps(
+            _envelope(total=page_data["total"], pages=page_data["pages"], page=page, size=size, results=results)
+        )
+
+    @mcp.tool(
+        name="get_app_request",
+        title="Get app request",
+        description=(
+            "Get detail for a single app request by id, including the users and roles it names. "
+            "Requires the 'read_all' scope."
+        ),
+        annotations=_READ_ANNOTATIONS,
+    )
+    @requires_scope(MCP_SCOPE_READ_ALL)
+    async def get_app_request(app_request_id: str) -> str:
+        db = _db_shim.session
+        app_request = (
+            await db.scalars(select(AppRequest).options(*app_request_options()).where(AppRequest.id == app_request_id))
+        ).first()
+        if app_request is None:
+            return _error("App request not found")
+        detail = AppRequestDetail.model_validate(app_request, from_attributes=True)
+        await attach_app_request_named_principals(db, [detail])
+        return detail.model_dump_json()
+
+
+# --- Deletion requests ------------------------------------------------------
+
+
+def _register_deletion_request_tools(mcp: MCPServer) -> None:
+    @mcp.tool(
+        name="list_deletion_requests",
+        title="List deletion requests",
+        description=(
+            "List deletion requests (a request to delete a group, role, or app). Filter by 'status', "
+            "'requester_user_id' (a user's id or email, a service principal's id or name, or '@me'), "
+            "'group_id', and 'app_id'; 'q' matches the id prefix, status, reason, target name, or requester. "
+            "Requires the 'read_all' scope."
+        ),
+        annotations=_READ_ANNOTATIONS,
+    )
+    @requires_scope(MCP_SCOPE_READ_ALL)
+    async def list_deletion_requests(
+        q: str = "",
+        status: str = "",
+        requester_user_id: str = "",
+        group_id: str = "",
+        app_id: str = "",
+        page: int = 0,
+        size: int = MCP_DEFAULT_PAGE_SIZE,
+    ) -> str:
+        page, size, err = _clamp_pagination(page, size)
+        if err:
+            return _error(err)
+        db = _db_shim.session
+        current_user_id = get_mcp_user_id()
+        query = select(DeletionRequest).options(*deletion_request_options()).order_by(DeletionRequest.created_at.desc())
+        if status:
+            query = query.where(DeletionRequest.status == status)
+        if requester_user_id:
+            query = filter_by_requester(query, DeletionRequest, requester_user_id, current_user_id)
+        if group_id:
+            query = query.where(DeletionRequest.group_id == group_id)
+        if app_id:
+            query = query.where(DeletionRequest.app_id == app_id)
+        if q:
+            like = f"%{q}%"
+            query, requester_clauses = join_requester_for_search(query, DeletionRequest, like)
+            # Not filtered on deleted_at: an approved request's target is deleted and still found by name.
+            target_group = aliased(OktaGroup)
+            target_app = aliased(App)
+            query = (
+                query.outerjoin(DeletionRequest.group.of_type(target_group))
+                .outerjoin(DeletionRequest.app.of_type(target_app))
+                .where(
+                    or_(
+                        DeletionRequest.id.like(f"{q}%"),
+                        cast(DeletionRequest.status, String).ilike(like),
+                        DeletionRequest.request_reason.ilike(like),
+                        target_group.name.ilike(like),
+                        target_app.name.ilike(like),
+                        *requester_clauses,
+                    )
+                )
+            )
+        page_data = await _paginate_query(db, query, page, size)
+        results = [
+            _serialize_model(DeletionRequestDetail.model_validate(row, from_attributes=True))
+            for row in page_data["items"]
+        ]
+        return json.dumps(
+            _envelope(total=page_data["total"], pages=page_data["pages"], page=page, size=size, results=results)
+        )
+
+    @mcp.tool(
+        name="get_deletion_request",
+        title="Get deletion request",
+        description=("Get detail for a single deletion request by id. Requires the 'read_all' scope."),
+        annotations=_READ_ANNOTATIONS,
+    )
+    @requires_scope(MCP_SCOPE_READ_ALL)
+    async def get_deletion_request(deletion_request_id: str) -> str:
+        db = _db_shim.session
+        deletion_request = (
+            await db.scalars(
+                select(DeletionRequest)
+                .options(*deletion_request_options())
+                .where(DeletionRequest.id == deletion_request_id)
+            )
+        ).first()
+        if deletion_request is None:
+            return _error("Deletion request not found")
+        return DeletionRequestDetail.model_validate(deletion_request, from_attributes=True).model_dump_json()
+
+
 # --- Audit ------------------------------------------------------------------
 
 
@@ -1412,10 +1643,11 @@ def _register_write_tools(mcp: MCPServer) -> None:
             "or 'app_group'. For 'app_group', 'app_id' is REQUIRED and must "
             "name an existing app; the request routes to that app's owners. "
             "For other types, 'app_id' is ignored and the request routes to "
-            "Access admins. On approval, the requester is added as an owner "
-            "of the created group. 'tags_to_apply' is an optional list of tag "
-            "ids to attach to the newly-created group. Requires the "
-            "'create_requests' scope."
+            "Access admins. 'tags_to_apply' is an optional list of tag "
+            "ids to attach to the newly-created group. "
+            + _GRANTS_DESCRIPTION.format(target=" of the new group")
+            + " For 'app_group', 'plugin_data' is the group's config for the app's group lifecycle plugin, "
+            "if it has one. Requires the 'create_requests' scope."
         ),
         annotations=_WRITE_PROPOSAL_ANNOTATIONS,
     )
@@ -1426,8 +1658,15 @@ def _register_write_tools(mcp: MCPServer) -> None:
         description: str = "",
         app_id: str = "",
         tags_to_apply: list[str] | None = None,
+        owner_user_ids: list[str] | None = None,
+        owner_role_ids: list[str] | None = None,
+        member_user_ids: list[str] | None = None,
+        member_role_ids: list[str] | None = None,
         ownership_ending_at: str = "",
+        membership_ending_at: str = "",
+        plugin_data: dict[str, Any] | None = None,
         reason: str = "",
+        access_reason: str = "",
     ) -> str:
         current_user_id = get_mcp_user_id()
 
@@ -1436,12 +1675,17 @@ def _register_write_tools(mcp: MCPServer) -> None:
             "requested_group_description": description,
             "requested_group_type": group_type,
             "requested_group_tags": tags_to_apply or [],
+            "requested_grants": _named_grants(owner_user_ids, owner_role_ids, member_user_ids, member_role_ids),
+            "requested_plugin_data": plugin_data or {},
             "request_reason": reason,
+            "access_reason": access_reason,
         }
         if app_id:
             body_dict["requested_app_id"] = app_id
         if ownership_ending_at:
             body_dict["requested_ownership_ending_at"] = ownership_ending_at
+        if membership_ending_at:
+            body_dict["requested_membership_ending_at"] = membership_ending_at
 
         # CreateGroupRequestBody is a discriminated union — validate
         # through a TypeAdapter so the right variant is picked and
@@ -1479,6 +1723,13 @@ def _register_write_tools(mcp: MCPServer) -> None:
                 ).first()
                 if app is None:
                     return _error("App not found")
+                # Same check as POST /api/group-requests: the config must suit the app's lifecycle plugin.
+                try:
+                    validate_group_plugin_config_or_raise(
+                        body.requested_plugin_data, app.plugin_data or {}, app.app_group_lifecycle_plugin
+                    )
+                except HTTPException as exc:
+                    return _http_error(exc)
 
             if body.requested_group_tags:
                 tags = (
@@ -1498,6 +1749,7 @@ def _register_write_tools(mcp: MCPServer) -> None:
                 requested_app_id=requested_app_id,
                 requested_group_tags=body.requested_group_tags,
                 requested_ownership_ending_at=body.requested_ownership_ending_at,
+                requested_plugin_data=body.requested_plugin_data if isinstance(body, _AppGroupRequestBody) else {},
                 requested_grants=body.requested_grants,
                 requested_membership_ending_at=body.requested_membership_ending_at,
                 request_reason=body.request_reason or "",
@@ -1526,10 +1778,15 @@ def _register_write_tools(mcp: MCPServer) -> None:
                     current_user_id=current_user_id,
                 ).execute()
 
+            # execute() may auto-approve, which re-validates the plugin config; handled as REST handles it.
             try:
                 gr = await create.execute()
             except (ConflictError, InvalidRequestError) as exc:
                 return _error(exc.detail)
+            except ValueError as exc:
+                return _error(f"Failed to create group request: {exc}")
+            except AppGroupLifecyclePluginFilteringError as exc:
+                return _plugin_filtering_error(exc)
             if gr is None:
                 return _error("Group request could not be created")
             # Drop cached ORM state so the response reflects what the operation
@@ -1551,3 +1808,223 @@ def _register_write_tools(mcp: MCPServer) -> None:
                     body.requested_group_type,
                 )
             return GroupRequestDetail.model_validate(refreshed or gr, from_attributes=True).model_dump_json()
+
+    @mcp.tool(
+        name="create_app_request",
+        title="Submit app request",
+        description=(
+            "Submit an app request — a request to CREATE a new app in Access, along with its owners group. "
+            "Only Access admins approve app requests. 'tags_to_apply' is an optional list of tag ids for the "
+            "new app; their constraints apply to every group the request creates. "
+            + _GRANTS_DESCRIPTION.format(target=" of the app's owners group")
+            + " 'app_groups' is an optional list of app groups to "
+            "create with the app, each an object with 'name' (the full group name, carrying the app's group "
+            "prefix), optional 'description', and optional 'grants' (an object with the same four id lists). "
+            "'app_group_lifecycle_plugin' names the app's group lifecycle plugin and 'plugin_data' is its "
+            "app-level config. Unless a conditional-access plugin resolves it "
+            "automatically, the request is created PENDING; approval is out-of-band and not exposed via MCP. "
+            "Requires the 'create_requests' scope."
+        ),
+        annotations=_WRITE_PROPOSAL_ANNOTATIONS,
+    )
+    @requires_scope(MCP_SCOPE_CREATE_REQUESTS)
+    async def create_app_request(
+        app_name: str,
+        description: str = "",
+        tags_to_apply: list[str] | None = None,
+        owner_user_ids: list[str] | None = None,
+        owner_role_ids: list[str] | None = None,
+        member_user_ids: list[str] | None = None,
+        member_role_ids: list[str] | None = None,
+        app_groups: list[dict[str, Any]] | None = None,
+        ownership_ending_at: str = "",
+        membership_ending_at: str = "",
+        app_group_lifecycle_plugin: str = "",
+        plugin_data: dict[str, Any] | None = None,
+        reason: str = "",
+        access_reason: str = "",
+    ) -> str:
+        current_user_id = get_mcp_user_id()
+
+        body_dict: dict[str, Any] = {
+            "requested_app_name": app_name,
+            "requested_app_description": description,
+            "requested_app_tags": tags_to_apply or [],
+            "requested_owners_group": _named_grants(owner_user_ids, owner_role_ids, member_user_ids, member_role_ids),
+            "requested_app_groups": app_groups or [],
+            "requested_plugin_data": plugin_data or {},
+            "request_reason": reason,
+            "access_reason": access_reason,
+        }
+        if ownership_ending_at:
+            body_dict["requested_ownership_ending_at"] = ownership_ending_at
+        if membership_ending_at:
+            body_dict["requested_membership_ending_at"] = membership_ending_at
+        if app_group_lifecycle_plugin:
+            body_dict["requested_app_group_lifecycle_plugin"] = app_group_lifecycle_plugin
+        try:
+            body = CreateAppRequestBody.model_validate(body_dict)
+        except ValidationError as exc:
+            return _validation_error(exc)
+
+        from api.operations import CreateAppRequest, RejectAppRequest
+
+        async with mcp_db_session() as db:
+            requester = (
+                await db.scalars(
+                    select(OktaUser).where(OktaUser.deleted_at.is_(None)).where(OktaUser.id == current_user_id)
+                )
+            ).first()
+            if requester is None:
+                return _error("Current user is not allowed to perform this action")
+
+            # Validate before replacing anything, so a bad retry leaves the pending request alone.
+            create = CreateAppRequest(
+                requester=requester,
+                requested_app_name=body.requested_app_name,
+                requested_app_description=body.requested_app_description,
+                requested_app_tags=body.requested_app_tags,
+                requested_owners_group=body.requested_owners_group,
+                requested_app_groups=body.requested_app_groups,
+                requested_ownership_ending_at=body.requested_ownership_ending_at,
+                requested_membership_ending_at=body.requested_membership_ending_at,
+                requested_app_group_lifecycle_plugin=body.requested_app_group_lifecycle_plugin,
+                requested_plugin_data=body.requested_plugin_data,
+                request_reason=body.request_reason or "",
+                access_reason=body.access_reason or "",
+            )
+            try:
+                await create.validate()
+            except AccessException as exc:
+                return _error(exc.detail)
+            except AppGroupLifecyclePluginFilteringError as exc:
+                return _plugin_filtering_error(exc)
+
+            # Same retry-replaces-pending behavior as POST /api/app-requests.
+            await withdraw_prior_requests(
+                db,
+                AppRequest,
+                requester,
+                [func.lower(AppRequest.requested_app_name) == func.lower(body.requested_app_name)],
+                lambda prior: RejectAppRequest(
+                    app_request=prior,
+                    rejection_reason="Closed due to duplicate app request creation",
+                    notify_requester=False,
+                    current_user_id=requester.id,
+                ).execute(),
+            )
+
+            try:
+                app_request = await create.execute()
+            except AccessException as exc:
+                return _error(exc.detail)
+            except AppGroupLifecyclePluginFilteringError as exc:
+                return _plugin_filtering_error(exc)
+            # Drop cached ORM state so the response reflects what the operation
+            # committed (expire_on_commit=False keeps pre-operation state otherwise).
+            app_request_id = app_request.id
+            db.expire_all()
+            refreshed = (
+                await db.scalars(
+                    select(AppRequest).options(*app_request_options()).where(AppRequest.id == app_request_id)
+                )
+            ).first()
+            _ctx = get_request_context()
+            if _ctx is not None and _ctx.source == "mcp":
+                logger.info(
+                    "MCP create_app_request id=%s requester=%s app_name=%r",
+                    app_request_id,
+                    current_user_id,
+                    body.requested_app_name,
+                )
+            detail = AppRequestDetail.model_validate(refreshed, from_attributes=True)
+            await attach_app_request_named_principals(db, [detail])
+            return detail.model_dump_json()
+
+    @mcp.tool(
+        name="create_deletion_request",
+        title="Submit deletion request",
+        description=(
+            "Submit a deletion request — a request to DELETE an existing group, role, or app. Name exactly one "
+            "of 'group_id' (a group, app group, or role) and 'app_id'. Approving it deletes the target and ends "
+            "every membership and ownership in it, so confirm the target with the user before calling this. "
+            "The request routes to the target's owners (then its app's owners, then Access admins), who decide "
+            "out-of-band; approval is not exposed via MCP. Unless a conditional-access plugin resolves it "
+            "automatically, the request is created PENDING. Unmanaged groups, an app's owners group, and the "
+            "Access app itself cannot be deleted. Requires the 'create_requests' scope."
+        ),
+        annotations=_DELETION_REQUEST_ANNOTATIONS,
+    )
+    @requires_scope(MCP_SCOPE_CREATE_REQUESTS)
+    async def create_deletion_request(group_id: str = "", app_id: str = "", reason: str = "") -> str:
+        current_user_id = get_mcp_user_id()
+
+        try:
+            body = CreateDeletionRequestBody.model_validate(
+                {"group_id": group_id or None, "app_id": app_id or None, "request_reason": reason}
+            )
+        except ValidationError as exc:
+            return _validation_error(exc)
+
+        from api.operations import CreateDeletionRequest, RejectDeletionRequest
+        from api.operations._deletion_requests import load_deletable_target, targets
+
+        async with mcp_db_session() as db:
+            requester = (
+                await db.scalars(
+                    select(OktaUser).where(OktaUser.deleted_at.is_(None)).where(OktaUser.id == current_user_id)
+                )
+            ).first()
+            if requester is None:
+                return _error("Current user is not allowed to perform this action")
+
+            # Validate the target before cancelling anything, so a bad retry leaves the pending one alone.
+            try:
+                await load_deletable_target(group_id=body.group_id, app_id=body.app_id)
+            except AccessException as exc:
+                return _error(exc.detail)
+
+            # Same retry-replaces-pending behavior as POST /api/deletion-requests.
+            await withdraw_prior_requests(
+                db,
+                DeletionRequest,
+                requester,
+                [targets(group_id=body.group_id, app_id=body.app_id)],
+                lambda prior: RejectDeletionRequest(
+                    deletion_request=prior,
+                    rejection_reason="Closed due to duplicate deletion request creation",
+                    notify_requester=False,
+                    current_user_id=requester.id,
+                ).execute(),
+            )
+
+            try:
+                deletion_request = await CreateDeletionRequest(
+                    requester=requester,
+                    group_id=body.group_id,
+                    app_id=body.app_id,
+                    request_reason=body.request_reason or "",
+                ).execute()
+            except AccessException as exc:
+                return _error(exc.detail)
+            # Drop cached ORM state so the response reflects what the operation
+            # committed (expire_on_commit=False keeps pre-operation state otherwise).
+            deletion_request_id = deletion_request.id
+            db.expire_all()
+            refreshed = (
+                await db.scalars(
+                    select(DeletionRequest)
+                    .options(*deletion_request_options())
+                    .where(DeletionRequest.id == deletion_request_id)
+                )
+            ).first()
+            _ctx = get_request_context()
+            if _ctx is not None and _ctx.source == "mcp":
+                logger.info(
+                    "MCP create_deletion_request id=%s requester=%s group=%s app=%s",
+                    deletion_request_id,
+                    current_user_id,
+                    body.group_id,
+                    body.app_id,
+                )
+            return DeletionRequestDetail.model_validate(refreshed, from_attributes=True).model_dump_json()
