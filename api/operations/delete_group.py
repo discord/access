@@ -1,7 +1,7 @@
 import asyncio
 import logging
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import joinedload, selectin_polymorphic
 
 from api.context import get_request_context
@@ -13,6 +13,7 @@ from api.models import (
     OktaGroupTagMap,
     OktaUser,
     OktaUserGroupMember,
+    PendingAppGroupDeletion,
     RoleGroup,
     RoleGroupMap,
 )
@@ -31,6 +32,7 @@ from api.operations.reject_role_request import RejectRoleRequest
 from api.plugins.app_group_lifecycle import (
     AppGroupLifecycleHook,
     get_active_group_members,
+    get_app_group_lifecycle_plugin_to_invoke,
     invoke_app_group_lifecycle_hook,
 )
 from api.schemas import AuditLogSchema, EventType
@@ -133,6 +135,15 @@ class DeleteGroup:
         # `direct_members_to_remove_ids`, which drops role-granted members -- those hold the access
         # too, so the hook has to see them.
         lifecycle_hook_members = await get_active_group_members(db.session, group.id)
+        lifecycle_plugin_id = get_app_group_lifecycle_plugin_to_invoke(group)
+        if lifecycle_plugin_id is not None:
+            db.session.add(
+                PendingAppGroupDeletion(
+                    group_id=group.id,
+                    plugin_id=lifecycle_plugin_id,
+                    member_ids=[member.id for member in lifecycle_hook_members],
+                )
+            )
 
         direct_members_to_remove_ids = [
             m.user_id
@@ -327,16 +338,22 @@ class DeleteGroup:
         #
         # Fired inline, unlike every other hook on the request path. Deferral trades a lost fire for
         # a faster response on the argument that `sync_group` re-converges afterwards -- and that
-        # argument does not hold here: the sweep skips soft-deleted groups, so nothing would ever
-        # look at this one again. A dropped delete leaves the external group and its members alive
-        # while Access shows the access as revoked, which is not a latency cost. Deleting a group is
-        # also rare and not latency-sensitive, so there is little to trade away.
-        await invoke_app_group_lifecycle_hook(
+        # argument does not hold here: the sweep skips soft-deleted groups, and retries only from the
+        # PendingAppGroupDeletion row committed with the soft delete above and removed below once the
+        # hook succeeds. A dropped delete leaves the external group and its members alive until that
+        # retry lands, while Access shows the access as revoked, which is not a latency cost.
+        # Deleting a group is also rare and not latency-sensitive, so there is little to trade away.
+        lifecycle_exceptions = await invoke_app_group_lifecycle_hook(
             AppGroupLifecycleHook.GROUP_DELETED,
             session=db.session,
             group=group,
             members=lifecycle_hook_members,
         )
+        if lifecycle_plugin_id is not None and not lifecycle_exceptions:
+            await db.session.execute(
+                delete(PendingAppGroupDeletion).where(PendingAppGroupDeletion.group_id == deleted_group_id)
+            )
+            await db.session.commit()
 
         # Any other request to delete this group can no longer be carried out.
         await reject_pending_deletion_requests(

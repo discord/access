@@ -722,7 +722,11 @@ path cannot regress this. Because it fires inline, code that runs after `DeleteG
 (approving a deletion request, the sweep that closes a target's other requests) must not read ORM
 instances loaded before the delete: a failing plugin expires the instances it changed, the group
 among them, and a host rollback expires all of them. Serialize audit entries before the delete,
-carry ids across it, and reload what a notification needs afterwards. Because create/update responses no longer carry status a hook writes, a
+carry ids across it, and reload what a notification needs afterwards. `DeleteGroup` also writes a
+`PendingAppGroupDeletion` row (the plugin id and member ids the hook receives) in the same commit as
+the soft delete and removes it once the hook succeeds, and `access sync-app-groups` retries the hook
+from every row still present. `ModifyGroupType` writes no such row: once converted, the group is no
+longer an app group, so a retry would have no app group to hand the hook. Because create/update responses no longer carry status a hook writes, a
 plugin declares `pending_values` on the status property holding its reconcile state and the group
 page refreshes until the value moves off them.
 

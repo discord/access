@@ -26,7 +26,7 @@ from importlib.metadata import entry_points
 from typing import Any, cast
 
 import click
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import joinedload
 
 
@@ -512,12 +512,67 @@ async def _sync_all_app_groups() -> int:
     return failures
 
 
+async def _retry_pending_app_group_deletions() -> int:
+    """Re-invoke the `group_deleted` hook for each deleted app group whose hook has not yet succeeded.
+
+    Each retry goes to the plugin recorded at delete time, with the members recorded then, since the
+    group's memberships have since ended. A row is removed once its hook succeeds and kept otherwise,
+    so the next run tries again. Like `_sync_all_app_groups`, each group is its own unit of work.
+
+    Returns:
+        The number of deletions that failed again.
+    """
+    from api.extensions import db
+    from api.models import AppGroup, OktaUser, PendingAppGroupDeletion
+    from api.plugins.app_group_lifecycle import AppGroupLifecycleHook, invoke_app_group_lifecycle_hook
+
+    pending_rows = (
+        await db.session.execute(
+            select(
+                PendingAppGroupDeletion.group_id, PendingAppGroupDeletion.plugin_id, PendingAppGroupDeletion.member_ids
+            ).order_by(PendingAppGroupDeletion.created_at)
+        )
+    ).all()
+    if len(pending_rows) == 0:
+        return 0
+
+    click.echo(f"Retrying {len(pending_rows)} pending app group deletion(s)")
+
+    failures = 0
+    for group_id, plugin_id, member_ids in pending_rows:
+        group = (
+            await db.session.scalars(
+                select(AppGroup)
+                .where(AppGroup.id == group_id)
+                .options(joinedload(AppGroup.app))
+                .execution_options(populate_existing=True)
+            )
+        ).one()
+        members = list(
+            (
+                await db.session.scalars(select(OktaUser).where(OktaUser.id.in_(member_ids)).order_by(OktaUser.email))
+            ).all()
+        )
+        exceptions = await invoke_app_group_lifecycle_hook(
+            AppGroupLifecycleHook.GROUP_DELETED, session=db.session, group=group, plugin_id=plugin_id, members=members
+        )
+        if exceptions:
+            failures += 1
+            click.echo(f"  ✗ Failed to delete group '{group_id}' (plugin: {plugin_id}): {exceptions[0]}", err=True)
+            continue
+        await db.session.execute(delete(PendingAppGroupDeletion).where(PendingAppGroupDeletion.group_id == group_id))
+        await db.session.commit()
+        click.echo(f"  ✓ Deleted group '{group_id}'")
+
+    return failures
+
+
 @cli.command("sync-app-groups")
 @_with_app_context
 async def sync_app_groups() -> None:
     """Invoke the periodic group-sync hook for every group of every app with an app group lifecycle
-    plugin configured."""
-    failures = await _sync_all_app_groups()
+    plugin configured, then retry any app group deletion whose lifecycle hook failed."""
+    failures = await _sync_all_app_groups() + await _retry_pending_app_group_deletions()
     if failures:
         # Every group is attempted regardless, but the command must still exit non-zero:
         # this runs as a periodic job, so a run that left groups unreconciled has to be

@@ -19,7 +19,7 @@ import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
 from pytest_mock import MockerFixture
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 from sqlalchemy.orm import joinedload
 
 from api.config import settings
@@ -30,6 +30,7 @@ from api.models import (
     AppGroup,
     OktaUser,
     OktaUserGroupMember,
+    PendingAppGroupDeletion,
     RoleGroupMap,
 )
 from api.operations import DeleteGroup
@@ -3619,6 +3620,111 @@ class TestGroupDeletedMembers:
         await DeleteGroup(group=group, sync_to_okta=False).execute()
 
         assert test_plugin.group_deleted_members == [(group.id, [])]
+
+
+class TestPendingAppGroupDeletion:
+    """A `group_deleted` that fails is recorded with its plugin and members, and retried by
+    `access sync-app-groups` until it succeeds."""
+
+    @staticmethod
+    async def _app_group_with_member(
+        db: Db, app_name: str, email: str, plugin_id: str | None = DummyPlugin.ID
+    ) -> tuple[str, str, str]:
+        """Returns (app id, group id, member id) as plain strings, since a failed hook expires the
+        instances it touched."""
+        test_app = AppFactory.build(name=app_name, app_group_lifecycle_plugin=plugin_id)
+        group = AppGroupFactory.build(
+            app_id=test_app.id,
+            is_managed=True,
+            name=f"{AppGroup.APP_GROUP_NAME_PREFIX}{app_name}{AppGroup.APP_NAME_GROUP_NAME_SEPARATOR}G",
+        )
+        user = OktaUserFactory.build(email=email)
+        db.session.add_all([test_app, group, user])
+        await db.session.commit()
+        db.session.add(OktaUserGroupMember(user_id=user.id, group_id=group.id, is_owner=False))
+        await db.session.commit()
+        return test_app.id, group.id, user.id
+
+    @staticmethod
+    async def _pending(db: Db) -> list[tuple[str, str, list[str]]]:
+        rows = await db.session.execute(
+            select(
+                PendingAppGroupDeletion.group_id, PendingAppGroupDeletion.plugin_id, PendingAppGroupDeletion.member_ids
+            )
+        )
+        return [(group_id, plugin_id, member_ids) for group_id, plugin_id, member_ids in rows.all()]
+
+    async def test_successful_delete_leaves_nothing_pending(self, db: Db, test_plugin: DummyPlugin) -> None:
+        _, group_id, _ = await self._app_group_with_member(db, "PendingOkApp", "ok@example.com")
+
+        await DeleteGroup(group=group_id, sync_to_okta=False).execute()
+
+        assert test_plugin.group_deleted_calls == [group_id]
+        assert await self._pending(db) == []
+
+    async def test_failed_delete_records_its_plugin_and_members(self, db: Db, test_plugin: DummyPlugin) -> None:
+        _, group_id, user_id = await self._app_group_with_member(db, "PendingFailApp", "held@example.com")
+        test_plugin.group_deleted_failures = {group_id}
+
+        await DeleteGroup(group=group_id, sync_to_okta=False).execute()
+
+        assert await self._pending(db) == [(group_id, DummyPlugin.ID, [user_id])]
+
+    async def test_group_without_a_plugin_records_nothing(self, db: Db, test_plugin: DummyPlugin) -> None:
+        _, group_id, _ = await self._app_group_with_member(db, "PendingNoPluginApp", "x@example.com", plugin_id=None)
+
+        await DeleteGroup(group=group_id, sync_to_okta=False).execute()
+
+        assert await self._pending(db) == []
+
+    async def test_retry_hands_the_hook_the_recorded_members_and_clears_the_row(
+        self, db: Db, test_plugin: DummyPlugin
+    ) -> None:
+        from api.cli import _retry_pending_app_group_deletions
+
+        _, group_id, _ = await self._app_group_with_member(db, "RetryApp", "held@example.com")
+        test_plugin.group_deleted_failures = {group_id}
+        await DeleteGroup(group=group_id, sync_to_okta=False).execute()
+        test_plugin.group_deleted_failures = set()
+
+        failures = await _retry_pending_app_group_deletions()
+
+        assert failures == 0
+        assert test_plugin.group_deleted_members == [(group_id, ["held@example.com"])]
+        assert await self._pending(db) == []
+
+    async def test_retry_after_the_app_drops_its_plugin_stays_pending(self, db: Db, test_plugin: DummyPlugin) -> None:
+        """Resolving the plugin from the app again would find none and report success, leaving the
+        external group behind. The recorded plugin is invoked instead, and its context refuses a
+        group whose app no longer names it, so the deletion stays visible as failed."""
+        from api.cli import _retry_pending_app_group_deletions
+
+        app_id, group_id, user_id = await self._app_group_with_member(db, "RetryReconfiguredApp", "held@example.com")
+        test_plugin.group_deleted_failures = {group_id}
+        await DeleteGroup(group=group_id, sync_to_okta=False).execute()
+        await db.session.execute(update(App).where(App.id == app_id).values(app_group_lifecycle_plugin=None))
+        await db.session.commit()
+        test_plugin.group_deleted_failures = set()
+
+        failures = await _retry_pending_app_group_deletions()
+
+        assert failures == 1
+        assert await self._pending(db) == [(group_id, DummyPlugin.ID, [user_id])]
+
+    async def test_retry_that_fails_again_stays_pending_and_fails_the_command(
+        self, db: Db, test_plugin: DummyPlugin
+    ) -> None:
+        from api.cli import sync_app_groups
+
+        _, group_id, user_id = await self._app_group_with_member(db, "RetryFailApp", "held@example.com")
+        test_plugin.group_deleted_failures = {group_id}
+        await DeleteGroup(group=group_id, sync_to_okta=False).execute()
+
+        with pytest.raises(SystemExit) as exc_info:
+            await sync_app_groups.callback.__wrapped__()
+
+        assert exc_info.value.code == 1
+        assert await self._pending(db) == [(group_id, DummyPlugin.ID, [user_id])]
 
 
 class TestPluginAuditLogging:

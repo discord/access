@@ -897,7 +897,7 @@ class AppGroupLifecyclePluginSpec:
     - Delivery is not guaranteed. A worker killed between the response and the drain drops the
       fire, and a request that fails after queuing one drops it deliberately rather than report a
       change that was rolled back. ``group_deleted`` is the exception: it runs inline, on the
-      request, because nothing sweeps a deleted group afterwards -- see below.
+      request, because ``sync_group`` never sweeps a deleted group -- see below.
 
     So treat the delta arguments (``members``, ``old_name``, ``old_description``) as a hint about
     what changed, and derive what to do from the group and the external system's current state.
@@ -912,8 +912,10 @@ class AppGroupLifecyclePluginSpec:
     ``group_deleted`` is held to a different standard for that reason. The sweep skips soft-deleted
     groups, so no amount of reconciliation would revisit one, and a delete that never arrived would
     leave the external group and its members alive while Access shows the access as revoked. So
-    Access does not defer it: both fire sites run it inline, on the request, where the only way to
-    lose it is a hook that raises.
+    Access does not defer it: both fire sites run it inline, on the request. When a group deletion's
+    hook raises, ``access sync-app-groups`` retries it on every run until it succeeds, invoking the
+    plugin and passing the ``members`` recorded at deletion. A group converted away from being an app
+    group is not retried, so on that path a hook that raises is still lost.
     """
 
     @hookspec
@@ -1088,7 +1090,9 @@ class AppGroupLifecyclePluginSpec:
                  interaction goes through it -- locks, lookups, configuration and status
                  writes, Okta group push. Mutations are only persisted through `ctx`, and a
                  hook must not commit or roll back: the host owns the transaction.
-            group: The app group that was deleted.
+            group: The app group that was deleted. A deletion whose hook raised is retried with
+                   the same ``members``, so the hook must be idempotent: it may run again after a
+                   partial success, or concurrently with a retry.
             members: The users who held membership when the group stopped being this plugin's to
                      manage, captured before the deletion ended those memberships. Passed rather
                      than looked up because by the time this fires `ctx.list_group_members(group)`
@@ -1282,7 +1286,12 @@ def get_app_group_lifecycle_plugin_to_invoke(group: Any) -> str | None:
 
 
 async def invoke_app_group_lifecycle_hook(
-    hook_method: AppGroupLifecycleHook, *, session: AsyncSession, group: Any, **kwargs: Any
+    hook_method: AppGroupLifecycleHook,
+    *,
+    session: AsyncSession,
+    group: Any,
+    plugin_id: str | None = None,
+    **kwargs: Any,
 ) -> list[BaseException]:
     """Invoke an app-group lifecycle hook for ``group``, if a plugin is configured.
 
@@ -1306,6 +1315,9 @@ async def invoke_app_group_lifecycle_hook(
         hook_method: The lifecycle hook to fire.
         group: The group the hook is about. Its lifecycle plugin, read from ``group.app``, decides
                which plugin is invoked and what the context is bound to.
+        plugin_id: The plugin to invoke instead of the one ``group.app`` names, for a retry that
+                   must not fall through to another plugin, or to none, if the app was reconfigured
+                   since the hook first fired.
         **kwargs: Forwarded to the hook alongside ``ctx`` and ``group`` -- ``members=`` for the
                   membership hooks, ``old_name=``/``old_description=`` for ``group_updated``.
 
@@ -1314,7 +1326,7 @@ async def invoke_app_group_lifecycle_hook(
         count failures. Never propagates, so a misbehaving plugin can't abort the surrounding
         operation.
     """
-    plugin_id = get_app_group_lifecycle_plugin_to_invoke(group)
+    plugin_id = plugin_id or get_app_group_lifecycle_plugin_to_invoke(group)
     if plugin_id is None:
         return []
     hook = get_app_group_lifecycle_hook()

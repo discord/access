@@ -91,6 +91,8 @@ for an app; an app request goes to Access admins. The chain is defined once in
   `send_notification` directly.
 - App-group lifecycle hooks are deferred with `defer_or_invoke_lifecycle_hook` after the commit,
   carrying plain data, not ORM objects. `group_deleted` is the exception and must stay inline.
+  `DeleteGroup` commits its `PendingAppGroupDeletion` row with the soft delete and removes it only
+  after the hook succeeds, so `access sync-app-groups` can retry a failed hook.
 - Because `group_deleted` fires inline, code after `DeleteGroup` or `DeleteApp` must not read ORM
   instances loaded before the delete: a failing plugin expires what it changed, the group among
   them, and a host rollback expires everything, turning a committed delete into a 500. Audit
