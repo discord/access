@@ -41,7 +41,10 @@ type names as a vestigial label, not a deployment requirement.
 - **AccessRequest** = a user requests membership or ownership in a
   group/role for themselves. **RoleRequest** = a role owner requests
   that a role be granted access to a group. **GroupRequest** = a user
-  requests creation of a new group/role.
+  requests creation of a new group/role. **AppRequest** = a user
+  requests creation of a new app, which they will own.
+  **DeletionRequest** = a user requests deletion of a group, role, or
+  app; the target's owners decide.
 - **Tags** carry constraints (member time limit, owner time limit,
   reason requirements, self-add restrictions). Disabled tags do not
   apply.
@@ -64,7 +67,9 @@ type names as a vestigial label, not a deployment requirement.
   ``get_user``, ``list_tags`` / ``get_tag``, ``list_access_requests`` /
   ``get_access_request``, ``list_role_requests`` /
   ``get_role_request``, ``list_group_requests`` /
-  ``get_group_request``, ``list_group_memberships``. All require the
+  ``get_group_request``, ``list_app_requests`` /
+  ``get_app_request``, ``list_deletion_requests`` /
+  ``get_deletion_request``, ``list_group_memberships``. All require the
   ``read_all`` scope.
 - ``list_audit_entries`` — query by ``user_id`` (use ``@me``) or
   ``group_id`` to inspect membership/ownership history. When a user
@@ -80,8 +85,18 @@ type names as a vestigial label, not a deployment requirement.
     being submitted (and Access admins). If you are not an owner of
     the role, the tool returns an authorization error.
   - ``create_group_request`` — request the creation of a new group,
-    role, or app group. Open to any authenticated user; app-group
-    requests require ``app_id``.
+    role, or app group, optionally naming its owners and members (you
+    own it when no owner is named). Open to any authenticated user;
+    app-group requests require ``app_id``.
+  - ``create_app_request`` — request the creation of a new app,
+    optionally naming its owners, the members of its owners group, and
+    initial app groups (you own it when no owner is named). Open to
+    any authenticated user; only Access admins approve.
+  - ``create_deletion_request`` — request the deletion of a group,
+    role, or app (exactly one of ``group_id`` / ``app_id``). Open to
+    any authenticated user; the target's owners approve. Approval
+    deletes the target and every access grant in it, so confirm the
+    exact target with the user before filing.
   Approvals, rejections, and direct membership edits are
   intentionally not exposed in v1.
 
@@ -92,7 +107,8 @@ not issue scope claims) is **read-only**: tools that require
 ``create_requests`` will return an authorization error unless the
 operator has explicitly opted into write capability for default
 sessions. A token that does carry ``create_requests`` can submit
-access / role / group requests but still cannot approve them —
+access / role / group / app / deletion requests but still cannot
+approve them —
 approvals are not exposed via MCP at all.
 """
 

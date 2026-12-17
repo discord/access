@@ -561,11 +561,13 @@ Set `ENABLE_MCP=true` in your `.env.production`. When the flag is on, Access mou
 
 ### Tool surface (v1)
 
-21 tools and one prompt. Reads (`list_*` / `get_*`) cover groups, roles, apps, users, tags, audit entries, group memberships, and all three request types. Writes are limited to filing **pending** requests — approval, rejection, and direct mutation of groups/roles/apps are intentionally **not** exposed via MCP:
+27 tools and one prompt. Reads (`list_*` / `get_*`) cover groups, roles, apps, users, tags, audit entries, group memberships, and all five request types. Writes are limited to filing **pending** requests — approval, rejection, and direct mutation of groups/roles/apps are intentionally **not** exposed via MCP:
 
 - `create_access_request` — user requests membership or ownership for themselves
 - `create_role_request` — role owner requests that a role be granted access to a group
-- `create_group_request` — user requests creation of a new group, role, or app group
+- `create_group_request` — user requests creation of a new group, role, or app group, naming its owners and members
+- `create_app_request` — user requests creation of a new app, naming its owners and initial app groups
+- `create_deletion_request` — user requests deletion of a group, role, or app; marked destructive, since a conditional-access plugin can approve it on creation
 
 Every tool runs the same authorization predicate and operation pipeline the matching REST endpoint uses, so MCP cannot grant an LLM agent more than the user it's authenticating as.
 
@@ -573,14 +575,14 @@ Every tool runs the same authorization predicate and operation pipeline the matc
 
 Two coarse scopes:
 
-| Scope             | Required by                                                            |
-|-------------------|------------------------------------------------------------------------|
-| `read_all`        | every `list_*` / `get_*` tool                                          |
-| `create_requests` | `create_access_request`, `create_role_request`, `create_group_request` |
+| Scope             | Required by                                                                                                             |
+|-------------------|-------------------------------------------------------------------------------------------------------------------------|
+| `read_all`        | every `list_*` / `get_*` tool                                                                                           |
+| `create_requests` | `create_access_request`, `create_role_request`, `create_group_request`, `create_app_request`, `create_deletion_request` |
 
 When an MCP token carries an explicit `scope` (space-separated) or `scp` (list) claim, that set controls the session. When the claim is absent — the typical case under Cloudflare Managed OAuth today, which does not currently issue scope claims — the operator-configured `MCP_FALLBACK_SCOPES` value is applied. Three meaningful settings:
 
-- `MCP_FALLBACK_SCOPES=read_all,create_requests` *(default)* — read tools plus the three write tools (`create_access_request`, `create_role_request`, `create_group_request`). Per-tool authorization still applies, so users get no capability beyond what they have via REST.
+- `MCP_FALLBACK_SCOPES=read_all,create_requests` *(default)* — read tools plus the five write tools (`create_access_request`, `create_role_request`, `create_group_request`, `create_app_request`, `create_deletion_request`). Per-tool authorization still applies, so users get no capability beyond what they have via REST.
 - `MCP_FALLBACK_SCOPES=read_all` — read-only sessions; LLM agents can browse but cannot file any request via MCP.
 - `MCP_FALLBACK_SCOPES=""` — fail-closed; tokens with no scope claim cannot call any tool. The right setting once your provider starts emitting scope claims.
 

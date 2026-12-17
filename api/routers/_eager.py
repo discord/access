@@ -16,7 +16,9 @@ from sqlalchemy.orm.attributes import set_committed_value
 
 from api.models import (
     AppGroup,
+    AppRequest,
     AppTagMap,
+    DeletionRequest,
     OktaGroup,
     OktaGroupTagMap,
     OktaUserGroupMember,
@@ -174,4 +176,26 @@ def service_principal_options() -> tuple:
             joinedload(ServicePrincipalOwner.active_user),
             joinedload(ServicePrincipalOwner.active_role_group),
         ),
+    )
+
+
+def app_request_options() -> tuple:
+    """Eager-load the requester and resolver, user or service principal, that `AppRequestDetail` serializes."""
+    return (
+        joinedload(AppRequest.requester),
+        joinedload(AppRequest.requester_service_principal).options(*service_principal_options()),
+        joinedload(AppRequest.resolver),
+        joinedload(AppRequest.resolver_service_principal).options(*service_principal_options()),
+    )
+
+
+def deletion_request_options() -> tuple:
+    """Eager-load the target, requester, and resolver that `DeletionRequestDetail` serializes."""
+    return (
+        selectinload(DeletionRequest.group).options(*polymorphic_group_options()),
+        joinedload(DeletionRequest.app),
+        joinedload(DeletionRequest.requester),
+        joinedload(DeletionRequest.requester_service_principal).options(*service_principal_options()),
+        joinedload(DeletionRequest.resolver),
+        joinedload(DeletionRequest.resolver_service_principal).options(*service_principal_options()),
     )
