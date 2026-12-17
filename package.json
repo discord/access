@@ -87,7 +87,7 @@
     "semver": "^7.8.5",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.72.2",
-    "vite": "^8.3.5",
+    "vite": "^8.4.4",
     "vitest": "^5.0.5"
   },
   "lint-staged": {
