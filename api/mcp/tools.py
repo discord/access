@@ -258,6 +258,25 @@ def _clamp_pagination(page: int, size: int) -> tuple[int, int, str | None]:
     return page, size, None
 
 
+_STATUS_VALUES = "/".join(AccessRequestStatus)
+
+
+def _parse_status(status: str) -> tuple[AccessRequestStatus | None, str | None]:
+    """Parse a list tool's `status` filter, case-insensitively, into the enum.
+
+    The column is a native enum on Postgres, where comparing it to a value
+    outside the enum is a database error, so an unknown value is reported here
+    instead. Returns the status (None when the filter is empty) plus an
+    optional error string.
+    """
+    if not status:
+        return None, None
+    try:
+        return AccessRequestStatus(status.upper()), None
+    except ValueError:
+        return None, f"status must be one of {_STATUS_VALUES}"
+
+
 async def _paginate_query(db: Any, query: Any, page: int, size: int) -> dict[str, Any]:
     """Run ``query`` and return the standard envelope. ``page`` is
     zero-indexed."""
@@ -903,6 +922,9 @@ def _register_access_request_tools(mcp: MCPServer) -> None:
         page, size, err = _clamp_pagination(page, size)
         if err:
             return _error(err)
+        parsed_status, err = _parse_status(status)
+        if err:
+            return _error(err)
         db = _db_shim.session
         current_user_id = get_mcp_user_id()
         query = (
@@ -910,8 +932,8 @@ def _register_access_request_tools(mcp: MCPServer) -> None:
             .options(*_access_request_summary_load_options())
             .order_by(AccessRequest.created_at.desc())
         )
-        if status:
-            query = query.where(AccessRequest.status == status)
+        if parsed_status:
+            query = query.where(AccessRequest.status == parsed_status)
         if requester_user_id:
             if requester_user_id == "@me":
                 query = query.where(AccessRequest.requester_user_id == current_user_id)
@@ -974,7 +996,7 @@ def _register_role_request_tools(mcp: MCPServer) -> None:
         title="List role requests",
         description=(
             "List role requests (a role owner requesting that the role be "
-            "granted access to a group). Filter by 'status', "
+            "granted access to a group). Filter by 'status' (PENDING/APPROVED/REJECTED), "
             "'requester_user_id' (use '@me'), 'requester_role_id', "
             "'requested_group_id'. Requires the 'read_all' scope."
         ),
@@ -993,13 +1015,16 @@ def _register_role_request_tools(mcp: MCPServer) -> None:
         page, size, err = _clamp_pagination(page, size)
         if err:
             return _error(err)
+        parsed_status, err = _parse_status(status)
+        if err:
+            return _error(err)
         db = _db_shim.session
         current_user_id = get_mcp_user_id()
         query = (
             select(RoleRequest).options(*_role_request_summary_load_options()).order_by(RoleRequest.created_at.desc())
         )
-        if status:
-            query = query.where(RoleRequest.status == status)
+        if parsed_status:
+            query = query.where(RoleRequest.status == parsed_status)
         if requester_user_id:
             if requester_user_id == "@me":
                 query = query.where(RoleRequest.requester_user_id == current_user_id)
@@ -1053,7 +1078,7 @@ def _register_group_request_tools(mcp: MCPServer) -> None:
         title="List group requests",
         description=(
             "List group requests (a user requesting creation of a new group, "
-            "role, or app group). Filter by 'status', 'requester_user_id' (a user or "
+            "role, or app group). Filter by 'status' (PENDING/APPROVED/REJECTED), 'requester_user_id' (a user or "
             "service principal id, or '@me'), 'requested_group_type' (okta_group/role_group/app_group), "
             "'requested_app_id'. Requires the 'read_all' scope."
         ),
@@ -1072,11 +1097,14 @@ def _register_group_request_tools(mcp: MCPServer) -> None:
         page, size, err = _clamp_pagination(page, size)
         if err:
             return _error(err)
+        parsed_status, err = _parse_status(status)
+        if err:
+            return _error(err)
         db = _db_shim.session
         current_user_id = get_mcp_user_id()
         query = select(GroupRequest).options(*_group_request_load_options()).order_by(GroupRequest.created_at.desc())
-        if status:
-            query = query.where(GroupRequest.status == status)
+        if parsed_status:
+            query = query.where(GroupRequest.status == parsed_status)
         if requester_user_id:
             requester_id = current_user_id if requester_user_id == "@me" else requester_user_id
             query = query.where(GroupRequest.is_requested_by(requester_id))
@@ -1127,7 +1155,7 @@ def _register_app_request_tools(mcp: MCPServer) -> None:
         name="list_app_requests",
         title="List app requests",
         description=(
-            "List app requests (a request to create a new app, with its owners group). Filter by 'status' and "
+            "List app requests (a request to create a new app, with its owners group). Filter by 'status' (PENDING/APPROVED/REJECTED) and "
             "'requester_user_id' (a user's id or email, a service principal's id or name, or '@me'); 'q' matches "
             "the id prefix, status, app name, description, or requester. Requires the 'read_all' scope."
         ),
@@ -1144,11 +1172,14 @@ def _register_app_request_tools(mcp: MCPServer) -> None:
         page, size, err = _clamp_pagination(page, size)
         if err:
             return _error(err)
+        parsed_status, err = _parse_status(status)
+        if err:
+            return _error(err)
         db = _db_shim.session
         current_user_id = get_mcp_user_id()
         query = select(AppRequest).options(*app_request_options()).order_by(AppRequest.created_at.desc())
-        if status:
-            query = query.where(AppRequest.status == status)
+        if parsed_status:
+            query = query.where(AppRequest.status == parsed_status)
         if requester_user_id:
             query = filter_by_requester(query, AppRequest, requester_user_id, current_user_id)
         if q:
@@ -1201,7 +1232,7 @@ def _register_deletion_request_tools(mcp: MCPServer) -> None:
         name="list_deletion_requests",
         title="List deletion requests",
         description=(
-            "List deletion requests (a request to delete a group, role, or app). Filter by 'status', "
+            "List deletion requests (a request to delete a group, role, or app). Filter by 'status' (PENDING/APPROVED/REJECTED), "
             "'requester_user_id' (a user's id or email, a service principal's id or name, or '@me'), "
             "'group_id', and 'app_id'; 'q' matches the id prefix, status, reason, target name, or requester. "
             "Requires the 'read_all' scope."
@@ -1221,11 +1252,14 @@ def _register_deletion_request_tools(mcp: MCPServer) -> None:
         page, size, err = _clamp_pagination(page, size)
         if err:
             return _error(err)
+        parsed_status, err = _parse_status(status)
+        if err:
+            return _error(err)
         db = _db_shim.session
         current_user_id = get_mcp_user_id()
         query = select(DeletionRequest).options(*deletion_request_options()).order_by(DeletionRequest.created_at.desc())
-        if status:
-            query = query.where(DeletionRequest.status == status)
+        if parsed_status:
+            query = query.where(DeletionRequest.status == parsed_status)
         if requester_user_id:
             query = filter_by_requester(query, DeletionRequest, requester_user_id, current_user_id)
         if group_id:

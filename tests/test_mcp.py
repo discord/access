@@ -1499,7 +1499,7 @@ async def test_list_and_get_app_and_deletion_requests(with_mcp_enabled: None, db
     assert [r["id"] for r in listed["results"]] == [mine_deletion]
     listed = await _call_as(user_id, _READ_ONLY, "list_deletion_requests", app_id=app_id)
     assert [r["id"] for r in listed["results"]] == [theirs_deletion]
-    listed = await _call_as(user_id, _READ_ONLY, "list_deletion_requests", requester_user_id="@me", status="PENDING")
+    listed = await _call_as(user_id, _READ_ONLY, "list_deletion_requests", requester_user_id="@me", status="pending")
     assert [r["id"] for r in listed["results"]] == [mine_deletion]
     assert await _call_as(user_id, _READ_ONLY, "list_deletion_requests", size=0) == {"error": "size must be >= 1"}
     got = await _call_as(user_id, _READ_ONLY, "get_deletion_request", deletion_request_id=mine_deletion)
@@ -1511,6 +1511,25 @@ async def test_list_and_get_app_and_deletion_requests(with_mcp_enabled: None, db
     assert await _call_as(user_id, _READ_ONLY, "get_deletion_request", deletion_request_id="nope") == {
         "error": "Deletion request not found"
     }
+
+
+@pytest.mark.parametrize(
+    "tool_name",
+    [
+        "list_access_requests",
+        "list_role_requests",
+        "list_group_requests",
+        "list_app_requests",
+        "list_deletion_requests",
+    ],
+)
+async def test_list_request_tools_reject_an_unknown_status(with_mcp_enabled: None, db: Db, tool_name: str) -> None:
+    from tests.factories import OktaUserFactory
+
+    user_id = (await OktaUserFactory.create_async()).id
+
+    payload = await _call_as(user_id, _READ_ONLY, tool_name, status="OPEN")
+    assert payload == {"error": "status must be one of PENDING/APPROVED/REJECTED"}
 
 
 async def test_create_group_request_names_owners_members_and_plugin_data(with_mcp_enabled: None, db: Db) -> None:
