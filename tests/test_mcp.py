@@ -1523,13 +1523,16 @@ async def test_list_and_get_app_and_deletion_requests(with_mcp_enabled: None, db
         "list_deletion_requests",
     ],
 )
-async def test_list_request_tools_reject_an_unknown_status(with_mcp_enabled: None, db: Db, tool_name: str) -> None:
+async def test_list_request_tools_validate_status_and_page(with_mcp_enabled: None, db: Db, tool_name: str) -> None:
     from tests.factories import OktaUserFactory
 
     user_id = (await OktaUserFactory.create_async()).id
 
+    payload = await _call_as(user_id, _READ_ONLY, tool_name, status="pending")
+    assert payload["results"] == []
     payload = await _call_as(user_id, _READ_ONLY, tool_name, status="OPEN")
     assert payload == {"error": "status must be one of PENDING/APPROVED/REJECTED"}
+    assert await _call_as(user_id, _READ_ONLY, tool_name, page=-1) == {"error": "page must be >= 0"}
 
 
 async def test_create_group_request_names_owners_members_and_plugin_data(with_mcp_enabled: None, db: Db) -> None:
