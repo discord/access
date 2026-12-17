@@ -516,6 +516,9 @@ Each request has owner levels, nearest first:
 |---|---|
 | Access request, individual or role-based, for group G | owners of G → owners of G's app (app groups only) → Access admins |
 | Group request to create G | owners of the requested app (app groups only) → Access admins |
+| App request to create an app | Access admins |
+| Deletion request for group G | owners of G → owners of G's app (app groups only) → Access admins |
+| Deletion request for app A | owners of A → Access admins |
 
 An **eligible reviewer** owns at a level and is not the requester, not deleted, and (unless an
 Access admin) not blocked by a `disallow_self_add_*` tag: approving a role-based request would
@@ -616,6 +619,17 @@ owner, app owner (if app group), or Access admin.
 **`GroupRequest`** — a user requests creation of a new group, app group, or role. A new `App`
 cannot be requested via this flow. On approval, the requester is added as an owner. App group
 requests require selecting a parent app. For who reviews it, see Approver routing.
+
+**`AppRequest`** — a user or service principal requests creation of a new `App`, optionally
+with its owners and members and its initial app groups. A user's request that names no owners
+makes the requester the app's owner; a service principal is never made an owner, so its request
+must name one. Access admins review it.
+
+**`DeletionRequest`** — a user or service principal requests deletion of exactly one group or
+app. Groups not managed by Access, app owner groups, and the Access app itself can't be
+targeted. Reviewers follow the same chain as an access request for the group, or the app's
+owners then Access admins for an app. Conditional access can approve one on creation, so treat
+filing it as potentially destructive.
 
 ## MCP server
 
