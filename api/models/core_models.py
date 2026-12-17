@@ -1395,6 +1395,19 @@ class DeletionRequest(Base, RequestedByMixin):
     )
 
 
+class PendingAppGroupDeletion(Base):
+    """A deleted app group whose `group_deleted` lifecycle hook has not yet succeeded.
+
+    Written in the same transaction as the soft delete and removed once the hook succeeds, so
+    `access sync-app-groups` can retry the hook with the plugin and members it would have received.
+    """
+
+    group_id: Mapped[str] = mapped_column(Unicode(50), ForeignKey("okta_group.id"), primary_key=True)
+    plugin_id: Mapped[str] = mapped_column(Unicode(255), nullable=False)
+    member_ids: Mapped[list[str]] = mapped_column(JSON().with_variant(JSONB, "postgresql"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(NaiveUTCDateTime(), nullable=False, default=func.now())
+
+
 class TagConstraint:
     """How one tag constraint is validated and combined across tags.
 
