@@ -4714,6 +4714,12 @@ export const useTagByIdDelete = (
 export type UsersQueryParams = {
   q?: string | null;
   /**
+   * Add each user's `profile`, limited to the attributes that `GET /api/users/{user_id}` returns.
+   *
+   * @default false
+   */
+  include_profile?: boolean;
+  /**
    * Page number
    *
    * @minimum 1
@@ -4740,7 +4746,7 @@ export type UsersVariables = {
 } & ApiContext['fetcherOptions'];
 
 export const fetchUsers = (variables: UsersVariables, signal?: AbortSignal) =>
-  apiFetch<Schemas.PageTypeVarCustomizedOktaUserSummary, UsersError, undefined, {}, UsersQueryParams, {}>({
+  apiFetch<Schemas.PageTypeVarCustomizedOktaUserListItem, UsersError, undefined, {}, UsersQueryParams, {}>({
     url: '/api/users',
     method: 'get',
     ...variables,
@@ -4749,12 +4755,12 @@ export const fetchUsers = (variables: UsersVariables, signal?: AbortSignal) =>
 
 export function usersQuery(variables: UsersVariables): {
   queryKey: reactQuery.QueryKey;
-  queryFn: (options: QueryFnOptions) => Promise<Schemas.PageTypeVarCustomizedOktaUserSummary>;
+  queryFn: (options: QueryFnOptions) => Promise<Schemas.PageTypeVarCustomizedOktaUserListItem>;
 };
 
 export function usersQuery(variables: UsersVariables | reactQuery.SkipToken): {
   queryKey: reactQuery.QueryKey;
-  queryFn: ((options: QueryFnOptions) => Promise<Schemas.PageTypeVarCustomizedOktaUserSummary>) | reactQuery.SkipToken;
+  queryFn: ((options: QueryFnOptions) => Promise<Schemas.PageTypeVarCustomizedOktaUserListItem>) | reactQuery.SkipToken;
 };
 
 export function usersQuery(variables: UsersVariables | reactQuery.SkipToken) {
@@ -4771,30 +4777,30 @@ export function usersQuery(variables: UsersVariables | reactQuery.SkipToken) {
   };
 }
 
-export const useSuspenseUsers = <TData = Schemas.PageTypeVarCustomizedOktaUserSummary>(
+export const useSuspenseUsers = <TData = Schemas.PageTypeVarCustomizedOktaUserListItem>(
   variables: UsersVariables,
   options?: Omit<
-    reactQuery.UseQueryOptions<Schemas.PageTypeVarCustomizedOktaUserSummary, UsersError, TData>,
+    reactQuery.UseQueryOptions<Schemas.PageTypeVarCustomizedOktaUserListItem, UsersError, TData>,
     'queryKey' | 'queryFn' | 'initialData'
   >,
 ) => {
   const {queryOptions, fetcherOptions} = useApiContext(options);
-  return reactQuery.useSuspenseQuery<Schemas.PageTypeVarCustomizedOktaUserSummary, UsersError, TData>({
+  return reactQuery.useSuspenseQuery<Schemas.PageTypeVarCustomizedOktaUserListItem, UsersError, TData>({
     ...usersQuery(deepMerge(fetcherOptions, variables)),
     ...options,
     ...queryOptions,
   });
 };
 
-export const useUsers = <TData = Schemas.PageTypeVarCustomizedOktaUserSummary>(
+export const useUsers = <TData = Schemas.PageTypeVarCustomizedOktaUserListItem>(
   variables: UsersVariables | reactQuery.SkipToken,
   options?: Omit<
-    reactQuery.UseQueryOptions<Schemas.PageTypeVarCustomizedOktaUserSummary, UsersError, TData>,
+    reactQuery.UseQueryOptions<Schemas.PageTypeVarCustomizedOktaUserListItem, UsersError, TData>,
     'queryKey' | 'queryFn' | 'initialData'
   >,
 ) => {
   const {queryOptions, fetcherOptions} = useApiContext(options);
-  return reactQuery.useQuery<Schemas.PageTypeVarCustomizedOktaUserSummary, UsersError, TData>({
+  return reactQuery.useQuery<Schemas.PageTypeVarCustomizedOktaUserListItem, UsersError, TData>({
     ...usersQuery(variables === reactQuery.skipToken ? variables : deepMerge(fetcherOptions, variables)),
     ...options,
     ...queryOptions,

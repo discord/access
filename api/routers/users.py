@@ -31,7 +31,7 @@ from api.pagination import Page, validated
 from api.routers._eager import user_group_member_options
 from api.schemas import (
     OktaUserDetail,
-    OktaUserSummary,
+    OktaUserListItem,
     SearchUserQuery,
 )
 
@@ -45,7 +45,7 @@ async def list_users(
     db: DbSession,
     current_user_id: CurrentUserId,
     q_args: Annotated[SearchUserQuery, Query()],
-) -> Page[OktaUserSummary]:
+) -> Page[OktaUserListItem]:
     stmt = select(OktaUser).where(OktaUser.deleted_at.is_(None)).order_by(func.lower(OktaUser.email))
 
     if q_args.q:
@@ -95,7 +95,13 @@ async def list_users(
                 )
             )
 
-    return await apaginate(db, stmt, transformer=validated(OktaUserSummary))
+    # `profile` is a plain column on the row already selected, so including it
+    # adds no query.
+    return await apaginate(
+        db,
+        stmt,
+        transformer=validated(OktaUserListItem, context={"include_profile": q_args.include_profile}),
+    )
 
 
 @router.get("/{user_id}", name="user_by_id")

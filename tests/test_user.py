@@ -3,13 +3,14 @@ from typing import Any
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.exc import IntegrityError
 
 from api.config import settings
 from api.extensions import Db
 from api.models import App, AppGroup, OktaGroup, OktaUser, RoleGroup
 from api.operations import ModifyGroupUsers, ModifyRoleGroups
+from api.schemas import OktaUserSummary
 from tests.factories import OktaUserFactory
 
 
@@ -166,6 +167,65 @@ async def test_get_all_user(client: AsyncClient, db: Db, url_for: Any) -> None:
     results = rep.json()
     for user in users:
         assert any(u["id"] == user.id for u in results["items"])
+
+
+async def test_get_all_user_omits_profile_by_default(client: AsyncClient, db: Db, user: OktaUser, url_for: Any) -> None:
+    """Without `include_profile`, list rows carry exactly the
+    `OktaUserSummary` fields, so clients that don't opt in get the same
+    response as before the parameter existed."""
+    user.profile = {"Title": "Engineer", "Manager": "boss@example.com", "Secret": "shh"}
+    db.session.add(user)
+    await db.session.commit()
+
+    for params in ({}, {"include_profile": "false"}):
+        rep = await client.get(url_for("api-users.users"), params=params)
+        assert rep.status_code == 200, rep.text
+        row = next(r for r in rep.json()["items"] if r["id"] == user.id)
+        assert set(row) == set(OktaUserSummary.model_fields)
+
+
+async def test_get_all_user_include_profile_matches_detail(
+    client: AsyncClient, db: Db, user: OktaUser, url_for: Any
+) -> None:
+    """`include_profile=true` adds `profile` with the same
+    `USER_DISPLAY_CUSTOM_ATTRIBUTES` filter as the detail endpoint, so the
+    list never exposes an attribute the detail endpoint hides."""
+    user.profile = {"Title": "Engineer", "Manager": "boss@example.com", "Secret": "shh"}
+    db.session.add(user)
+    await db.session.commit()
+
+    rep = await client.get(url_for("api-users.users"), params={"include_profile": "true"})
+    assert rep.status_code == 200, rep.text
+    row = next(r for r in rep.json()["items"] if r["id"] == user.id)
+    # Defaults are "Title,Manager"
+    assert row["profile"] == {"Title": "Engineer", "Manager": "boss@example.com"}
+
+    detail = await client.get(url_for("api-users.user_by_id", user_id=user.id))
+    assert detail.status_code == 200, detail.text
+    assert row["profile"] == detail.json()["profile"]
+
+
+async def test_get_all_user_include_profile_adds_no_queries(client: AsyncClient, db: Db, url_for: Any) -> None:
+    """`profile` is a column on the rows the list query already selects. A
+    per-row load would add one query per user, which the response assertions
+    above cannot see."""
+    await OktaUserFactory.create_batch_async(10)
+
+    async def _count_queries(params: dict[str, str]) -> int:
+        queries: list[str] = []
+
+        def _record(conn: Any, cursor: Any, statement: str, parameters: Any, context: Any, executemany: bool) -> None:
+            queries.append(statement)
+
+        event.listen(db.engine.sync_engine, "before_cursor_execute", _record)
+        try:
+            rep = await client.get(url_for("api-users.users"), params=params)
+        finally:
+            event.remove(db.engine.sync_engine, "before_cursor_execute", _record)
+        assert rep.status_code == 200, rep.text
+        return len(queries)
+
+    assert await _count_queries({"include_profile": "true"}) == await _count_queries({})
 
 
 async def test_user_email_uniqueness(client: AsyncClient, db: Db) -> None:

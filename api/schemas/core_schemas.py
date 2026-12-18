@@ -20,7 +20,8 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
+from pydantic.json_schema import SkipJsonSchema
 
 from api.models.tag import ConstraintOrigin
 from api.schemas.datetimes import FlexibleDatetime
@@ -183,6 +184,26 @@ class OktaUserManagerRef(OktaUserSummary):
     @field_validator("profile", mode="before")
     @classmethod
     def _filter_profile(cls, value: Any) -> dict[str, Any]:
+        return _filter_profile_attrs(value)
+
+
+class OktaUserListItem(OktaUserSummary):
+    """Row of `GET /api/users`.
+
+    Carries `profile` only when the request sets `include_profile`, filtered to
+    `USER_DISPLAY_CUSTOM_ATTRIBUTES` like the user detail endpoint. Otherwise
+    the key is absent and the row matches `OktaUserSummary`. The validator
+    reads the flag from the validation context."""
+
+    # `None` never reaches the wire (`exclude_if` drops it), so keep it out of
+    # the schema: the generated TS type would otherwise gain `| null`.
+    profile: dict[str, Any] | SkipJsonSchema[None] = Field(default=None, exclude_if=lambda value: value is None)
+
+    @field_validator("profile", mode="before")
+    @classmethod
+    def _filter_profile(cls, value: Any, info: ValidationInfo) -> dict[str, Any] | None:
+        if not (info.context or {}).get("include_profile"):
+            return None
         return _filter_profile_attrs(value)
 
 

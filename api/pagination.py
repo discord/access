@@ -58,14 +58,16 @@ def _adapter[M: BaseModel](model: type[M]) -> TypeAdapter[M]:
 
 
 @overload
-def validated[M: BaseModel](model: type[M]) -> Callable[[Sequence[Any]], list[M]]: ...
+def validated[M: BaseModel](
+    model: type[M], context: dict[str, Any] | None = None
+) -> Callable[[Sequence[Any]], list[M]]: ...
 
 
 @overload
-def validated(model: Any) -> Callable[[Sequence[Any]], list[Any]]: ...
+def validated(model: Any, context: dict[str, Any] | None = None) -> Callable[[Sequence[Any]], list[Any]]: ...
 
 
-def validated(model: Any) -> Callable[[Sequence[Any]], list[Any]]:
+def validated(model: Any, context: dict[str, Any] | None = None) -> Callable[[Sequence[Any]], list[Any]]:
     """Build a `fastapi-pagination` `transformer=` that validates each ORM row
     through `model` with `from_attributes=True`.
 
@@ -73,6 +75,9 @@ def validated(model: Any) -> Callable[[Sequence[Any]], list[Any]]:
     `list[OktaUserGroupMemberDetail]`; the fallback overload covers the
     discriminated-union `TypeAliasType` shapes (e.g. `GroupSummary`), which
     aren't a `type[BaseModel]` and resolve to `list[Any]`.
+
+    `context` reaches the model's validators as `ValidationInfo.context`; for
+    example, `OktaUserListItem` reads `include_profile` from it.
 
     This reproduces the eager-load safety net the hand-rolled `paginate()` had:
     validation runs here in the handler (session open), so an un-eager-loaded
@@ -82,7 +87,7 @@ def validated(model: Any) -> Callable[[Sequence[Any]], list[Any]]:
     already-validated model instances, so the later serialization is a no-op
     re-dump."""
     adapter = _adapter(model)
-    return lambda rows: [adapter.validate_python(row, from_attributes=True) for row in rows]
+    return lambda rows: [adapter.validate_python(row, from_attributes=True, context=context) for row in rows]
 
 
 __all__ = [
