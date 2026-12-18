@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from enum import StrEnum
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class SearchQuery(BaseModel):
@@ -20,7 +20,10 @@ class SearchQuery(BaseModel):
 
 
 class SearchUserQuery(SearchQuery):
-    pass
+    include_profile: bool = Field(
+        default=False,
+        description="Add each user's `profile`, limited to the attributes that `GET /api/users/{user_id}` returns.",
+    )
 
 
 class SearchAppQuery(SearchQuery):

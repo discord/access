@@ -33,6 +33,7 @@ from api.schemas.core_schemas import (  # noqa: F401
     OktaGroupTagMapDetail,
     OktaUserDetail,
     OktaUserGroupMemberDetail,
+    OktaUserListItem,
     OktaUserSummary,
     ProblemDetail,
     ProblemDetailError,

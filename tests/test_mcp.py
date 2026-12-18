@@ -367,6 +367,35 @@ async def test_read_tool_requires_read_all_scope(
     assert isinstance(payload["results"], list)
 
 
+async def test_list_users_tool_include_profile(
+    with_mcp_enabled: None,
+    db: Db,
+    user: OktaUser,
+) -> None:
+    """`list_users` matches `GET /api/users`: rows carry no `profile` unless
+    `include_profile` is set, and then only the attributes `get_user` shows."""
+    user.profile = {"Title": "Engineer", "Manager": "boss@example.com", "Secret": "shh"}
+    db.session.add(user)
+    await db.session.commit()
+    from api.mcp.auth import reset_mcp_identity
+    from api.mcp.server import create_mcp_server
+
+    mcp = create_mcp_server()
+
+    token = set_mcp_identity(MCPIdentity(user_id=user.id, scopes=frozenset({MCP_SCOPE_READ_ALL})))
+    try:
+        default = json.loads(await _call_tool(mcp, "list_users", q=user.email))
+        included = json.loads(await _call_tool(mcp, "list_users", q=user.email, include_profile=True))
+    finally:
+        reset_mcp_identity(token)
+
+    default_row = next(r for r in default["results"] if r["id"] == user.id)
+    assert "profile" not in default_row
+    included_row = next(r for r in included["results"] if r["id"] == user.id)
+    # Defaults are "Title,Manager"
+    assert included_row["profile"] == {"Title": "Engineer", "Manager": "boss@example.com"}
+
+
 async def test_get_group_tool_role_grants_do_not_reload_own_group(
     with_mcp_enabled: None,
     db: Db,

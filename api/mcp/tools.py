@@ -123,7 +123,7 @@ from api.schemas import (
     GroupRequestDetail,
     GroupSummary,
     OktaUserDetail,
-    OktaUserSummary,
+    OktaUserListItem,
     RoleGroupListItem,
     RoleRequestDetail,
     RoleRequestSummary,
@@ -766,12 +766,15 @@ def _register_user_tools(mcp: MCPServer) -> None:
         description=(
             "List active users. Use 'q' for free-text search across email, "
             "first/last name, display name, and custom profile attributes. "
-            "Requires the 'read_all' scope."
+            "Set 'include_profile' to add each user's 'profile', with the "
+            "same attributes 'get_user' returns. Requires the 'read_all' scope."
         ),
         annotations=_READ_ANNOTATIONS,
     )
     @requires_scope(MCP_SCOPE_READ_ALL)
-    async def list_users(q: str = "", page: int = 0, size: int = MCP_DEFAULT_PAGE_SIZE) -> str:
+    async def list_users(
+        q: str = "", page: int = 0, size: int = MCP_DEFAULT_PAGE_SIZE, include_profile: bool = False
+    ) -> str:
         page, size, err = _clamp_pagination(page, size)
         if err:
             return _error(err)
@@ -789,8 +792,12 @@ def _register_user_tools(mcp: MCPServer) -> None:
                 )
             )
         page_data = await _paginate_query(db, query, page, size)
-        adapter: TypeAdapter[Any] = TypeAdapter(OktaUserSummary)
-        results = [_serialize_model(adapter.validate_python(row, from_attributes=True)) for row in page_data["items"]]
+        adapter: TypeAdapter[Any] = TypeAdapter(OktaUserListItem)
+        context = {"include_profile": include_profile}
+        results = [
+            _serialize_model(adapter.validate_python(row, from_attributes=True, context=context))
+            for row in page_data["items"]
+        ]
         return json.dumps(
             _envelope(total=page_data["total"], pages=page_data["pages"], page=page, size=size, results=results)
         )

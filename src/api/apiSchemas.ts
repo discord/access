@@ -891,6 +891,28 @@ export type OktaUserGroupMemberDetail = {
 };
 
 /**
+ * Row of `GET /api/users`.
+ *
+ * Carries `profile` only when the request sets `include_profile`, filtered to
+ * `USER_DISPLAY_CUSTOM_ATTRIBUTES` like the user detail endpoint. Otherwise
+ * the key is absent and the row matches `OktaUserSummary`. The validator
+ * reads the flag from the validation context.
+ */
+export type OktaUserListItem = {
+  id: string;
+  email: string;
+  first_name?: string | null;
+  last_name?: string | null;
+  display_name?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+  deleted_at?: string | null;
+  profile?: {
+    [key: string]: any;
+  };
+};
+
+/**
  * Embedded manager reference inside `OktaUserDetail`.
  *
  * Retains `profile` (filtered to `USER_DISPLAY_CUSTOM_ATTRIBUTES`) so the
@@ -1122,8 +1144,8 @@ export type PageTypeVarCustomizedOktaUserGroupMemberDetail = {
   pages: number;
 };
 
-export type PageTypeVarCustomizedOktaUserSummary = {
-  items: OktaUserSummary[];
+export type PageTypeVarCustomizedOktaUserListItem = {
+  items: OktaUserListItem[];
   /**
    * @minimum 0
    */
