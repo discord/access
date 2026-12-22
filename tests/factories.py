@@ -28,6 +28,7 @@ are unrelated to the polyfactory API above.
 
 from __future__ import annotations
 
+import itertools
 import random
 import string
 from typing import Any, ClassVar
@@ -64,6 +65,10 @@ from api.models import (
 
 _faker = Faker()
 
+# Numbers each generated email so two users who draw the same Faker name pair
+# don't collide on the unique email index.
+_email_sequence = itertools.count(1)
+
 
 def _okta_id() -> str:
     """A 20-char alphanumeric id shaped like the ids Okta hands out."""
@@ -75,7 +80,8 @@ def _rand(length: int = 12) -> str:
 
 
 def _email(_name: str, values: dict[str, Any], **_kwargs: Any) -> str:
-    return "{}.{}@example.com".format(values["first_name"], values["last_name"]).lower()
+    """A `first.last.N@example.com` address, unique within the test run."""
+    return "{}.{}.{}@example.com".format(values["first_name"], values["last_name"], next(_email_sequence)).lower()
 
 
 def _display_name(_name: str, values: dict[str, Any], **_kwargs: Any) -> str:
