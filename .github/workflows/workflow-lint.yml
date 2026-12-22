@@ -59,6 +59,28 @@ jobs:
       - name: Run zizmor
         # --only-group installs zizmor alone, hash-checked against uv.lock,
         # instead of the whole dev environment.
+        #
+        # Most audits query the GitHub API (advisories, tags, commits), and
+        # zizmor fails the whole run with exit code 1 when a request errors or
+        # times out, rather than skipping the audit. Exit code 1 is retried a
+        # few times, with a warning annotation per retry, since it is usually
+        # a transient API failure; zizmor's HTTP cache lets a retry reuse the
+        # responses that succeeded. Findings exit with 10 or above and are
+        # never retried. If every attempt fails, the step fails.
+        timeout-minutes: 10
         env:
           GH_TOKEN: ${{ github.token }}
-        run: uv run --locked --only-group workflow-lint zizmor .
+          MAX_ATTEMPTS: 3
+        run: |
+          attempt=1
+          while true; do
+            status=0
+            uv run --locked --only-group workflow-lint zizmor . || status=$?
+            if [ "$status" -ne 1 ] || [ "$attempt" -ge "$MAX_ATTEMPTS" ]; then
+              exit "$status"
+            fi
+            delay=$((attempt * 15))
+            echo "::warning title=zizmor retry::zizmor failed (exit code 1) on attempt ${attempt} of ${MAX_ATTEMPTS}, likely a GitHub API error; retrying in ${delay}s"
+            sleep "$delay"
+            attempt=$((attempt + 1))
+          done
