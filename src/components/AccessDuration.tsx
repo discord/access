@@ -11,7 +11,7 @@ import accessConfig, {defaultRequestAccessTime} from '../config/accessConfig';
 import {requestedUntilId, UntilOption, untilOptions, untilOptionsWithin} from './requests/until';
 
 // The lengths a requester picks from.
-const REQUEST_UNTIL_LABELS: Record<string, string> = {
+export const REQUEST_UNTIL_LABELS: Record<string, string> = {
   '43200': '12 Hours',
   '432000': '5 Days',
   '1209600': 'Two Weeks',
@@ -98,7 +98,7 @@ export function AccessLengthField({name, label, timeLimit, blocked, onChange}: A
     // list rather than re-offering the full one keeps a duration the tags forbid
     // from being briefly clickable.
     if (timeLimit == null) {
-      const fallback = defaultRequestAccessTime(name === 'ownershipUntil');
+      const fallback = defaultRequestAccessTime(name === 'ownershipUntil', REQUEST_UNTIL_LABELS);
       return blocked ? [[], fallback] : [untilOptions(REQUEST_UNTIL_LABELS), fallback];
     }
     const [lastId, filtered] = filterUntilLabels(REQUEST_UNTIL_LABELS, timeLimit);

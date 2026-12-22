@@ -159,6 +159,14 @@ describe('the requested ownership length', () => {
     expect(select).toHaveTextContent('Indefinite');
   });
 
+  it('starts on two weeks when the configured default is not one of its options', async () => {
+    accessConfig.DEFAULT_OWNERSHIP_ACCESS_TIME = '86400';
+    reportLimit = false;
+    renderDialog();
+    const select = await screen.findByRole('combobox', {name: 'Requested ownership length'});
+    expect(select).toHaveTextContent('Two Weeks');
+  });
+
   it('starts on the longest duration a tag limit allows', async () => {
     accessConfig.DEFAULT_OWNERSHIP_ACCESS_TIME = 'indefinite';
     await openDialogAndPickApp();

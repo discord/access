@@ -159,7 +159,7 @@ function CreateRequestContainer(props: CreateRequestContainerProps) {
   // Seeded unrestricted; the effect below narrows both once the applicable
   // constraints arrive, including on first render for a group passed in as a
   // prop.
-  const [until, setUntil] = React.useState(defaultRequestAccessTime(props.owner ?? false));
+  const [until, setUntil] = React.useState(defaultRequestAccessTime(props.owner ?? false, UNTIL_ID_TO_LABELS));
   const [labels, setLabels] = React.useState<Array<Record<string, string>>>(UNTIL_OPTIONS);
 
   // Owned here rather than by `FormContainer` so the constraint effect below
@@ -168,7 +168,7 @@ function CreateRequestContainer(props: CreateRequestContainerProps) {
     defaultValues: {
       role: props.role,
       group: props.group,
-      until: defaultRequestAccessTime(props.owner ?? false),
+      until: defaultRequestAccessTime(props.owner ?? false, UNTIL_ID_TO_LABELS),
       ownerOrMember: props.owner != null ? (props.owner ? 'owner' : 'member') : undefined,
     },
   });
@@ -232,7 +232,7 @@ function CreateRequestContainer(props: CreateRequestContainerProps) {
     if (timeLimit == null) {
       setLabels(UNTIL_OPTIONS);
       if (ownerChanged) {
-        const defaultUntil = defaultRequestAccessTime(owner);
+        const defaultUntil = defaultRequestAccessTime(owner, UNTIL_ID_TO_LABELS);
         setUntil(defaultUntil);
         formContext.setValue('until', defaultUntil);
       }

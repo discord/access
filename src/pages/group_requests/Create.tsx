@@ -31,7 +31,7 @@ import {
 import AppGroupLifecyclePluginConfigurationForm from '../../components/AppGroupLifecyclePluginConfigurationForm';
 import {pluginIdForApp, extractRequestedPluginData} from './pluginConfig';
 import TagsField, {inheritedAppTags} from './TagsField';
-import {AccessLengthField, endingAt} from '../../components/AccessDuration';
+import {AccessLengthField, endingAt, REQUEST_UNTIL_LABELS} from '../../components/AccessDuration';
 import {PrincipalsField, ROLES_IN_ROLE_ERROR, RoleOption} from '../../components/Principals';
 import {
   AppDetail,
@@ -131,7 +131,7 @@ function CreateRequestContainer(props: CreateRequestContainerProps) {
   const [tagSearchInput, setTagSearchInput] = React.useState('');
   const [nameInput, setNameInput] = React.useState('');
   const [selectedTags, setSelectedTags] = React.useState<Array<TagListItem>>([]);
-  const [ownershipUntil, setOwnershipUntil] = React.useState(defaultRequestAccessTime(true));
+  const [ownershipUntil, setOwnershipUntil] = React.useState(defaultRequestAccessTime(true, REQUEST_UNTIL_LABELS));
   const [membershipUntil, setMembershipUntil] = React.useState(accessConfig.DEFAULT_ACCESS_TIME);
   const [ownerUsers, setOwnerUsers] = React.useState<OktaUserSummary[]>([]);
   const [ownerRoles, setOwnerRoles] = React.useState<RoleOption[]>([]);
@@ -307,7 +307,11 @@ function CreateRequestContainer(props: CreateRequestContainerProps) {
 
   return (
     <FormContainer<CreateGroupRequestForm>
-      defaultValues={{type: 'okta_group', ownershipUntil: defaultRequestAccessTime(true), membershipUntil: '1209600'}}
+      defaultValues={{
+        type: 'okta_group',
+        ownershipUntil: defaultRequestAccessTime(true, REQUEST_UNTIL_LABELS),
+        membershipUntil: '1209600',
+      }}
       onSuccess={(formData) => submit(formData)}>
       <DialogTitle> Create Group Request</DialogTitle>
       <DialogContent>
