@@ -144,12 +144,18 @@ async def sync_users() -> None:
 
         else:
             # User was found. Let's update
+            was_active = db_user.deleted_at is None
             user.update_okta_user(db_user, user_attrs_to_titles)
+            if was_active and db_user.deleted_at is not None:
+                # Leave an active user's deletion to DeleteUser below, which
+                # ends their access and audits the deletion as it happens.
+                db_user.deleted_at = None
 
     await db.session.commit()
 
     # Delete users and end all group memberships in the DB for users that are suspended/deactivated in Okta
-    deleted_user_ids = [u.id for u in filter(lambda u: u.get_deleted_at() is not None, users)]
+    okta_deleted_at = {u.id: deleted_at for u in users if (deleted_at := u.get_deleted_at()) is not None}
+    deleted_user_ids = list(okta_deleted_at)
 
     users_to_delete = (
         await db.session.scalars(
@@ -159,7 +165,7 @@ async def sync_users() -> None:
 
     for db_user in users_to_delete:
         logger.info("Deleting user in DB %s that was suspended/deactivated in Okta", db_user.id)
-        await DeleteUser(user=db_user.id).execute()
+        await DeleteUser(user=db_user.id, deleted_at=okta_deleted_at[db_user.id]).execute()
 
     # Delete users and end all group memberships in the DB for users that are deleted in Okta
     active_user_ids = [u.id for u in filter(lambda u: u.get_deleted_at() is None, users)]
