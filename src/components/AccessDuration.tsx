@@ -7,11 +7,11 @@ import Select from '@mui/material/Select';
 import {SelectElement, useFormContext} from 'react-hook-form-mui';
 import {Controller, useWatch} from 'react-hook-form';
 
-import accessConfig from '../config/accessConfig';
+import accessConfig, {defaultRequestAccessTime} from '../config/accessConfig';
 import {requestedUntilId, UntilOption, untilOptions, untilOptionsWithin} from './requests/until';
 
 // The lengths a requester picks from.
-const REQUEST_UNTIL_LABELS: Record<string, string> = {
+export const REQUEST_UNTIL_LABELS: Record<string, string> = {
   '43200': '12 Hours',
   '432000': '5 Days',
   '1209600': 'Two Weeks',
@@ -98,13 +98,12 @@ export function AccessLengthField({name, label, timeLimit, blocked, onChange}: A
     // list rather than re-offering the full one keeps a duration the tags forbid
     // from being briefly clickable.
     if (timeLimit == null) {
-      return blocked
-        ? [[], accessConfig.DEFAULT_ACCESS_TIME]
-        : [untilOptions(REQUEST_UNTIL_LABELS), accessConfig.DEFAULT_ACCESS_TIME];
+      const fallback = defaultRequestAccessTime(name === 'ownershipUntil', REQUEST_UNTIL_LABELS);
+      return blocked ? [[], fallback] : [untilOptions(REQUEST_UNTIL_LABELS), fallback];
     }
     const [lastId, filtered] = filterUntilLabels(REQUEST_UNTIL_LABELS, timeLimit);
     return [filtered, lastId];
-  }, [timeLimit, blocked]);
+  }, [name, timeLimit, blocked]);
 
   React.useEffect(() => {
     if (timeLimit == null) return;
@@ -155,13 +154,12 @@ export function AccessEndingField({name, label, timeLimit, constraintsBlocked, s
     // the narrower list rather than re-offering the full one keeps a duration
     // the chosen tags forbid from being briefly clickable.
     if (timeLimit == null) {
-      return constraintsBlocked
-        ? [[], accessConfig.DEFAULT_ACCESS_TIME]
-        : [untilOptions(APPROVAL_UNTIL_LABELS), accessConfig.DEFAULT_ACCESS_TIME];
+      const fallback = defaultRequestAccessTime(name === 'resolved_ownership_ending_at');
+      return constraintsBlocked ? [[], fallback] : [untilOptions(APPROVAL_UNTIL_LABELS), fallback];
     }
     const [lastId, filtered] = filterUntilLabels(APPROVAL_UNTIL_LABELS, timeLimit);
     return [filtered, lastId];
-  }, [timeLimit, constraintsBlocked]);
+  }, [name, timeLimit, constraintsBlocked]);
 
   const selectedUntil = useWatch({control, name});
 

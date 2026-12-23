@@ -35,10 +35,10 @@ import {
   TagListItem,
 } from '../../api/apiSchemas';
 import {timeLimitLabel, useConstraintsForTags} from '../../constraints';
-import accessConfig, {requireDescriptions} from '../../config/accessConfig';
+import accessConfig, {defaultRequestAccessTime, requireDescriptions} from '../../config/accessConfig';
 import TagsField from '../group_requests/TagsField';
 import {PrincipalsField, RoleOption} from '../../components/Principals';
-import {AccessLengthField, endingAt} from '../../components/AccessDuration';
+import {AccessLengthField, endingAt, REQUEST_UNTIL_LABELS} from '../../components/AccessDuration';
 import {requestErrorMessage} from '../../helpers';
 
 dayjs.extend(IsSameOrBefore);
@@ -174,7 +174,7 @@ function CreateRequestContainer(props: CreateRequestContainerProps) {
   const [nameInput, setNameInput] = React.useState('');
   const [tagSearchInput, setTagSearchInput] = React.useState('');
   const [selectedTags, setSelectedTags] = React.useState<Array<TagListItem>>([]);
-  const [ownershipUntil, setOwnershipUntil] = React.useState(accessConfig.DEFAULT_ACCESS_TIME);
+  const [ownershipUntil, setOwnershipUntil] = React.useState(defaultRequestAccessTime(true, REQUEST_UNTIL_LABELS));
   const [membershipUntil, setMembershipUntil] = React.useState(accessConfig.DEFAULT_ACCESS_TIME);
   const [ownerUsers, setOwnerUsers] = React.useState<OktaUserSummary[]>([]);
   const [ownerRoles, setOwnerRoles] = React.useState<RoleOption[]>([]);
@@ -282,7 +282,7 @@ function CreateRequestContainer(props: CreateRequestContainerProps) {
 
   return (
     <FormContainer<CreateAppRequestForm>
-      defaultValues={{ownershipUntil: '1209600', membershipUntil: '1209600'}}
+      defaultValues={{ownershipUntil: defaultRequestAccessTime(true, REQUEST_UNTIL_LABELS), membershipUntil: '1209600'}}
       onSuccess={(formData) => submit(formData)}>
       <DialogTitle>Request an App</DialogTitle>
       <DialogContent>
