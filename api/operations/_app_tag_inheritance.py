@@ -10,8 +10,10 @@ async def inherit_app_tags(group_id: str, app_id: str, *, dry_run: bool = False)
 
     Ends the group's app-inherited tag maps that the app no longer carries, adds a map for
     each app tag the group is missing, and applies the added tags' time limits to access
-    already granted on the group. Group-level tag maps are left alone. Commits unless
-    `dry_run` is set.
+    already granted on the group. Group-level tag maps are left alone. Unless `dry_run` is
+    set, commits the tag maps and the shortened access together, so a failure part way
+    leaves the group's tags drifted, and a rerun repairs it, rather than inheriting a tag
+    whose time limit was never applied.
 
     Args:
         group_id: The app group to update.
@@ -48,8 +50,9 @@ async def inherit_app_tags(group_id: str, app_id: str, *, dry_run: bool = False)
         tag_map.ended_at = func.now()
     for app_tag_map in added:
         db.session.add(OktaGroupTagMap(tag_id=app_tag_map.tag_id, group_id=group_id, app_tag_map_id=app_tag_map.id))
-    await db.session.commit()
-
     if added:
         await ModifyGroupsTimeLimit(groups=[group_id], tags=[m.tag_id for m in added]).execute()
+    # ModifyGroupsTimeLimit commits when it applies limits but returns early for an
+    # unmanaged group, so commit here as well.
+    await db.session.commit()
     return bool(stale or added)

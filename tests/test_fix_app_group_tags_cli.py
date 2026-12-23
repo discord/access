@@ -1,8 +1,11 @@
+import pytest
+from pytest_mock import MockerFixture
 from sqlalchemy import func, or_, select
 
 from api.extensions import Db
 from api.integrity import fix_app_group_tags
 from api.models import AppGroup, OktaGroupTagMap
+from api.operations.modify_groups_time_limit import ModifyGroupsTimeLimit
 from tests.factories import AppFactory, AppGroupFactory, AppTagMapFactory, OktaGroupTagMapFactory, TagFactory
 
 
@@ -68,3 +71,17 @@ async def test_dry_run_writes_nothing(db: Db) -> None:
     before = await _active_tag_maps(db, group_id)
     assert await fix_app_group_tags(dry_run=True) == 1
     assert await _active_tag_maps(db, group_id) == before
+
+
+async def test_failed_time_limit_leaves_tags_for_a_rerun(db: Db, mocker: MockerFixture) -> None:
+    group_id, expected = await _drifted_app_group(db)
+    before = await _active_tag_maps(db, group_id)
+    mocker.patch.object(ModifyGroupsTimeLimit, "execute", side_effect=RuntimeError("time limits failed"))
+    with pytest.raises(RuntimeError):
+        await fix_app_group_tags(dry_run=False)
+    await db.session.rollback()
+    assert await _active_tag_maps(db, group_id) == before
+
+    mocker.stopall()
+    assert await fix_app_group_tags(dry_run=False) == 1
+    assert await _active_tag_maps(db, group_id) == expected
