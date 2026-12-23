@@ -13,6 +13,7 @@ from api.config import settings
 from api.extensions import Db
 from api.models import AccessRequestStatus, App, AppGroup, GroupRequest, OktaUser
 from api.operations import CreateGroupRequest, DeleteApp
+from api.operations.reject_group_request import RejectGroupRequest
 from api.plugins import get_notification_hook
 from api.services import okta
 from tests.factories import AppFactory, AppGroupFactory, OktaUserFactory, OktaUserGroupMemberFactory
@@ -112,3 +113,34 @@ async def test_delete_app_leaves_other_apps_group_requests_pending(db: Db, user:
     await db.session.refresh(other_request)
     assert other_request.status == AccessRequestStatus.PENDING
     assert other_request.resolved_at is None
+
+
+async def test_delete_app_finishes_when_a_group_request_is_withdrawn_meanwhile(
+    db: Db, user: OktaUser, mocker: MockerFixture
+) -> None:
+    """A request resolved after DeleteApp lists it must not stop the app's groups from being deleted."""
+    db.session.add(user)
+    await db.session.commit()
+    app_obj, _ = await _app_with_owner()
+    group_request = await _pending_app_group_request(user, app_obj)
+    owner_group_id = (
+        await db.session.scalars(select(AppGroup.id).where(AppGroup.app_id == app_obj.id).where(AppGroup.is_owner))
+    ).one()
+
+    real_execute = RejectGroupRequest.execute
+
+    async def withdraw_first(self: RejectGroupRequest) -> GroupRequest:
+        # The requester withdraws between DeleteApp listing the request and rejecting it.
+        await real_execute(RejectGroupRequest(group_request=self.group_request_id, current_user_id=user.id))
+        return await real_execute(self)
+
+    mocker.patch.object(RejectGroupRequest, "execute", withdraw_first)
+
+    await DeleteApp(app=app_obj, current_user_id=(await _access_owner(db)).id).execute()
+
+    await db.session.refresh(group_request)
+    assert group_request.status == AccessRequestStatus.REJECTED
+    assert group_request.resolver_user_id == user.id
+    owner_group = await db.session.get(AppGroup, owner_group_id, populate_existing=True)
+    assert owner_group is not None
+    assert owner_group.deleted_at is not None

@@ -3,6 +3,7 @@ import logging
 from sqlalchemy import func, or_, select, update
 
 from api.context import get_request_context
+from api.exceptions import ConflictError
 from api.extensions import db
 from api.models import AccessRequestStatus, App, AppGroup, AppTagMap, GroupRequest, OktaUser
 from api.operations._deletion_requests import lock_active_target
@@ -82,11 +83,16 @@ class DeleteApp:
             )
         ).all()
         for obsolete_group_request in obsolete_group_requests:
-            await RejectGroupRequest(
-                group_request=obsolete_group_request,
-                rejection_reason="Closed because the requested app was deleted",
-                current_user_id=current_user_id,
-            ).execute()
+            try:
+                await RejectGroupRequest(
+                    group_request=obsolete_group_request,
+                    rejection_reason="Closed because the requested app was deleted",
+                    current_user_id=current_user_id,
+                ).execute()
+            except ConflictError:
+                # Resolved since it was listed, so there is nothing left to close. The app's
+                # deletion is already committed, so its groups must still be deleted below.
+                continue
 
         # Delete all associated Okta App Groups and end their membership. The
         # owners group goes last: its owners are the app owners, whom requests
