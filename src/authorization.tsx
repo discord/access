@@ -41,6 +41,24 @@ export function canManageGroup(currentUser: OktaUserDetail, group: GroupDetail |
   );
 }
 
+/**
+ * Whether the group is a role whose membership is managed outside Access. Access manages only who
+ * owns such a role; mirrors `OktaGroup.is_externally_managed_role` on the backend.
+ */
+export function isExternallyManagedRole(group: GroupDetail | undefined): boolean {
+  return group?.is_managed === false && group?.type === 'role_group';
+}
+
+/** Whether Access manages who owns the group: every managed group, and an externally managed role. */
+export function managesOwnership(group: GroupDetail | undefined): boolean {
+  return group?.is_managed === true || isExternallyManagedRole(group);
+}
+
+/** Whether the user may add or remove the group's owners. */
+export function canManageGroupOwnership(currentUser: OktaUserDetail, group: GroupDetail | undefined): boolean {
+  return managesOwnership(group) && canManageGroup(currentUser, group);
+}
+
 /** Whether the user may approve an app request: Access admins may, except their own. */
 export function canApproveAppRequest(currentUser: OktaUserDetail, appRequest: AppRequestDetail): boolean {
   return isAccessAdmin(currentUser) && appRequest.requester?.id != currentUser.id;

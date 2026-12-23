@@ -561,6 +561,20 @@ class OktaGroup(Base):
         "polymorphic_on": "type",
     }
 
+    @property
+    def is_externally_managed_role(self) -> bool:
+        """Whether this is a role whose membership is managed outside Access.
+
+        Access manages only the ownership of such a role: who owns it, and so who
+        may make role requests on its behalf. Its name, description, members and
+        deletion stay with the external system. Reads the `type` discriminator
+        rather than the Python class, so it holds on a non-polymorphic load too.
+
+        Returns:
+            True if the group is a role and `is_managed` is False.
+        """
+        return not self.is_managed and self.type == RoleGroup.__mapper_args__["polymorphic_identity"]
+
 
 class RoleGroupMap(Base):
     # See https://stackoverflow.com/a/60840921

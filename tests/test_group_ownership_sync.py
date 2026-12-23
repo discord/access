@@ -13,7 +13,7 @@ from api.models import AppGroup, OktaGroup, OktaUser, OktaUserGroupMember
 from api.services import okta
 from api.services.okta_service import Group, OktaResourceNotFoundError, User
 from api.syncer import sync_group_ownerships
-from tests.factories import AppFactory, AppGroupFactory, GroupFactory, UserFactory
+from tests.factories import AppFactory, AppGroupFactory, GroupFactory, RoleGroupFactory, UserFactory
 
 OwnershipDetails = namedtuple("OwnershipDetails", ["expired_at", "db_pk"])
 
@@ -380,6 +380,35 @@ async def test_ownership_through_multiple_groups_non_authoritative(db: Db, mocke
     # ownership was synced in from okta
     assert (await _get_group_ownership(db, pk_1)).expired_at == date_1
     assert (await _get_group_ownership(db, pk_2)).expired_at == date_2
+
+
+async def test_ownership_sync_skips_externally_managed_roles(db: Db, mocker: MockerFixture) -> None:
+    """Owners of an externally managed role exist only in Access, so the sync leaves them alone."""
+    initial_okta_users = UserFactory.create_batch(2)
+    okta_role, okta_group = GroupFactory.create_batch(2)
+    await seed_db(db, initial_okta_users, [okta_group])
+    db.session.add(RoleGroupFactory.build(id=okta_role.id, name="Role-" + okta_role.id, is_managed=False))
+    await db.session.commit()
+    ended_at = datetime.now() + timedelta(days=1)
+    await _add_group_ownership_record(db, initial_okta_users[0].id, okta_role.id, ended_at)
+
+    listed: list[str] = []
+
+    def fake_list_owners_for_group(group_id: str) -> list[User]:
+        listed.append(group_id)
+        return []
+
+    await run_sync(
+        db,
+        mocker,
+        [okta_role, okta_group],
+        fake_list_owners_for_group,
+        False,
+        groups_with_rules={okta_role.id},
+    )
+
+    assert listed == [okta_group.id]
+    assert (await _get_group_owners(db, okta_role.id))[initial_okta_users[0].id].expired_at == ended_at
 
 
 async def seed_db(db: Db, users: list[OktaUser], groups: list[OktaGroup]) -> tuple[list[OktaUser], list[OktaGroup]]:

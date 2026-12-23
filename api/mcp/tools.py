@@ -1466,6 +1466,7 @@ def _register_write_tools(mcp: MCPServer) -> None:
         # Local import so the operation isn't loaded into the module
         # graph until a write tool actually fires. Reads don't need it.
         from api.operations import CreateAccessRequest, RejectAccessRequest
+        from api.operations.constraints import UNMANAGED_GROUP_ERROR, can_request_access
 
         async with mcp_db_session() as db:
             requester = (
@@ -1486,8 +1487,8 @@ def _register_write_tools(mcp: MCPServer) -> None:
             ).first()
             if group is None:
                 return _error("Group not found")
-            if not group.is_managed:
-                return _error("Groups not managed by Access cannot be modified")
+            if not can_request_access(group, ownership=body.group_owner):
+                return _error(UNMANAGED_GROUP_ERROR)
 
             # Same supersede-prior-pending behavior as POST /api/requests.
             existing_pending = (

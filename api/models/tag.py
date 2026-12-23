@@ -72,6 +72,38 @@ PROPAGATION_REQUIRED_CONSTRAINT_KEYS: frozenset[str] = frozenset(
 )
 
 
+#: The constraints that bind on an externally managed role. Access manages only
+#: who owns such a role, so only the owner-side constraints have anything to
+#: govern; its membership is the external system's to decide.
+EXTERNALLY_MANAGED_ROLE_CONSTRAINT_KEYS: frozenset[str] = frozenset(
+    {
+        Tag.OWNER_TIME_LIMIT_CONSTRAINT_KEY,
+        Tag.REQUIRE_OWNER_REASON_CONSTRAINT_KEY,
+        Tag.DISALLOW_SELF_ADD_OWNERSHIP_CONSTRAINT_KEY,
+    }
+)
+
+
+def constraint_applies(constraint_key: str, group: OktaGroup) -> bool:
+    """Whether `constraint_key` can be in force on `group` at all.
+
+    Every constraint applies to a managed group. On an externally managed role
+    only `EXTERNALLY_MANAGED_ROLE_CONSTRAINT_KEYS` apply, and on any other
+    unmanaged group none do. Whether a tag actually sets the constraint is a
+    separate question, which `effective_constraint` answers.
+
+    Args:
+        constraint_key: A key from `Tag.CONSTRAINTS`.
+        group: The group to evaluate.
+
+    Returns:
+        True if a tag setting `constraint_key` on `group` would be enforced.
+    """
+    if group.is_managed:
+        return True
+    return group.is_externally_managed_role and constraint_key in EXTERNALLY_MANAGED_ROLE_CONSTRAINT_KEYS
+
+
 class ConstraintOrigin(StrEnum):
     """How a tag reaches the group a constraint is being evaluated for.
 
@@ -240,10 +272,11 @@ def constraint_sources(
     """Collect every tag contributing a value for `constraint_key` to `group`.
 
     Covers tags on the group itself and, when `group` is a role, tags reaching
-    it from the groups it is associated with. An unmanaged group has no sources
-    at all. Otherwise only enabled tags contribute, and a propagated tag
-    contributes only if it has `propagate_to_roles` set and its source group is
-    managed.
+    it from the groups it is associated with. A constraint that does not apply
+    to the group (see `constraint_applies`) has no sources at all, and an
+    externally managed role takes only its own tags, never propagated ones.
+    Otherwise only enabled tags contribute, and a propagated tag contributes
+    only if it has `propagate_to_roles` set and its source group is managed.
 
     Args:
         constraint_key: A key from `Tag.CONSTRAINTS`.
@@ -263,14 +296,17 @@ def constraint_sources(
             All of them are `lazy="raise_on_sql"`; see
             `api/routers/_eager.py`.
     """
-    # An unmanaged group enforces nothing, so nothing is in force on it -- not
-    # its own tags, not its app's, and nothing propagated to it. Gating here
-    # rather than at each caller keeps display and enforcement agreeing: every
-    # enforcement path already checks `is_managed` separately, and without this
-    # the read surface would advertise constraints that nothing applies.
-    if not group.is_managed:
+    # Gating here rather than at each caller keeps display and enforcement
+    # agreeing: without it the read surface would advertise constraints that
+    # nothing applies.
+    if not constraint_applies(constraint_key, group):
         return []
-    return _own_tag_sources(constraint_key, group, include_provenance) + _propagated_sources(constraint_key, group)
+    own = _own_tag_sources(constraint_key, group, include_provenance)
+    # Only member-side keys propagate, and none of those apply to an
+    # externally managed role, but say so rather than rely on it.
+    if not group.is_managed:
+        return own
+    return own + _propagated_sources(constraint_key, group)
 
 
 def effective_constraint(constraint_key: str, group: OktaGroup) -> ConstraintValue | None:
@@ -309,12 +345,13 @@ def effective_ended_at(constraint_key: str, group: OktaGroup, initial_ended_at: 
 
     Returns:
         The capped end date, or `initial_ended_at` unchanged when no limit
-        applies or `group` is unmanaged (unmanaged groups enforce nothing).
+        applies, including when `constraint_key` does not apply to `group` (see
+        `constraint_applies`).
 
     Raises:
         InvalidRequestError: If a relationship this reads was not eager-loaded.
     """
-    if not group.is_managed:
+    if not constraint_applies(constraint_key, group):
         return initial_ended_at
 
     seconds_limit = effective_constraint(constraint_key, group)

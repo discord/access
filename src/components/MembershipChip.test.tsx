@@ -16,7 +16,7 @@ let currentUser: OktaUserDetail = OWNER;
 vi.mock('../authentication', () => ({useCurrentUser: () => currentUser}));
 vi.mock('react-router-dom', () => ({useNavigate: () => vi.fn()}));
 
-import MembershipChip from './MembershipChip';
+import MembershipChip, {membershipRemovals} from './MembershipChip';
 
 const DIRECT = {
   id: 1,
@@ -65,5 +65,24 @@ describe('MembershipChip', () => {
     await userEvent.click(deleteIcon());
     expect(handlers.removeDirectAccessAsUser).toHaveBeenCalledOnce();
     expect(screen.queryByRole('group')).not.toBeInTheDocument();
+  });
+});
+
+describe('membershipRemovals on an externally managed role', () => {
+  const ROLE = {id: 'group-1', name: 'Role-Engineering', type: 'role_group', is_managed: false} as GroupDetail;
+
+  it("lets an owner remove another owner's direct ownership", () => {
+    const owner = {...DIRECT, is_owner: true} as OktaUserGroupMemberDetail;
+    expect(membershipRemovals(OWNER, owner, ROLE)).toEqual({role: false, ownDirect: false, direct: true});
+  });
+
+  it('removes no members, which are managed outside Access', () => {
+    expect(membershipRemovals(OWNER, DIRECT, ROLE)).toEqual({role: false, ownDirect: false, direct: false});
+  });
+
+  it('removes nothing on other unmanaged groups', () => {
+    const owner = {...DIRECT, is_owner: true} as OktaUserGroupMemberDetail;
+    const group = {...GROUP, is_managed: false} as GroupDetail;
+    expect(membershipRemovals(OWNER, owner, group)).toEqual({role: false, ownDirect: false, direct: false});
   });
 });

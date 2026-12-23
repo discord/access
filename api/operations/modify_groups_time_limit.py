@@ -4,7 +4,7 @@ from sqlalchemy import select
 
 from api.extensions import db
 from api.models import OktaGroup, RoleGroup, Tag
-from api.models.tag import coalesce_constraints
+from api.models.tag import coalesce_constraints, constraint_applies
 from api.operations._time_limits import (
     limit_access_conferred_by_roles,
     limit_memberships_to_groups,
@@ -36,16 +36,18 @@ class ModifyGroupsTimeLimit:
         self.tag_ids = tags
 
     async def execute(self) -> None:
-        # Only managed groups are subject to constraints.
-        groups = (
+        # Managed groups are subject to every constraint. An externally managed
+        # role is subject only to the owner limit (see `constraint_applies`).
+        candidate_groups = (
             await db.session.scalars(
-                select(OktaGroup)
-                .where(OktaGroup.id.in_(self.group_ids))
-                .where(OktaGroup.deleted_at.is_(None))
-                .where(OktaGroup.is_managed.is_(True))
+                select(OktaGroup).where(OktaGroup.id.in_(self.group_ids)).where(OktaGroup.deleted_at.is_(None))
             )
         ).all()
-        if len(groups) == 0:
+        groups = [g for g in candidate_groups if g.is_managed]
+        ownership_limited_ids = [
+            g.id for g in candidate_groups if constraint_applies(Tag.OWNER_TIME_LIMIT_CONSTRAINT_KEY, g)
+        ]
+        if len(ownership_limited_ids) == 0:
             return
 
         role_groups = (
@@ -80,7 +82,7 @@ class ModifyGroupsTimeLimit:
         ownership_seconds_limit = coalesce_constraints(Tag.OWNER_TIME_LIMIT_CONSTRAINT_KEY, tags)
         if ownership_seconds_limit is not None:
             end_at = datetime.now(UTC) + timedelta(seconds=ownership_seconds_limit)
-            await limit_memberships_to_groups(group_ids, is_owner=True, end_at=end_at)
+            await limit_memberships_to_groups(ownership_limited_ids, is_owner=True, end_at=end_at)
 
         # Propagation to associated roles. Only tags that propagate contribute,
         # and the axis decides which key is read: a role that is a MEMBER of

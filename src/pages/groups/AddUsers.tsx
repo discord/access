@@ -22,7 +22,7 @@ import {DatePickerElement} from 'react-hook-form-mui/date-pickers';
 
 import {useUsers, useGroupMembersByIdPut, GroupMembersByIdPutError} from '../../api/apiComponents';
 import {GroupDetail, GroupMember, GroupMembersSummary, OktaUserDetail} from '../../api/apiSchemas';
-import {canManageGroup, isAccessAdmin} from '../../authorization';
+import {canManageGroup, isAccessAdmin, managesOwnership} from '../../authorization';
 import {displayUserName, requestErrorMessage} from '../../helpers';
 import {carriedConstraints, timeLimitLabel} from '../../constraints';
 import accessConfig from '../../config/accessConfig';
@@ -372,7 +372,8 @@ export default function AddUsers(props: AddUsersProps) {
   if (
     props.group.deleted_at != null ||
     !canManageGroup(props.currentUser, props.group) ||
-    props.group?.is_managed == false
+    // An externally managed role takes owners from Access, but not members.
+    !(props.owner ? managesOwnership(props.group) : props.group?.is_managed)
   ) {
     return null;
   }

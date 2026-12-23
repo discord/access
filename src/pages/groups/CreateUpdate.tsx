@@ -39,7 +39,7 @@ import {
   TagSummary,
   OktaGroupTagMapDetail,
 } from '../../api/apiSchemas';
-import {canManageGroup, isAccessAdmin, isAppOwnerGroupOwner} from '../../authorization';
+import {canManageGroup, isAccessAdmin, isAppOwnerGroupOwner, isExternallyManagedRole} from '../../authorization';
 import accessConfig, {requireDescriptions} from '../../config/accessConfig';
 import AppGroupLifecyclePluginConfigurationForm from '../../components/AppGroupLifecyclePluginConfigurationForm';
 import {requestErrorMessage, pluginDataEntry} from '../../helpers';
@@ -78,6 +78,8 @@ interface GroupDialogProps {
   app?: AppDetail;
   group?: GroupDetail;
   app_owner_group?: boolean;
+  // An externally managed role: only its tags can change.
+  tags_only?: boolean;
 }
 
 const GROUP_TYPE_ID_TO_LABELS: Record<string, string> = {
@@ -251,6 +253,12 @@ function GroupDialog(props: GroupDialogProps) {
         </DialogTitle>
         <DialogContent>
           {requestError != '' ? <Alert severity="error">{requestError}</Alert> : null}
+          {props.tags_only ? (
+            <Alert severity="info">
+              This role is managed outside Access, so only its tags can be changed. Only their ownership constraints
+              apply to it.
+            </Alert>
+          ) : null}
           <FormControl size="small" margin="normal" fullWidth>
             <SelectElement
               label="Type"
@@ -264,7 +272,8 @@ function GroupDialog(props: GroupDialogProps) {
               // skips the prefixing in `submit`.
               slotProps={{
                 select: {
-                  readOnly: props.app != null || !isAccessAdmin(props.currentUser) || props.app_owner_group,
+                  readOnly:
+                    props.app != null || !isAccessAdmin(props.currentUser) || props.app_owner_group || props.tags_only,
                 },
               }}
               required
@@ -323,7 +332,7 @@ function GroupDialog(props: GroupDialogProps) {
                 // `disabled`, unlike the Type select above: an owner group's name is structural
                 // and immutable, so omitting it from the partial update is what we want. It also
                 // keeps `rules`/`required` from running against a value the user cannot correct.
-                disabled={props.app_owner_group}
+                disabled={props.app_owner_group || props.tags_only}
                 rules={{
                   maxLength: 255,
                   pattern: new RegExp(accessConfig.NAME_VALIDATION_PATTERN),
@@ -366,6 +375,8 @@ function GroupDialog(props: GroupDialogProps) {
             <TextFieldElement
               label="Description"
               name="description"
+              // An externally managed role's description is synced from the external system.
+              disabled={props.tags_only}
               multiline
               rows={4}
               rules={{maxLength: 1024}}
@@ -440,6 +451,7 @@ export default function CreateUpdateGroup(props: CreateUpdateGroupProps) {
   const defaultGroupType = props.defaultGroupType ?? 'okta_group';
   const create = props.group == null;
   const owner_app_group = props.group?.type == 'app_group' && (props.group as AppGroupDetail).is_owner;
+  const tagsOnly = isExternallyManagedRole(props.group);
 
   if (create) {
     if (!(isAccessAdmin(props.currentUser) || isAppOwnerGroupOwner(props.currentUser, props.app?.id ?? ''))) {
@@ -449,7 +461,7 @@ export default function CreateUpdateGroup(props: CreateUpdateGroupProps) {
     if (
       props.group?.deleted_at != null ||
       !canManageGroup(props.currentUser, props.group) ||
-      props.group?.is_managed == false
+      (props.group?.is_managed == false && !tagsOnly)
     ) {
       return null;
     }
@@ -465,6 +477,7 @@ export default function CreateUpdateGroup(props: CreateUpdateGroupProps) {
           setOpen={setOpen}
           group={props.group}
           app_owner_group={owner_app_group}
+          tags_only={tagsOnly}
           app={props.app}></GroupDialog>
       ) : null}
     </>

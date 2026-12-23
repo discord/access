@@ -41,7 +41,7 @@ import {
   RoleGroupDetail,
   RoleGroupMapDetail,
 } from '../../api/apiSchemas';
-import {canManageGroup, isAccessAdmin} from '../../authorization';
+import {canManageGroup, isAccessAdmin, isExternallyManagedRole} from '../../authorization';
 import {carriedConstraints, timeLimitLabel, useConstraintsForGroups} from '../../constraints';
 import ConstraintsUnavailableAlert from '../../components/ConstraintsUnavailableAlert';
 import accessConfig, {defaultRequestAccessTime, requireRequestReasons} from '../../config/accessConfig';
@@ -563,7 +563,8 @@ export default function CreateRequest(props: CreateRequestProps) {
   if (
     props.group?.deleted_at != null ||
     (props.group != null && canManageGroup(props.currentUser, props.group) && !blockedFromSelfAdd) ||
-    props.group?.is_managed == false
+    // Ownership of an externally managed role can be requested; its membership cannot.
+    (props.group?.is_managed == false && !(props.owner && isExternallyManagedRole(props.group)))
   ) {
     return null;
   }

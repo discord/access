@@ -69,7 +69,13 @@ import {
   RoleGroupDetail,
   GroupMember,
 } from '../../api/apiSchemas';
-import {canManageGroup, isAccessAdmin} from '../../authorization';
+import {
+  canManageGroup,
+  canManageGroupOwnership,
+  isAccessAdmin,
+  isExternallyManagedRole,
+  managesOwnership,
+} from '../../authorization';
 import {EmptyListEntry} from '../../components/EmptyListEntry';
 import {Diversity3 as RoleIcon} from '@mui/icons-material';
 import AppLinkButton from './AppLinkButton';
@@ -325,6 +331,8 @@ export default function ReadGroup() {
   }
 
   const groupOwner = group.is_managed && canManageGroup(currentUser, group);
+  // Owners of an externally managed role are managed in Access even though its members are not.
+  const ownershipManager = canManageGroupOwnership(currentUser, group);
 
   // Resolves once the removal saves, which reloads the page. The confirm that asked shows why if it fails.
   const removeDirectUserFromGroup = (userId: string, owner: boolean) => {
@@ -544,7 +552,7 @@ export default function ReadGroup() {
                     role={group}
                     owner={true}
                     groups={Object.entries(role_associated_group_owners).sort(sortRoleGroups)}
-                    canRemove={(roleGroup) => groupOwner || canManageGroup(currentUser, roleGroup)}
+                    canRemove={(roleGroup) => ownershipManager || canManageGroup(currentUser, roleGroup)}
                     onRemove={(roleGroup) => removeGroupFromRole(roleGroup, group, true)}
                   />
                 </RowSection>
@@ -558,7 +566,7 @@ export default function ReadGroup() {
                     role={group}
                     owner={false}
                     groups={Object.entries(role_associated_group_members).sort(sortRoleGroups)}
-                    canRemove={(roleGroup) => groupOwner || canManageGroup(currentUser, roleGroup)}
+                    canRemove={(roleGroup) => ownershipManager || canManageGroup(currentUser, roleGroup)}
                     onRemove={(roleGroup) => removeGroupFromRole(roleGroup, group, false)}
                   />
                 </RowSection>
@@ -627,7 +635,7 @@ export default function ReadGroup() {
                               <TableCell>
                                 <Ending memberships={groups} />
                               </TableCell>
-                              {groupOwner ||
+                              {ownershipManager ||
                               canManageGroup(currentUser, groups[0].active_group as GroupDetail | undefined) ? (
                                 <TableCell>
                                   <IconButton
@@ -716,7 +724,7 @@ export default function ReadGroup() {
                               <TableCell>
                                 <Ending memberships={groups} />
                               </TableCell>
-                              {groupOwner ||
+                              {ownershipManager ||
                               canManageGroup(currentUser, groups[0].active_group as GroupDetail | undefined) ? (
                                 <TableCell>
                                   <IconButton
@@ -763,9 +771,11 @@ export default function ReadGroup() {
                   title={group.type == 'role_group' ? 'Role Owners' : 'Group Owners'}
                   count={Object.keys(ownerships).length}
                   description={
-                    group.type == 'role_group'
-                      ? 'Can manage description and membership of Role'
-                      : 'Can manage description and membership of Group'
+                    isExternallyManagedRole(group)
+                      ? 'Can make role requests for Role and manage its owners'
+                      : group.type == 'role_group'
+                        ? 'Can manage description and membership of Role'
+                        : 'Can manage description and membership of Group'
                   }
                   actions={
                     <>
@@ -853,9 +863,11 @@ export default function ReadGroup() {
                               sx={{
                                 color: 'text.secondary',
                               }}>
-                              {group.type == 'role_group'
-                                ? 'Can manage description and membership of Role'
-                                : 'Can manage description and membership of Group'}
+                              {isExternallyManagedRole(group)
+                                ? 'Can make role requests for Role and manage its owners'
+                                : group.type == 'role_group'
+                                  ? 'Can manage description and membership of Role'
+                                  : 'Can manage description and membership of Group'}
                             </Typography>
                           </Stack>
                         </TableCell>
@@ -982,7 +994,7 @@ export default function ReadGroup() {
                                 </TableCell>
                               ) : (
                                 <TableCell align="right">
-                                  {group.is_managed && (groupOwner || currentUser.id == userId) ? (
+                                  {managesOwnership(group) && (ownershipManager || currentUser.id == userId) ? (
                                     currentUser.id == userId ? (
                                       <IconButton
                                         size="small"

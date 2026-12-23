@@ -22,6 +22,7 @@ from api.models import (
 )
 from api.models.request_reviewers import is_assigned_reviewer
 from api.operations import ApproveAccessRequest, CreateAccessRequest, RejectAccessRequest
+from api.operations.constraints import UNMANAGED_GROUP_ERROR, can_request_access
 from api.pagination import Page, validated
 from api.routers._eager import group_tag_map_options, role_group_map_options
 from api.routers._fan_out import defer_fan_out
@@ -225,8 +226,8 @@ async def post_access_request(
     ).first()
     if group is None:
         raise HTTPException(404, "Group not found")
-    if not group.is_managed:
-        raise HTTPException(400, "Groups not managed by Access cannot be modified")
+    if not can_request_access(group, ownership=body.group_owner):
+        raise HTTPException(400, UNMANAGED_GROUP_ERROR)
 
     # Auto-cancel any prior PENDING access request from the same user for the
     # same group + ownership mode. Without this, a user clicking "Request"
@@ -314,8 +315,8 @@ async def put_access_request(
         ).execute_for_group()
         if not valid:
             raise HTTPException(400, err_message)
-        if not ar.requested_group.is_managed:
-            raise HTTPException(400, "Groups not managed by Access cannot be modified")
+        if not can_request_access(ar.requested_group, ownership=ar.request_ownership):
+            raise HTTPException(400, UNMANAGED_GROUP_ERROR)
         await ApproveAccessRequest(
             access_request=ar,
             approver_user=current_user_id,

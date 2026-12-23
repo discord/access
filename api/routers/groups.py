@@ -312,7 +312,30 @@ async def put_group(
     if not await _perms.can_manage_group(db, current_user_id, group):
         raise HTTPException(403, "Current user is not allowed to perform this action")
     if not group.is_managed:
-        raise HTTPException(400, "Groups not managed by Access cannot be modified")
+        if not group.is_externally_managed_role:
+            raise HTTPException(400, "Groups not managed by Access cannot be modified")
+        # An externally managed role takes tags, so its owner-side constraints can
+        # be set, and nothing else: the name, description and type are synced from
+        # the external system. Compared by value because the client resends them.
+        renaming = "name" in fields_set and body.name is not None and body.name != group.name
+        redescribing = description is not None and description != old_description
+        if renaming or redescribing or body.type != group.type:
+            raise HTTPException(400, "Only tags can be modified for roles not managed by Access")
+        tags_to_add = body.tags_to_add or []
+        tags_to_remove = body.tags_to_remove or []
+        if len(tags_to_remove) > 0 and not await is_access_admin(db, current_user_id):
+            raise HTTPException(
+                403, "Current user is not an Access Admin and not allowed to remove tags from this group"
+            )
+        if len(tags_to_add) > 0 or len(tags_to_remove) > 0:
+            await ModifyGroupTags(
+                group=group,
+                tags_to_add=tags_to_add,
+                tags_to_remove=tags_to_remove,
+                current_user_id=current_user_id,
+            ).execute()
+        refreshed = await _load_group_with_options(db, group.id)
+        return _group_adapter.validate_python(refreshed, from_attributes=True)
 
     # Only Access admins may change a group's type. Check this here, before
     # any write: the rename below is committed and pushed to Okta first, and
@@ -742,7 +765,12 @@ async def put_group_members(
     if body is None:
         raise HTTPException(400, "Request body is required")
     if not group.is_managed:
-        raise HTTPException(400, "Groups not managed by Access cannot be modified")
+        if not group.is_externally_managed_role:
+            raise HTTPException(400, "Groups not managed by Access cannot be modified")
+        # Access manages who owns an externally managed role; its members come
+        # from the external system.
+        if body.members_to_add or body.members_to_remove or body.members_should_expire:
+            raise HTTPException(400, "Members of roles not managed by Access cannot be modified")
 
     if not await _perms.can_manage_group(db, current_user_id, group):
         if (
