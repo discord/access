@@ -24,7 +24,7 @@ import {FormContainer, AutocompleteElement} from 'react-hook-form-mui';
 
 import {useGroups, useGroupByIdPut, GroupByIdPutError, GroupByIdPutRequestBody} from '../../api/apiComponents';
 import {GroupDetail, OktaUserDetail, TagDetail, AppGroupDetail} from '../../api/apiSchemas';
-import {isAccessAdmin, managesOwnership} from '../../authorization';
+import {isAccessAdmin} from '../../authorization';
 import {requestErrorMessage} from '../../helpers';
 
 interface AddGroupsButtonProps {
@@ -67,6 +67,7 @@ function AddGroupsDialog(props: AddGroupsDialogProps) {
     queryParams: {
       page: 1,
       size: 10,
+      managed: true,
       q: groupSearchInput,
     },
   });
@@ -145,8 +146,7 @@ function AddGroupsDialog(props: AddGroupsDialogProps) {
                 isOptionEqualToValue: (option, value) => option.id == value?.id,
                 filterOptions: (options) =>
                   options.filter(
-                    // Tags apply to managed groups, and to externally managed roles for their ownership.
-                    (option) => managesOwnership(option) && !groups.map((group) => group.id).includes(option.id),
+                    (option) => option.is_managed == true && !groups.map((group) => group.id).includes(option.id),
                   ),
                 onInputChange: (event, newInputValue, reason) => {
                   if (reason != 'reset') {

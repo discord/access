@@ -382,6 +382,12 @@ async def sync_group_memberships(
     logger.info("Membership sync finished.")
 
 
+# The created_reason the ownership sync writes for an owner it copies in from
+# Okta for an unmanaged group. It marks the rows the sync may later end for an
+# externally managed role.
+OKTA_SYNCED_OWNER_REASON = "User was added via Okta group rule."
+
+
 async def sync_group_ownerships(
     act_as_authority: bool,
     groups: list[Group] | None = None,
@@ -396,11 +402,10 @@ async def sync_group_ownerships(
     if group_ids_with_group_rules is None:
         group_ids_with_group_rules = await okta.list_groups_with_active_rules()
 
-    # Access is the only record of who owns an externally managed role: owners
-    # added in Access are not pushed to Okta, so syncing them against Okta's
-    # owner list would remove every one. Leave those roles out entirely.
+    # Access is the record of who owns an externally managed role: owners added
+    # in Access are not pushed to Okta, and Okta's owners are not copied in. The
+    # sync only ends owners it copied in itself once Okta stops listing them.
     role_ids = set((await db.session.scalars(select(RoleGroup.id).where(RoleGroup.deleted_at.is_(None)))).all())
-    groups = [g for g in groups if g.id not in role_ids or is_managed_group(g, group_ids_with_group_rules)]
 
     async for group, owners in _prefetch_group_okta_lists(groups, okta.list_owners_for_group, concurrency):
         if isinstance(owners, OktaTransientError):
@@ -422,8 +427,18 @@ async def sync_group_ownerships(
 
             act_authoritatively = act_as_authority and is_managed
 
+            externally_managed_role = not is_managed and group.id in role_ids
+
             logger.info("Syncing group %s. act_authoritatively: %s", group.id, act_authoritatively)
 
+            only_synced_owners = (
+                [
+                    OktaUserGroupMember.created_actor_id.is_(None),
+                    OktaUserGroupMember.created_reason == OKTA_SYNCED_OWNER_REASON,
+                ]
+                if externally_managed_role
+                else []
+            )
             db_all_group_owners = {
                 row.id: row.user_id
                 for row in await db.session.execute(
@@ -437,6 +452,7 @@ async def sync_group_ownerships(
                             OktaUserGroupMember.ended_at.is_(None),
                             OktaUserGroupMember.ended_at > func.now(),
                         ),
+                        *only_synced_owners,
                     )
                 )
             }
@@ -479,13 +495,13 @@ async def sync_group_ownerships(
                 if owner.id not in db_all_group_owners.values():
                     logger.info("User %s is not in the group in our DB.", owner.id)
 
+                    if externally_managed_role:
+                        continue
                     if act_authoritatively:
                         await okta.remove_owner_from_group(group.id, owner.id)
                     else:
                         reason = (
-                            "User in Okta group but not in Access group."
-                            if is_managed
-                            else "User was added via Okta group rule."
+                            "User in Okta group but not in Access group." if is_managed else OKTA_SYNCED_OWNER_REASON
                         )
                         await ModifyGroupUsers(
                             group=group.id,

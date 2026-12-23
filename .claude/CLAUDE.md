@@ -512,9 +512,10 @@ on its behalf, add the role to groups they own, and manage its other owners. Che
 - `PUT /api/groups/{id}` accepts a tags-only change. Name, description and type stay locked.
 - `UnmanageGroup` (which the integrity job runs on every unmanaged group) keeps the role's pending
   ownership requests and the role requests it made.
-- Its owners exist only in Access. `ModifyGroupUsers` never pushes them to Okta, and
-  `sync_group_ownerships` skips the role when `OKTA_USE_GROUP_OWNERS_API` is on, so the sync never
-  removes them for being absent from Okta.
+- Its owners exist only in Access. `ModifyGroupUsers` never pushes them to Okta. When
+  `OKTA_USE_GROUP_OWNERS_API` is on, `sync_group_ownerships` copies in none of Okta's owners and
+  ends only owners it copied in itself (`OKTA_SYNCED_OWNER_REASON`, no actor) once Okta stops
+  listing them, so owners added in Access are never removed for being absent from Okta.
 
 Every other externally managed group stays fully read-only, including for owners it kept from
 before it became externally managed: none of the above extends to them.

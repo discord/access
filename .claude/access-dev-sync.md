@@ -15,10 +15,11 @@ and whether a group `is_managed` (`act_authoritatively = act_as_authority and is
   pushed to Okta.
 - **Unmanaged group, or `act_as_authority=False`**: Okta is authoritative. Changes in Okta
   are reflected into the DB; DB-only records are removed.
-- **Ownership of an externally managed role**: Access is the only record. The ownership sync
-  (which runs only when `OKTA_USE_GROUP_OWNERS_API` is on) skips the role entirely, so owners
-  added in Access are never removed for being absent from Okta, and owners set in Okta are not
-  copied in.
+- **Ownership of an externally managed role**: Access is the record. The ownership sync
+  (which runs only when `OKTA_USE_GROUP_OWNERS_API` is on) copies in none of Okta's owners and
+  never removes owners added in Access. It only ends owners it copied in itself
+  (`OKTA_SYNCED_OWNER_REASON`, no actor) once Okta stops listing them, so an owner removed in
+  Okta loses ownership it gained through the sync.
 
 ## App group lifecycle sync (`access sync-app-groups`)
 
