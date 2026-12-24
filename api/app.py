@@ -392,13 +392,12 @@ def create_app(testing: bool | None = False) -> FastAPI:
             same_site="lax",
         )
         register_oidc(app)
-    elif settings.ENV not in ("development", "test"):
-        if not settings.CLOUDFLARE_TEAM_DOMAIN:
-            raise ValueError(
-                "Cloudflare Access (with CLOUDFLARE_TEAM_DOMAIN) or OIDC "
-                "authentication (with OIDC_CLIENT_SECRETS) must be configured "
-                "in a non-development/testing environment"
-            )
+    elif settings.ENV not in ("development", "test") and not settings.CLOUDFLARE_TEAM_DOMAIN:
+        raise ValueError(
+            "Cloudflare Access (with CLOUDFLARE_TEAM_DOMAIN) or OIDC "
+            "authentication (with OIDC_CLIENT_SECRETS) must be configured "
+            "in a non-development/testing environment"
+        )
 
     # CORS (only when an explicit origin is configured)
     if settings.CLIENT_ORIGIN_URL:
