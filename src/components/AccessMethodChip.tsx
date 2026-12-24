@@ -1,4 +1,3 @@
-import React from 'react';
 import Chip from '@mui/material/Chip';
 import {useNavigate} from 'react-router-dom';
 import {RoleGroupMapDetail} from '../api/apiSchemas';

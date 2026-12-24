@@ -1,5 +1,3 @@
-import React from 'react';
-
 import Alert from '@mui/material/Alert';
 
 import type {EffectiveConstraintsReader} from '../constraints';
