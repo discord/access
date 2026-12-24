@@ -15,6 +15,7 @@ import ExternalIcon from '@mui/icons-material/Outbound';
 import {useGroupById} from '../../api/apiComponents';
 import {GroupDetail} from '../../api/apiSchemas';
 import AvatarButton from '../../components/AvatarButton';
+import {isExternallyManagedRole} from '../../authorization';
 
 interface ExternallyManagedButtonProps {
   setOpen(open: boolean): void;
@@ -122,6 +123,12 @@ function ExternallyManagedDialog(props: ExternallyManagedDialogProps) {
         ) : (
           <>Not managed by Okta group rules</>
         )}
+        {isExternallyManagedRole(props.group) ? (
+          <Box component="div" sx={{paddingTop: '12px'}}>
+            Members of this role are managed outside Access. Its owners are managed in Access: they can make role
+            requests on its behalf and manage its other owners.
+          </Box>
+        ) : null}
       </DialogContent>
       <DialogActions>
         <Button onClick={() => props.setOpen(false)}>Close</Button>

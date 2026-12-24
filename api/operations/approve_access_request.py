@@ -8,7 +8,7 @@ from api.context import get_request_context
 from api.exceptions import ConflictError, InvalidRequestError, ResourceGoneError
 from api.extensions import db
 from api.models import AccessRequest, AccessRequestStatus, AppGroup, OktaGroup, OktaUser, RoleGroup
-from api.operations.constraints import CheckForReason
+from api.operations.constraints import UNMANAGED_GROUP_ERROR, CheckForReason, can_request_access
 from api.operations.modify_group_users import ModifyGroupUsers
 from api.schemas import AuditLogSchema, EventType
 
@@ -90,8 +90,8 @@ class ApproveAccessRequest:
         # Don't allow approving a request for a deleted or unmanaged group
         if access_request.active_requested_group is None:
             raise ResourceGoneError("The requested group no longer exists")
-        if not access_request.active_requested_group.is_managed:
-            raise InvalidRequestError("Groups not managed by Access cannot be modified")
+        if not can_request_access(access_request.active_requested_group, ownership=access_request.request_ownership):
+            raise InvalidRequestError(UNMANAGED_GROUP_ERROR)
 
         # Now handled inside ModifyGroupUsers
         # self.access_request.status = AccessRequestStatus.APPROVED

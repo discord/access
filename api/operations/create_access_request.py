@@ -20,6 +20,7 @@ from api.models import (
 from api.models.request_reviewers import get_assigned_reviewers
 from api.operations._fan_out import defer_notification
 from api.operations.approve_access_request import ApproveAccessRequest
+from api.operations.constraints import can_request_access
 from api.operations.reject_access_request import RejectAccessRequest
 from api.plugins import ConditionalAccessHook, NotificationHook, evaluate_conditional_access
 from api.schemas import AuditLogSchema, EventType
@@ -60,8 +61,8 @@ class CreateAccessRequest:
         ).first()
         assert requested_group is not None
 
-        # Don't allow creating a request for an unmanaged group
-        if not requested_group.is_managed:
+        # Don't allow creating a request Access could not carry out on an unmanaged group
+        if not can_request_access(requested_group, ownership=self.request_ownership):
             return None
 
         access_request = AccessRequest(

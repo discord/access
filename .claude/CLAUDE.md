@@ -456,7 +456,10 @@ fields at once.
 
 Tags are named collections of constraints applicable to an `App` (all of its `AppGroup`s
 inherit the tag — not all app groups in the system, just that app's groups) or directly to a
-group. Tags cannot be applied to externally managed groups (`is_managed=False`).
+group. Tags cannot be applied to externally managed groups (`is_managed=False`), with one
+exception: an externally managed role takes tags, and only their owner-side constraints
+(`EXTERNALLY_MANAGED_ROLE_CONSTRAINT_KEYS`) apply to it. `constraint_applies` in
+`api/models/tag.py` is the single gate; see "Externally managed roles" below.
 
 **The six constraint types** (in `Tag.CONSTRAINTS` in `core_models.py`):
 
@@ -493,6 +496,29 @@ are an Access admin, in which case tag constraints do not apply.
 
 Constraint validation lives in `api/operations/constraints/` — add new restrictions there,
 not inline in a router or operation.
+
+## Externally managed roles
+
+An externally managed group (`is_managed=False`) takes its name, description and membership from
+Okta, so Access changes none of them and accepts no requests for it. A **role** that is externally
+managed is the one exception: Access manages **who owns it**, so its owners can make role requests
+on its behalf, add the role to groups they own, and manage its other owners. Check
+`OktaGroup.is_externally_managed_role` (mirrored by `isExternallyManagedRole` in
+`src/authorization.tsx`) rather than re-deriving it. Concretely, for such a role:
+
+- `PUT /api/groups/{id}/members` accepts owner changes only; any `members_*` field is a 400.
+- An access request for **ownership** may be created and approved (`can_request_access` in
+  `api/operations/constraints/externally_managed.py`); a membership request may not.
+- `PUT /api/groups/{id}` accepts a tags-only change. Name, description and type stay locked.
+- `UnmanageGroup` (which the integrity job runs on every unmanaged group) keeps the role's pending
+  ownership requests and the role requests it made.
+- Its owners exist only in Access. `ModifyGroupUsers` never pushes them to Okta. When
+  `OKTA_USE_GROUP_OWNERS_API` is on, `sync_group_ownerships` copies in none of Okta's owners and
+  ends only owners it copied in itself (`OKTA_SYNCED_OWNER_REASON`, no actor) once Okta stops
+  listing them, so owners added in Access are never removed for being absent from Okta.
+
+Every other externally managed group stays fully read-only, including for owners it kept from
+before it became externally managed: none of the above extends to them.
 
 ## Access grant precedence
 
@@ -785,7 +811,7 @@ infrastructure details live there too.
   RFC 9457 problem-detail envelope (`application/problem+json`); raise `AccessException`
   subclasses from operations rather than hand-rolling error JSON
 - **Assuming Okta is always source of truth** — only true for unmanaged groups or
-  non-authoritative sync mode
+  non-authoritative sync mode, and never for the owners of an externally managed role
 - **Assuming `disallow_self_add_*` blocks role request submission** — it doesn't; it affects
   who can approve or add directly
 - **Assuming reason constraints only apply to access requests** — they apply to direct adds

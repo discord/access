@@ -103,9 +103,10 @@ async def test_delete_group_rejects_pending_role_request_for_group(
 # ---------------------------------------------------------------------------
 
 
-async def test_unmanage_group_rejects_pending_role_request_where_group_is_requester_role(
+async def test_unmanage_group_keeps_pending_role_request_where_group_is_requester_role(
     db: Db, user: OktaUser, role_group: RoleGroup, okta_group: OktaGroup
 ) -> None:
+    """An externally managed role can still be granted access to managed groups."""
     db.session.add_all([user, role_group, okta_group])
     await db.session.commit()
     # role_group is the requester; okta_group is the requested target.
@@ -119,8 +120,8 @@ async def test_unmanage_group_rejects_pending_role_request_where_group_is_reques
     await UnmanageGroup(group=role_group, current_user_id=(await _access_owner(db)).id).execute()
 
     await db.session.refresh(role_request)
-    assert role_request.status == AccessRequestStatus.REJECTED
-    assert role_request.resolved_at is not None
+    assert role_request.status == AccessRequestStatus.PENDING
+    assert role_request.resolved_at is None
 
 
 async def test_delete_group_rejects_pending_role_request_where_group_is_requester_role(

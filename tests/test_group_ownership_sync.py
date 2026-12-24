@@ -12,8 +12,8 @@ from api.extensions import Db
 from api.models import AppGroup, OktaGroup, OktaUser, OktaUserGroupMember
 from api.services import okta
 from api.services.okta_service import Group, OktaResourceNotFoundError, User
-from api.syncer import sync_group_ownerships
-from tests.factories import AppFactory, AppGroupFactory, GroupFactory, UserFactory
+from api.syncer import OKTA_SYNCED_OWNER_REASON, sync_group_ownerships
+from tests.factories import AppFactory, AppGroupFactory, GroupFactory, RoleGroupFactory, UserFactory
 
 OwnershipDetails = namedtuple("OwnershipDetails", ["expired_at", "db_pk"])
 
@@ -380,6 +380,47 @@ async def test_ownership_through_multiple_groups_non_authoritative(db: Db, mocke
     # ownership was synced in from okta
     assert (await _get_group_ownership(db, pk_1)).expired_at == date_1
     assert (await _get_group_ownership(db, pk_2)).expired_at == date_2
+
+
+async def test_ownership_sync_of_externally_managed_role(db: Db, mocker: MockerFixture) -> None:
+    """The sync ends only owners it copied in from Okta, and copies in none."""
+    access_owner, stale_synced, listed_synced, okta_only = UserFactory.create_batch(4)
+    (okta_role,) = GroupFactory.create_batch(1)
+    await seed_db(db, [access_owner, stale_synced, listed_synced, okta_only], [])
+    db.session.add(RoleGroupFactory.build(id=okta_role.id, name="Role-" + okta_role.id, is_managed=False))
+    db.session.add_all(
+        [
+            OktaUserGroupMember(
+                user_id=access_owner.id, group_id=okta_role.id, is_owner=True, created_actor_id=access_owner.id
+            ),
+            OktaUserGroupMember(
+                user_id=stale_synced.id, group_id=okta_role.id, is_owner=True, created_reason=OKTA_SYNCED_OWNER_REASON
+            ),
+            OktaUserGroupMember(
+                user_id=listed_synced.id, group_id=okta_role.id, is_owner=True, created_reason=OKTA_SYNCED_OWNER_REASON
+            ),
+        ]
+    )
+    await db.session.commit()
+    add_owner = mocker.patch.object(okta, "add_owner_to_group")
+    remove_owner = mocker.patch.object(okta, "remove_owner_from_group")
+
+    await run_sync(
+        db,
+        mocker,
+        [okta_role],
+        lambda _: [listed_synced, okta_only],
+        False,
+        groups_with_rules={okta_role.id},
+    )
+
+    owners = await _get_group_owners(db, okta_role.id)
+    assert owners[access_owner.id].expired_at is None
+    assert owners[listed_synced.id].expired_at is None
+    assert owners[stale_synced.id].expired_at is not None
+    assert okta_only.id not in owners
+    add_owner.assert_not_called()
+    remove_owner.assert_not_called()
 
 
 async def seed_db(db: Db, users: list[OktaUser], groups: list[OktaGroup]) -> tuple[list[OktaUser], list[OktaGroup]]:

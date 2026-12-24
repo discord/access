@@ -1,7 +1,7 @@
 import {OktaUserGroupMemberDetail, GroupDetail, RoleGroupDetail, OktaUserDetail} from '../api/apiSchemas';
 import {useNavigate} from 'react-router-dom';
 import {useCurrentUser} from '../authentication';
-import {canManageGroup, isGroupOwner} from '../authorization';
+import {canManageGroup, isExternallyManagedRole, isGroupOwner} from '../authorization';
 import {displayUserName} from '../helpers';
 import {ConfirmPopover, useConfirmPopover} from './rows/InlineConfirm';
 import Chip from '@mui/material/Chip';
@@ -23,12 +23,14 @@ export function membershipRemovals(
   group: GroupDetail,
 ): {role: boolean; ownDirect: boolean; direct: boolean} {
   const activeRoleGroup = member.active_role_group_mapping?.active_role_group;
-  const canManageThisGroup = Boolean(group.is_managed) && canManageGroup(currentUser, group);
+  // Access manages every grant on a managed group, and the owners of an externally managed role.
+  const managed = Boolean(group.is_managed) || (Boolean(member.is_owner) && isExternallyManagedRole(group));
+  const canManageThisGroup = managed && canManageGroup(currentUser, group);
   if (activeRoleGroup) {
     const canManageUserRoleGroup = activeRoleGroup.id ? isGroupOwner(currentUser, activeRoleGroup.id) : false;
     return {role: canManageThisGroup || canManageUserRoleGroup, ownDirect: false, direct: false};
   }
-  const own = Boolean(group.is_managed) && currentUser.id === member.active_user?.id;
+  const own = managed && currentUser.id === member.active_user?.id;
   return {role: false, ownDirect: own, direct: !own && canManageThisGroup};
 }
 

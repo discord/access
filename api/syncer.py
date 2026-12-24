@@ -6,7 +6,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from okta.models.group_rule import GroupRule as OktaGroupRuleType
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import ColumnElement, and_, func, or_, select
 from sqlalchemy.orm import (
     aliased,
     joinedload,
@@ -382,6 +382,12 @@ async def sync_group_memberships(
     logger.info("Membership sync finished.")
 
 
+# The created_reason the ownership sync writes for an owner it copies in from
+# Okta for an unmanaged group. It marks the rows the sync may later end for an
+# externally managed role.
+OKTA_SYNCED_OWNER_REASON = "User was added via Okta group rule."
+
+
 async def sync_group_ownerships(
     act_as_authority: bool,
     groups: list[Group] | None = None,
@@ -395,6 +401,11 @@ async def sync_group_ownerships(
 
     if group_ids_with_group_rules is None:
         group_ids_with_group_rules = await okta.list_groups_with_active_rules()
+
+    # Access is the record of who owns an externally managed role: owners added
+    # in Access are not pushed to Okta, and Okta's owners are not copied in. The
+    # sync only ends owners it copied in itself once Okta stops listing them.
+    role_ids = set((await db.session.scalars(select(RoleGroup.id).where(RoleGroup.deleted_at.is_(None)))).all())
 
     async for group, owners in _prefetch_group_okta_lists(groups, okta.list_owners_for_group, concurrency):
         if isinstance(owners, OktaTransientError):
@@ -416,8 +427,18 @@ async def sync_group_ownerships(
 
             act_authoritatively = act_as_authority and is_managed
 
+            externally_managed_role = not is_managed and group.id in role_ids
+
             logger.info("Syncing group %s. act_authoritatively: %s", group.id, act_authoritatively)
 
+            only_synced_owners = (
+                [
+                    OktaUserGroupMember.created_actor_id.is_(None),
+                    OktaUserGroupMember.created_reason == OKTA_SYNCED_OWNER_REASON,
+                ]
+                if externally_managed_role
+                else []
+            )
             db_all_group_owners = {
                 row.id: row.user_id
                 for row in await db.session.execute(
@@ -431,6 +452,7 @@ async def sync_group_ownerships(
                             OktaUserGroupMember.ended_at.is_(None),
                             OktaUserGroupMember.ended_at > func.now(),
                         ),
+                        *only_synced_owners,
                     )
                 )
             }
@@ -473,13 +495,13 @@ async def sync_group_ownerships(
                 if owner.id not in db_all_group_owners.values():
                     logger.info("User %s is not in the group in our DB.", owner.id)
 
+                    if externally_managed_role:
+                        continue
                     if act_authoritatively:
                         await okta.remove_owner_from_group(group.id, owner.id)
                     else:
                         reason = (
-                            "User in Okta group but not in Access group."
-                            if is_managed
-                            else "User was added via Okta group rule."
+                            "User in Okta group but not in Access group." if is_managed else OKTA_SYNCED_OWNER_REASON
                         )
                         await ModifyGroupUsers(
                             group=group.id,
@@ -687,6 +709,21 @@ async def expire_group_requests() -> None:
     logger.info("Group request expiration finished.")
 
 
+def _grant_governed_by_access() -> ColumnElement[bool]:
+    """Filter group-user rows to the grants Access governs, for a query joined to `OktaGroup`.
+
+    That is every grant on a managed group, and ownership of an externally
+    managed role, which Access manages though the role's membership is external.
+    """
+    return or_(
+        OktaGroup.is_managed.is_(True),
+        and_(
+            OktaGroup.type == RoleGroup.__mapper_args__["polymorphic_identity"],
+            OktaUserGroupMember.is_owner.is_(True),
+        ),
+    )
+
+
 async def expiring_access_notifications_user() -> None:
     logger.info("Expiring access notifications for users started.")
 
@@ -703,7 +740,7 @@ async def expiring_access_notifications_user() -> None:
             .options(joinedload(OktaUserGroupMember.active_user), joinedload(OktaUserGroupMember.active_group))
             .join(OktaUserGroupMember.active_user)
             .join(OktaUserGroupMember.active_group)
-            .where(OktaGroup.is_managed.is_(True))
+            .where(_grant_governed_by_access())
             .where(and_(OktaUserGroupMember.ended_at >= day, OktaUserGroupMember.ended_at < next_day))
             .where(OktaUserGroupMember.role_group_map_id.is_(None))
             .where(OktaUserGroupMember.should_expire.is_(False))
@@ -746,7 +783,7 @@ async def expiring_access_notifications_user() -> None:
             .options(joinedload(OktaUserGroupMember.active_user), joinedload(OktaUserGroupMember.active_group))
             .join(OktaUserGroupMember.active_user)
             .join(OktaUserGroupMember.active_group)
-            .where(OktaGroup.is_managed.is_(True))
+            .where(_grant_governed_by_access())
             .where(and_(OktaUserGroupMember.ended_at >= day, OktaUserGroupMember.ended_at < next_day))
             .where(OktaUserGroupMember.role_group_map_id.is_(None))
             .where(OktaUserGroupMember.should_expire.is_(False))
@@ -817,7 +854,7 @@ async def expiring_access_notifications_owner() -> None:
             )
             .join(OktaUserGroupMember.active_user)
             .join(OktaUserGroupMember.active_group)
-            .where(OktaGroup.is_managed.is_(True))
+            .where(_grant_governed_by_access())
             .where(and_(OktaUserGroupMember.ended_at >= day, OktaUserGroupMember.ended_at < next_week))
             .where(OktaUserGroupMember.role_group_map_id.is_(None))
             .where(OktaUserGroupMember.should_expire.is_(False))
@@ -857,7 +894,7 @@ async def expiring_access_notifications_owner() -> None:
             )
             .join(OktaUserGroupMember.active_user)
             .join(OktaUserGroupMember.active_group)
-            .where(OktaGroup.is_managed.is_(True))
+            .where(_grant_governed_by_access())
             .where(and_(OktaUserGroupMember.ended_at >= one_week, OktaUserGroupMember.ended_at < two_weeks))
             .where(OktaUserGroupMember.role_group_map_id.is_(None))
             .where(OktaUserGroupMember.should_expire.is_(False))

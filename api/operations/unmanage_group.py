@@ -61,7 +61,9 @@ class UnmanageGroup:
         role_reviewers: dict[str, list[OktaUser]] = {}
         deletion_reviewers: dict[str, list[str]] = {}
         if not dry_run:
-            access_reviewers, role_reviewers = await snapshot_obsolete_request_reviewers(group.id)
+            access_reviewers, role_reviewers = await snapshot_obsolete_request_reviewers(
+                group.id, externally_managed_role=group.is_externally_managed_role
+            )
             deletion_reviewers = await snapshot_pending_deletion_requests(group_id=group.id)
 
         # TODO: End all direct ownerships of the group?
@@ -131,8 +133,11 @@ class UnmanageGroup:
         # If this groups is a RoleGroup, do not remove the groups associated with the role
         # Unmanaged roles can still be associated with groups
 
-        # Reject all pending access requests for this group
-        for obsolete_access_request in await pending_access_requests_for_group(group.id):
+        # Reject all pending access requests for this group, except ownership
+        # requests for a role: Access still manages who owns it.
+        for obsolete_access_request in await pending_access_requests_for_group(
+            group.id, externally_managed_role=group.is_externally_managed_role
+        ):
             logger.info(
                 "Rejecting obsolete access request %s for unmanaged group %s", obsolete_access_request.id, group.id
             )
@@ -144,9 +149,11 @@ class UnmanageGroup:
                     assigned_reviewers=access_reviewers.get(obsolete_access_request.id),
                 ).execute()
 
-        # Reject all pending role requests touching this group, either as the
-        # requested target or as the requester role.
-        for obsolete_role_request in await pending_role_requests_for_group(group.id):
+        # Reject all pending role requests touching this group. A role keeps the
+        # requests it made: it can still be granted access to managed groups.
+        for obsolete_role_request in await pending_role_requests_for_group(
+            group.id, externally_managed_role=group.is_externally_managed_role
+        ):
             logger.info("Rejecting obsolete role request %s for unmanaged group %s", obsolete_role_request.id, group.id)
             if not dry_run:
                 await RejectRoleRequest(

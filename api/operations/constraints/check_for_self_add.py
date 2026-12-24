@@ -66,7 +66,7 @@ class CheckForSelfAdd:
 
         if len(self.owners_to_add) > 0 and current_user.id in self.owners_to_add:
             key = Tag.DISALLOW_SELF_ADD_OWNERSHIP_CONSTRAINT_KEY
-            if group.is_managed and effective_constraint(key, group) is True:
+            if effective_constraint(key, group) is True:
                 clause = constraint_source_clause(key, group)
                 return (
                     False,
@@ -78,7 +78,7 @@ class CheckForSelfAdd:
             # role is a member of (same key) and the groups it owns (owner-side
             # key). The clause names which group imposed the restriction.
             key = Tag.DISALLOW_SELF_ADD_MEMBERSHIP_CONSTRAINT_KEY
-            if group.is_managed and effective_constraint(key, group) is True:
+            if effective_constraint(key, group) is True:
                 clause = constraint_source_clause(key, group)
                 return (
                     False,

@@ -53,7 +53,13 @@ also covered. Otherwise an app owner authorized for `requested_app_id` can flip
 - `disallow_self_add_*` blocks owners adding themselves (including through a role they belong to)
   and blocks approval by an approver who is a member of the role. It does not block submitting a
   role request.
-- Tags cannot be applied to externally managed groups (`is_managed=False`).
+- Tags cannot be applied to externally managed groups (`is_managed=False`), except an externally
+  managed role, where only the owner-side constraints apply (`constraint_applies`).
+- An externally managed group is read-only in Access, with one exception: Access manages who owns
+  an externally managed role (`is_externally_managed_role`). Its owners may change, ownership may
+  be requested, tags may be added, and its own role requests survive `UnmanageGroup`. A change
+  that lets anyone change such a role's members, name, description or type, or extends any of
+  this to an unmanaged group that is not a role, is a defect.
 
 ### Approver routing (`approver_routing`)
 
