@@ -7,7 +7,6 @@
  * old → new (strikethrough old value) to match the other resolved fields.
  */
 
-import * as React from 'react';
 import Typography from '@mui/material/Typography';
 
 import {
