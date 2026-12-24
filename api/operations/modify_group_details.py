@@ -23,6 +23,7 @@ class ModifyGroupDetails:
         description: str | None = None,
         current_user_id: str | None = None,
         validate_app_group_prefix: bool = True,
+        name_prefix_app_id: str | None = None,
         fire_lifecycle_hook: bool = True,
         commit_db_changes: bool = True,
     ):
@@ -35,6 +36,9 @@ class ModifyGroupDetails:
         # from an app group legitimately drops the prefix (ModifyGroupType
         # requires it gone before it will convert).
         self.validate_app_group_prefix = validate_app_group_prefix
+        # The app whose prefix a renamed app group must carry. Defaults to the group's own app;
+        # a caller about to move the group to another app passes that one.
+        self.name_prefix_app_id = name_prefix_app_id
         # Callers that also modify plugin config in the same request (put_group)
         # set this False so a single group_updated fire covers both changes rather
         # than reconciling twice. Defaults to True, so a standalone edit notifies.
@@ -72,8 +76,9 @@ class ModifyGroupDetails:
             and self.name != old_name
             and type(self.group) is AppGroup
         ):
+            app_id = self.name_prefix_app_id or self.group.app_id
             app = (
-                await db.session.scalars(select(App).where(App.id == self.group.app_id).where(App.deleted_at.is_(None)))
+                await db.session.scalars(select(App).where(App.id == app_id).where(App.deleted_at.is_(None)))
             ).first()
             if app is None:
                 raise ValueError("App for AppGroup does not exist")

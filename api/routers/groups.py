@@ -35,13 +35,14 @@ from api.models.tag import effective_constraints
 from api.operations import (
     CreateGroup,
     DeleteGroup,
+    ModifyGroupApp,
     ModifyGroupDetails,
     ModifyGroupPluginData,
     ModifyGroupTags,
     ModifyGroupType,
     ModifyGroupUsers,
 )
-from api.operations._app_tag_inheritance import app_tags_lost_on_move, inherit_app_tags
+from api.operations._app_tag_inheritance import app_tags_lost_on_move
 from api.operations._deletion_requests import lock_active_target
 from api.operations._service_principals import require_role_owns_no_service_principal
 from api.operations.constraints import CheckForReason, CheckForSelfAdd
@@ -284,16 +285,10 @@ async def put_group(
     if group is None:
         raise HTTPException(404, "Not Found")
 
-    # Capture the pre-update name/description/app_id so the single, consolidated
-    # group_updated fire (below) can report them. The rebind-authorization block
-    # further down only mutates `group.app_id` in memory for non-owner AppGroups;
-    # the owner-group guard still compares against this captured value rather
-    # than the live attribute as defence in depth, so a future edit that widens
-    # the rebind block's condition can't silently reach an owner group's app_id
-    # before the guard has a chance to reject the change.
+    # Capture the pre-update name and description so the single, consolidated
+    # group_updated fire (below) can report them.
     old_name = group.name
     old_description = group.description or ""
-    original_app_id = getattr(group, "app_id", None)
     # Length + REQUIRE_DESCRIPTIONS-when-set are enforced by the schema; this
     # just normalises a `None` (only possible when the client explicitly sent
     # `null`) to an empty string for ModifyGroupDetails.
@@ -369,13 +364,13 @@ async def put_group(
     if body.tags_to_remove and len(body.tags_to_remove) > 0 and not await is_access_admin(db, current_user_id):
         raise HTTPException(403, "Current user is not an Access Admin and not allowed to remove tags from this group")
 
-    # The new app from which to inherit tags, when moving a group between apps.
-    rebound_app_id: str | None = None
+    # The app to move the group to, when the request changes its app but not its type.
+    move_to_app: App | None = None
 
     # Prevent rebinding an AppGroup to a different app without owning the
-    # target app. Access admins can always rebind. Apply the rebind here when
-    # the group type isn't also changing — type-change rebinds are wired into
-    # ModifyGroupType below. Owner groups are structural (membership confers
+    # target app. Access admins can always rebind. ModifyGroupApp applies the
+    # rebind below when the group type isn't also changing — type-change rebinds
+    # are wired into ModifyGroupType. Owner groups are structural (membership confers
     # app-owner permissions), so they're excluded here and rejected outright
     # by the owner-group guard further down instead of being rebound.
     if (
@@ -408,11 +403,7 @@ async def put_group(
                 "all of the tags it inherits from its current app",
             )
         if body.type == group.type:
-            # target_app was fetched by `App.id == body.app_id`, so its id is
-            # the same non-null value — assigning it keeps `app_id: Mapped[str]`
-            # non-optional.
-            group.app_id = target_app.id
-            rebound_app_id = target_app.id
+            move_to_app = target_app
 
     tags_to_add = body.tags_to_add or []
     tags_to_remove = body.tags_to_remove or []
@@ -430,7 +421,7 @@ async def put_group(
     if type(group) is AppGroup and group.is_owner:
         renaming = "name" in fields_set and body.name is not None and body.name != group.name
         retyping = body.type != group.type
-        rebinding = isinstance(body, _AppGroupUpdateBody) and "app_id" in fields_set and body.app_id != original_app_id
+        rebinding = isinstance(body, _AppGroupUpdateBody) and "app_id" in fields_set and body.app_id != group.app_id
         if renaming or retyping or rebinding:
             raise HTTPException(400, "Only tags and the description can be modified for application owner groups")
         if new_plugin_data is not None and _owner_group_plugin_config_changing(group, new_plugin_data):
@@ -511,15 +502,21 @@ async def put_group(
             group=group,
             name=body.name if "name" in fields_set else None,
             description=description,
+            current_user_id=current_user_id,
             # A type conversion legitimately renames away from the App- prefix;
             # the final-state name rules are enforced above and by ModifyGroupType.
             validate_app_group_prefix=body.type == group.type,
+            name_prefix_app_id=move_to_app.id if move_to_app is not None else None,
             # Suppress the per-operation fire; put_group fires a single consolidated
             # group_updated below so a combined name + config change reconciles once.
             fire_lifecycle_hook=False,
         ).execute()
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
+
+    # Runs after ModifyGroupDetails so a rejected name leaves the group in its current app.
+    if move_to_app is not None:
+        await ModifyGroupApp(group=group.id, app=move_to_app, current_user_id=current_user_id).execute()
 
     body_type = body.type
     if type_changed:
@@ -558,11 +555,6 @@ async def put_group(
         config_changed = plugin_op.config_changed
     else:
         await db.commit()  # nosemgrep: router-direct-db-write
-
-    # The move to the new app is already committed. If reconciling the tags fails, the group
-    # keeps its old app's tags until `access fix-app-group-tags` runs.
-    if rebound_app_id is not None:
-        await inherit_app_tags(group.id, rebound_app_id)
 
     # Fire exactly one app group lifecycle hook for the whole PUT, after every field is applied so
     # the plugin observes the final state. The per-operation fires of ModifyGroupDetails,

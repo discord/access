@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime
 from typing import Any, Protocol, cast
 
@@ -1109,6 +1110,34 @@ async def test_put_app_logs_audit_on_rename(
     audit_messages = [r.getMessage() for r in caplog.records if r.name == "access.audit"]
     assert any("APP_MODIFY_NAME" in m for m in audit_messages), audit_messages
     assert any(old_name in m for m in audit_messages), audit_messages
+
+
+async def test_put_app_rename_logs_actor_for_each_group(
+    client: AsyncClient,
+    db: Db,
+    mocker: MockerFixture,
+    access_app: App,
+    app_group: AppGroup,
+    url_for: Any,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Renaming an app renames its groups, and each group's audit entry names who did it."""
+    mocker.patch.object(okta, "update_group")
+    app_group.app_id = access_app.id
+    app_group.name = f"{AppGroup.prefix_for(access_app.name)}Thing"
+    db.session.add_all([access_app, app_group])
+    await db.session.commit()
+    new_name = f"{access_app.name}Renamed"
+
+    with caplog.at_level("INFO", logger="access.audit"):
+        rep = await client.put(url_for("api-apps.app_by_id_put", app_id=access_app.id), json={"name": new_name})
+    assert rep.status_code == 200, rep.text
+
+    entries = [json.loads(r.getMessage()) for r in caplog.records if r.name == "access.audit"]
+    [entry] = [e for e in entries if e["event_type"] == "GROUP_MODIFY_NAME"]
+    assert entry["group"]["name"] == f"{AppGroup.prefix_for(new_name)}Thing"
+    assert entry["current_user_email"] == settings.CURRENT_OKTA_USER_EMAIL
+    assert entry["current_user_id"] is not None
 
 
 async def test_create_app_requires_access_admin(client: AsyncClient, db: Db, url_for: Any, mock_user: Any) -> None:

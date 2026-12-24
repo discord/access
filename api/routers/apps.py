@@ -397,7 +397,9 @@ async def put_app(
                 if ag.is_owner and (ag.description or "") == seeded_owner_description
                 else None
             )
-            await ModifyGroupDetails(group=ag, name=new_group_name, description=new_description).execute()
+            await ModifyGroupDetails(
+                group=ag, name=new_group_name, description=new_description, current_user_id=current_user_id
+            ).execute()
 
     await db.commit()  # nosemgrep: router-direct-db-write
 
