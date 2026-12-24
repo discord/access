@@ -1,6 +1,5 @@
 import asyncio
 import logging
-from datetime import datetime
 
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import (
@@ -38,7 +37,7 @@ class DeleteUser:
         user: OktaUser | str,
         sync_to_okta: bool = True,
         current_user_id: str | None = None,
-        deleted_at: datetime | None = None,
+        newly_deleted: bool = False,
     ):
         """Prepare to delete a user and end all of their group access.
 
@@ -46,11 +45,12 @@ class DeleteUser:
             user: The user, or their id.
             sync_to_okta: Whether to also remove the user's managed group access in Okta.
             current_user_id: The acting user, or None for a system action such as the syncer.
-            deleted_at: When the user was deleted, such as when Okta suspended them;
-                defaults to now. Ignored if the user is already deleted.
+            newly_deleted: Whether the caller has just marked the user deleted, as
+                the user sync does when Okta suspends them. Such a run is audited as
+                a deletion rather than a cleanup of an already-deleted user.
         """
         self.user_id = user if isinstance(user, str) else user.id
-        self.deleted_at = deleted_at
+        self.newly_deleted = newly_deleted
 
         self.sync_to_okta = sync_to_okta
 
@@ -71,9 +71,9 @@ class DeleteUser:
         # Create a list of okta asyncio tasks to wait to completion on at the end of this function
         okta_tasks = []
 
-        newly_deleted = user.deleted_at is None
-        if newly_deleted:
-            user.deleted_at = self.deleted_at if self.deleted_at is not None else func.now()
+        newly_deleted = self.newly_deleted or user.deleted_at is None
+        if user.deleted_at is None:
+            user.deleted_at = func.now()
 
         # End all user memberships including group memberships via a role
         group_access_query = (
