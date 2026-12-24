@@ -37,6 +37,7 @@ class EventType(Enum):
     app_request_reject = "APP_REQUEST_REJECT"
     group_create = "GROUP_CREATE"
     group_delete = "GROUP_DELETE"
+    group_modify_app = "GROUP_MODIFY_APP"
     group_modify_name = "GROUP_MODIFY_NAME"
     group_modify_plugin = "GROUP_MODIFY_PLUGIN"
     group_modify_type = "GROUP_MODIFY_TYPE"
@@ -113,7 +114,7 @@ class _AuditAppRef(BaseModel):
 
 
 class _AuditGroupAppRef(BaseModel):
-    """Nested `app` shape inside `_AuditGroupRef` — only `id` and `name`."""
+    """App projection for `_AuditGroupRef.app` and `old_app`; only `id` and `name`."""
 
     model_config = ConfigDict(extra="ignore")
     id: str | None = None
@@ -133,11 +134,7 @@ class _AuditGroupRef(BaseModel):
     @field_validator("app", mode="before")
     @classmethod
     def _coerce_app(cls, v: Any) -> Any:
-        if v is None:
-            return None
-        if isinstance(v, dict):
-            return v
-        return _project(v, "id", "name")
+        return _as_group_app_ref(v)
 
 
 class _AuditRoleRef(BaseModel):
@@ -349,6 +346,12 @@ def _as_group_ref(v: Any) -> Any:
     return _project(v, "id", "name", "type", "app", "plugin_data")
 
 
+def _as_group_app_ref(v: Any) -> Any:
+    if v is None or isinstance(v, dict):
+        return v
+    return _project(v, "id", "name")
+
+
 def _as_app_ref(v: Any) -> Any:
     if v is None or isinstance(v, dict):
         return v
@@ -495,6 +498,8 @@ class AuditLogPayload(BaseModel):
     # App-related fields
     app: _AuditAppRef | None = None
     old_app_name: str | None = None
+    # The app a group belonged to before it moved; `group.app` is the one it moved to.
+    old_app: _AuditGroupAppRef | None = None
     owner_id: str | None = None
     old_app_group_lifecycle_plugin: str | None = None
     old_plugin_data: dict[str, Any] | None = None
@@ -525,6 +530,7 @@ class AuditLogPayload(BaseModel):
     )
     _coerce_role = field_validator("role", mode="before")(classmethod(lambda cls, v: _as_role_ref(v)))
     _coerce_app = field_validator("app", mode="before")(classmethod(lambda cls, v: _as_app_ref(v)))
+    _coerce_old_app = field_validator("old_app", mode="before")(classmethod(lambda cls, v: _as_group_app_ref(v)))
     _coerce_user = field_validator("requester", "user", mode="before")(classmethod(lambda cls, v: _as_user_ref(v)))
     _coerce_user_list = field_validator(
         "group_owners",

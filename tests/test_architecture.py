@@ -193,8 +193,8 @@ AUDIT_EXEMPTIONS: dict[str, AuditExemption] = {
     "ModifyGroupsTimeLimit": AuditExemption(
         reason=(
             "Runs only inside a tag change, which its callers log: ModifyGroupTags (GROUP_MODIFY_TAG), "
-            "ModifyAppTags (APP_MODIFY_TAG), ModifyGroupType (GROUP_MODIFY_TYPE), and the tag PUT "
-            "handler (TAG_MODIFY)."
+            "ModifyAppTags (APP_MODIFY_TAG), ModifyGroupApp (GROUP_MODIFY_APP), ModifyGroupType "
+            "(GROUP_MODIFY_TYPE), and the tag PUT handler (TAG_MODIFY)."
         ),
     ),
 }

@@ -18,6 +18,7 @@ from api.operations.delete_service_principal import DeleteServicePrincipal
 from api.operations.delete_tag import DeleteTag
 from api.operations.delete_user import DeleteUser
 from api.operations.modify_app_tags import ModifyAppTags
+from api.operations.modify_group_app import ModifyGroupApp
 from api.operations.modify_group_details import ModifyGroupDetails
 from api.operations.modify_group_plugin_data import ModifyGroupPluginData
 from api.operations.modify_group_tags import ModifyGroupTags
@@ -57,6 +58,7 @@ __all__ = [
     "DeleteTag",
     "DeleteUser",
     "ModifyAppTags",
+    "ModifyGroupApp",
     "ModifyGroupDetails",
     "ModifyGroupPluginData",
     "ModifyGroupTags",

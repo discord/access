@@ -1,3 +1,5 @@
+import json
+import logging
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, Protocol, cast
@@ -13,6 +15,7 @@ from sqlalchemy import event, func, or_, select
 
 from api.auth import permissions as AuthorizationHelpers
 from api.config import settings
+from api.exceptions import InvalidRequestError
 from api.extensions import Db, db
 from api.models import (
     AccessRequest,
@@ -28,8 +31,15 @@ from api.models import (
     Tag,
 )
 from api.models.app_group import app_owners_group_description
-from api.operations import CreateAccessRequest, ModifyGroupUsers, ModifyRoleGroups
+from api.operations import (
+    CreateAccessRequest,
+    ModifyGroupApp,
+    ModifyGroupsTimeLimit,
+    ModifyGroupUsers,
+    ModifyRoleGroups,
+)
 from api.routers.groups import _owner_group_plugin_config_changing
+from api.schemas import EventType
 from api.services import okta
 from tests.factories import (
     AppFactory,
@@ -612,6 +622,142 @@ async def test_put_app_group_rebind_replaces_app_tags(
     ).one()
     assert membership.ended_at is not None
     assert membership.ended_at <= datetime.now(UTC).replace(tzinfo=None) + timedelta(seconds=member_time_limit)
+
+
+def _audit_events(caplog: pytest.LogCaptureFixture, event_type: EventType) -> list[dict[str, Any]]:
+    """The audit log entries of one event type captured so far."""
+    entries = [json.loads(r.getMessage()) for r in caplog.records if r.name == "access.audit"]
+    return [entry for entry in entries if entry["event_type"] == event_type.value]
+
+
+async def test_put_app_group_rebind_is_audit_logged(
+    client: AsyncClient,
+    db: Db,
+    mocker: MockerFixture,
+    caplog: pytest.LogCaptureFixture,
+    app_group: AppGroup,
+    url_for: Any,
+) -> None:
+    """Moving an app group logs who moved it and both apps; an update that keeps the app logs no move."""
+    source_app = AppFactory.build()
+    target_app = AppFactory.build()
+    app_group.app_id = source_app.id
+    app_group.name = f"{AppGroup.prefix_for(source_app.name)}Thing"
+    db.session.add_all([source_app, target_app, app_group])
+    await db.session.commit()
+    actor_id = (
+        await db.session.scalars(select(OktaUser.id).where(OktaUser.email == settings.CURRENT_OKTA_USER_EMAIL))
+    ).one()
+
+    # Captured because the PUTs below commit and expire the shared session.
+    app_group_id = app_group.id
+    source_app_ref = {"id": source_app.id, "name": source_app.name}
+    target_app_ref = {"id": target_app.id, "name": target_app.name}
+
+    mocker.patch.object(okta, "update_group")
+    group_url = url_for("api-groups.group_by_id", group_id=app_group_id)
+    new_name = f"{AppGroup.prefix_for(target_app.name)}Thing"
+    rebind_data = {"type": "app_group", "name": new_name, "app_id": target_app.id}
+
+    with caplog.at_level(logging.INFO, logger="access.audit"):
+        rep = await client.put(group_url, json=rebind_data)
+        assert rep.status_code == 200, rep.text
+
+        [entry] = _audit_events(caplog, EventType.group_modify_app)
+        assert entry["current_user_id"] == actor_id
+        assert entry["current_user_email"] == settings.CURRENT_OKTA_USER_EMAIL
+        assert entry["group"]["id"] == app_group_id
+        assert entry["group"]["name"] == new_name
+        assert entry["group"]["app"] == target_app_ref
+        assert entry["old_app"] == source_app_ref
+
+        caplog.clear()
+        rep = await client.put(group_url, json={**rebind_data, "description": "Same app"})
+        assert rep.status_code == 200, rep.text
+        assert _audit_events(caplog, EventType.group_modify_app) == []
+
+
+async def test_put_app_group_rebind_rejects_name_without_target_app_prefix(
+    client: AsyncClient,
+    db: Db,
+    mocker: MockerFixture,
+    caplog: pytest.LogCaptureFixture,
+    app_group: AppGroup,
+    url_for: Any,
+) -> None:
+    """A move that renames the group must use the target app's prefix; otherwise nothing changes."""
+    source_app = AppFactory.build()
+    target_app = AppFactory.build()
+    app_group.app_id = source_app.id
+    app_group.name = f"{AppGroup.prefix_for(source_app.name)}Thing"
+    db.session.add_all([source_app, target_app, app_group])
+    await db.session.commit()
+    app_group_id, old_name, source_app_id = app_group.id, app_group.name, source_app.id
+    target_prefix = AppGroup.prefix_for(target_app.name)
+
+    update_group = mocker.patch.object(okta, "update_group")
+    with caplog.at_level(logging.INFO, logger="access.audit"):
+        rep = await client.put(
+            url_for("api-groups.group_by_id", group_id=app_group_id),
+            json={
+                "type": "app_group",
+                "name": f"{AppGroup.prefix_for(source_app.name)}Renamed",
+                "app_id": target_app.id,
+            },
+        )
+    assert rep.status_code == 400, rep.text
+    assert target_prefix in rep.json()["detail"]
+    update_group.assert_not_called()
+    assert _audit_events(caplog, EventType.group_modify_app) == []
+
+    db.session.expire_all()
+    group = await db.session.get(AppGroup, app_group_id)
+    assert (group.name, group.app_id) == (old_name, source_app_id)
+
+
+async def test_modify_group_app_moves_group_and_tags_together(
+    db: Db,
+    mocker: MockerFixture,
+    caplog: pytest.LogCaptureFixture,
+    app_group: AppGroup,
+) -> None:
+    """If applying the new app's tags fails, the group stays in its old app and no move is logged."""
+    source_app = AppFactory.build()
+    target_app = AppFactory.build()
+    tag = TagFactory.build(constraints={Tag.MEMBER_TIME_LIMIT_CONSTRAINT_KEY: 86400})
+    app_group.app_id = source_app.id
+    db.session.add_all([source_app, target_app, tag, app_group])
+    await db.session.commit()
+    db.session.add(AppTagMapFactory.build(app_id=target_app.id, tag_id=tag.id))
+    await db.session.commit()
+    app_group_id, source_app_id, target_app_id = app_group.id, source_app.id, target_app.id
+
+    mocker.patch.object(ModifyGroupsTimeLimit, "execute", side_effect=RuntimeError("boom"))
+    with caplog.at_level(logging.INFO, logger="access.audit"), pytest.raises(RuntimeError, match="boom"):
+        await ModifyGroupApp(group=app_group_id, app=target_app_id, current_user_id=None).execute()
+    await db.session.rollback()
+
+    assert (await db.session.get(AppGroup, app_group_id, populate_existing=True)).app_id == source_app_id
+    assert _audit_events(caplog, EventType.group_modify_app) == []
+
+
+async def test_modify_group_app_rejects_invalid_moves(db: Db, app_group: AppGroup) -> None:
+    """An app's owners group can't move, and no group can move to a deleted app."""
+    source_app = AppFactory.build()
+    target_app = AppFactory.build()
+    deleted_app = AppFactory.build(deleted_at=datetime.now(UTC))
+    app_group.app_id = source_app.id
+    owners_group = AppGroupFactory.build(
+        app_id=source_app.id, is_owner=True, name=AppGroup.owners_group_name_for(source_app.name)
+    )
+    db.session.add_all([source_app, target_app, deleted_app, app_group, owners_group])
+    await db.session.commit()
+
+    with pytest.raises(InvalidRequestError):
+        await ModifyGroupApp(group=owners_group, app=target_app, current_user_id=None).execute()
+    with pytest.raises(InvalidRequestError):
+        await ModifyGroupApp(group=app_group, app=deleted_app, current_user_id=None).execute()
+    assert (owners_group.app_id, app_group.app_id) == (source_app.id, source_app.id)
 
 
 async def test_put_group_members(
