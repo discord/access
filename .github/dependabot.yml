@@ -25,6 +25,9 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    # The cooldown has the same purpose as uv's.
+    cooldown:
+      default-days: 7
     ignore:
       - dependency-name: "@rollup/rollup-*"
       # The Sentry CLI is licensed under the source-available FSL from 2.58.3
