@@ -1,3 +1,6 @@
+import json
+
+import pytest
 from pytest_mock import MockerFixture
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -105,6 +108,28 @@ async def test_user_sync_updates_deleted_user(
     # Should only be called once each for the managed group
     assert delete_membership_spy.call_count == 1
     assert delete_ownership_spy.call_count == 1
+
+
+async def test_user_sync_audits_suspension_as_user_delete(
+    db: Db, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    # A user with no access still gets USER_DELETE when Okta suspends them, and
+    # keeps Okta's suspension time as their deletion time.
+    initial_users_in_okta = UserFactory.create_batch(1)
+    await seed_db(db, initial_users_in_okta)
+    initial_users_in_okta[0].status = "SUSPENDED"
+    initial_users_in_okta[0].status_changed = "2022-06-02 11:54:51.724560"
+
+    with caplog.at_level("INFO", logger="access.audit"):
+        new_db_users = await run_sync(db, mocker, initial_users_in_okta)
+        # A second sync finds the user already deleted and logs nothing more.
+        await run_sync(db, mocker, initial_users_in_okta)
+
+    suspended_id = initial_users_in_okta[0].id
+    events = [json.loads(r.getMessage()) for r in caplog.records if r.name == "access.audit"]
+    assert [e["event_type"] for e in events if e.get("user", {}).get("id") == suspended_id] == ["USER_DELETE"]
+    deleted_user = get_user_by_id(new_db_users, initial_users_in_okta[0].id)
+    assert deleted_user.deleted_at == initial_users_in_okta[0].status_changed
 
 
 async def test_user_sync_deletes_disappearing_user(
