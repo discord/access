@@ -33,10 +33,11 @@ updates:
       # there until the FSL is approved for use.
       - dependency-name: "@sentry/cli"
         versions: [">=2.58.3"]
-      # @sentry/vite-plugin 5.2+ requires an FSL release of the CLI (2.58.5 or
-      # later), which the pin above excludes.
+      # @sentry/vite-plugin 5.1+ requires an FSL release of the CLI (2.58.5 or
+      # later), which the pin above excludes. 5.0 accepts the pinned CLI but
+      # requires glob 13, whose open advisory is fixed only in glob 14.
       - dependency-name: "@sentry/vite-plugin"
-        versions: [">=5.2"]
+        versions: [">=5"]
       # TypeScript 7's npm package doesn't ship the compiler API that
       # @openapi-codegen reaches through tsutils, so `npm run codegen` hangs.
       # Stay below 7 until the codegen stops depending on that API.
