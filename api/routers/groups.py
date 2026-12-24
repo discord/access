@@ -41,6 +41,7 @@ from api.operations import (
     ModifyGroupType,
     ModifyGroupUsers,
 )
+from api.operations._app_tag_inheritance import app_tags_lost_on_move, inherit_app_tags
 from api.operations._deletion_requests import lock_active_target
 from api.operations._service_principals import require_role_owns_no_service_principal
 from api.operations.constraints import CheckForReason, CheckForSelfAdd
@@ -368,6 +369,9 @@ async def put_group(
     if body.tags_to_remove and len(body.tags_to_remove) > 0 and not await is_access_admin(db, current_user_id):
         raise HTTPException(403, "Current user is not an Access Admin and not allowed to remove tags from this group")
 
+    # The new app from which to inherit tags, when moving a group between apps.
+    rebound_app_id: str | None = None
+
     # Prevent rebinding an AppGroup to a different app without owning the
     # target app. Access admins can always rebind. Apply the rebind here when
     # the group type isn't also changing — type-change rebinds are wired into
@@ -393,11 +397,22 @@ async def put_group(
             raise HTTPException(
                 403, "Current user is not an app owner of the target app and not allowed to reassign this group"
             )
+        # Moving ends the tags the group inherits from its current app, and removing tags is
+        # reserved for Access admins, so a move that would drop one needs an admin too.
+        if await app_tags_lost_on_move(group.id, target_app.id) and not await _perms.is_access_admin(
+            db, current_user_id
+        ):
+            raise HTTPException(
+                403,
+                "Current user is not an Access admin and not allowed to move this group to an app without "
+                "all of the tags it inherits from its current app",
+            )
         if body.type == group.type:
             # target_app was fetched by `App.id == body.app_id`, so its id is
             # the same non-null value — assigning it keeps `app_id: Mapped[str]`
             # non-optional.
             group.app_id = target_app.id
+            rebound_app_id = target_app.id
 
     tags_to_add = body.tags_to_add or []
     tags_to_remove = body.tags_to_remove or []
@@ -543,6 +558,11 @@ async def put_group(
         config_changed = plugin_op.config_changed
     else:
         await db.commit()  # nosemgrep: router-direct-db-write
+
+    # The move to the new app is already committed. If reconciling the tags fails, the group
+    # keeps its old app's tags until `access fix-app-group-tags` runs.
+    if rebound_app_id is not None:
+        await inherit_app_tags(group.id, rebound_app_id)
 
     # Fire exactly one app group lifecycle hook for the whole PUT, after every field is applied so
     # the plugin observes the final state. The per-operation fires of ModifyGroupDetails,
