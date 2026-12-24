@@ -630,6 +630,37 @@ def _audit_events(caplog: pytest.LogCaptureFixture, event_type: EventType) -> li
     return [entry for entry in entries if entry["event_type"] == event_type.value]
 
 
+async def test_put_group_rename_audit_log_names_the_actor(
+    client: AsyncClient,
+    db: Db,
+    mocker: MockerFixture,
+    caplog: pytest.LogCaptureFixture,
+    okta_group: OktaGroup,
+    url_for: Any,
+) -> None:
+    """Renaming a group logs who renamed it and its previous name."""
+    db.session.add(okta_group)
+    await db.session.commit()
+    old_name = okta_group.name
+    actor_id = (
+        await db.session.scalars(select(OktaUser.id).where(OktaUser.email == settings.CURRENT_OKTA_USER_EMAIL))
+    ).one()
+
+    mocker.patch.object(okta, "update_group")
+    with caplog.at_level(logging.INFO, logger="access.audit"):
+        rep = await client.put(
+            url_for("api-groups.group_by_id", group_id=okta_group.id),
+            json={"type": "okta_group", "name": "Renamed-Group"},
+        )
+    assert rep.status_code == 200, rep.text
+
+    [entry] = _audit_events(caplog, EventType.group_modify_name)
+    assert entry["current_user_id"] == actor_id
+    assert entry["current_user_email"] == settings.CURRENT_OKTA_USER_EMAIL
+    assert entry["group"]["name"] == "Renamed-Group"
+    assert entry["old_group_name"] == old_name
+
+
 async def test_put_app_group_rebind_is_audit_logged(
     client: AsyncClient,
     db: Db,

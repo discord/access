@@ -502,6 +502,7 @@ async def put_group(
             group=group,
             name=body.name if "name" in fields_set else None,
             description=description,
+            current_user_id=current_user_id,
             # A type conversion legitimately renames away from the App- prefix;
             # the final-state name rules are enforced above and by ModifyGroupType.
             validate_app_group_prefix=body.type == group.type,
