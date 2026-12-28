@@ -1,7 +1,7 @@
 import logging
 from typing import cast
 
-from sqlalchemy import Table, delete, func, insert, or_, select, update
+from sqlalchemy import Table, delete, func, insert, nullsfirst, or_, select, update
 from sqlalchemy.orm import joinedload, selectin_polymorphic
 
 from api.context import get_request_context
@@ -186,7 +186,7 @@ class ModifyGroupType:
             # Create new child table row
             if type(self.group_changes) is RoleGroup:
                 # Convert any group memberships and ownerships via a role to direct group memberships and ownerships
-                active_group_users_from_role = (
+                active_group_users = (
                     await db.session.scalars(
                         select(OktaUserGroupMember)
                         .where(
@@ -195,13 +195,23 @@ class ModifyGroupType:
                                 OktaUserGroupMember.ended_at > func.now(),
                             )
                         )
-                        .where(OktaUserGroupMember.role_group_map_id.is_not(None))
                         .where(OktaUserGroupMember.group_id == group_id)
+                        .order_by(
+                            nullsfirst(OktaUserGroupMember.ended_at.desc()),
+                            nullsfirst(OktaUserGroupMember.role_group_map_id.asc()),
+                        )
                     )
                 ).all()
+                # A user can hold a direct grant and grants via several roles. Adding a direct grant
+                # replaces the existing one, so keep only each user's longest grant.
+                longest_grants: dict[tuple[str, bool], OktaUserGroupMember] = {}
+                for group_user in active_group_users:
+                    longest_grants.setdefault((group_user.user_id, group_user.is_owner), group_user)
                 # Add all group memberships and ownerships via a role grant as direct memberships and ownerships
                 # Do this in a loop so we can preserve the ended_at value
-                for group_user in active_group_users_from_role:
+                for group_user in longest_grants.values():
+                    if group_user.role_group_map_id is None:
+                        continue
                     if group_user.is_owner:
                         await ModifyGroupUsers(
                             group=group_id,

@@ -28,7 +28,7 @@ from api.models import (
     Tag,
 )
 from api.models.app_group import app_owners_group_description
-from api.operations import CreateAccessRequest, ModifyGroupUsers, ModifyRoleGroups
+from api.operations import CreateAccessRequest, ModifyGroupType, ModifyGroupUsers, ModifyRoleGroups
 from api.routers.groups import _owner_group_plugin_config_changing
 from api.services import okta
 from tests.factories import (
@@ -2439,3 +2439,69 @@ def test_owner_group_plugin_config_changing(
     """
     group = cast(AppGroup, SimpleNamespace(plugin_data=_STORED_PLUGIN_DATA if stored is None else stored))
     assert _owner_group_plugin_config_changing(group, patch) is expected, case
+
+
+@pytest.mark.parametrize("is_owner", [False, True])
+@pytest.mark.parametrize(
+    "direct_days, role_days, expected_days",
+    [
+        (None, [1], None),
+        (30, [1], 30),
+        (1, [30], 30),
+        ("no direct grant", [1, 30], 30),
+        ("no direct grant", [30, 1], 30),
+        ("no direct grant", [None, 1], None),
+    ],
+)
+async def test_convert_group_to_role_keeps_longest_grant(
+    db: Db,
+    mocker: MockerFixture,
+    is_owner: bool,
+    direct_days: int | str | None,
+    role_days: list[int | None],
+    expected_days: int | None,
+) -> None:
+    for method in ("add_user_to_group", "remove_user_from_group", "add_owner_to_group", "remove_owner_from_group"):
+        mocker.patch.object(okta, method)
+
+    def end(days: int | str | None) -> datetime | None:
+        return None if days is None else datetime.now(UTC) + timedelta(days=int(days))
+
+    user = await OktaUserFactory.create_async()
+    group = await OktaGroupFactory.create_async()
+    group_id, user_id = group.id, user.id
+
+    if direct_days != "no direct grant":
+        await ModifyGroupUsers(
+            group=group_id,
+            users_added_ended_at=end(direct_days),
+            **{"owners_to_add" if is_owner else "members_to_add": [user_id]},
+        ).execute()
+    for days in role_days:
+        role = await RoleGroupFactory.create_async()
+        await ModifyGroupUsers(group=role.id, members_to_add=[user_id]).execute()
+        await ModifyRoleGroups(
+            role_group=role.id,
+            groups_added_ended_at=end(days),
+            **{"owner_groups_to_add" if is_owner else "groups_to_add": [group_id]},
+        ).execute()
+
+    await ModifyGroupType(
+        group=group_id, group_changes=RoleGroup(name="Role-Converted", description=""), current_user_id=None
+    ).execute()
+
+    grants = (
+        await db.session.scalars(
+            select(OktaUserGroupMember)
+            .where(OktaUserGroupMember.group_id == group_id)
+            .where(OktaUserGroupMember.user_id == user_id)
+            .where(or_(OktaUserGroupMember.ended_at.is_(None), OktaUserGroupMember.ended_at > func.now()))
+        )
+    ).all()
+    assert [(g.is_owner, g.role_group_map_id) for g in grants] == [(is_owner, None)]
+    ended_at = grants[0].ended_at
+    if expected_days is None:
+        assert ended_at is None
+    else:
+        assert ended_at is not None
+        assert (ended_at.replace(tzinfo=UTC) - datetime.now(UTC)).days in (expected_days - 1, expected_days)
