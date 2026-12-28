@@ -177,6 +177,59 @@ async def test_individual_expiring_direct_with_role_week(
     assert expiring_access_notification_spy.call_count == 0
 
 
+# A role that no longer grants the access doesn't suppress the notification for the direct membership
+async def test_individual_expiring_direct_with_ended_role(
+    db: Db, mocker: MockerFixture, user: OktaUser, okta_group: OktaGroup, role_group: RoleGroup
+) -> None:
+    db.session.add_all([okta_group, role_group, user])
+    await db.session.commit()
+
+    await ModifyGroupUsers(group=role_group, members_to_add=[user.id], sync_to_okta=False).execute()
+    await ModifyRoleGroups(role_group=role_group, groups_to_add=[okta_group.id], sync_to_okta=False).execute()
+    await ModifyRoleGroups(role_group=role_group, groups_to_remove=[okta_group.id], sync_to_okta=False).execute()
+    await ModifyGroupUsers(
+        group=okta_group,
+        users_added_ended_at=datetime.now() + timedelta(days=1),
+        members_to_add=[user.id],
+        sync_to_okta=False,
+    ).execute()
+
+    hook = get_notification_hook()
+    expiring_access_notification_spy = mocker.patch.object(hook, "access_expiring_user")
+
+    await expiring_access_notifications_user()
+
+    assert expiring_access_notification_spy.call_count == 1
+    _, kwargs = expiring_access_notification_spy.call_args
+    assert [m.group_id for m in kwargs["okta_user_group_members"]] == [okta_group.id]
+
+
+# A role that grants membership doesn't suppress the notification for an expiring direct ownership
+async def test_individual_expiring_direct_ownership_with_member_role(
+    db: Db, mocker: MockerFixture, user: OktaUser, okta_group: OktaGroup, role_group: RoleGroup
+) -> None:
+    db.session.add_all([okta_group, role_group, user])
+    await db.session.commit()
+
+    await ModifyGroupUsers(group=role_group, members_to_add=[user.id], sync_to_okta=False).execute()
+    await ModifyRoleGroups(role_group=role_group, groups_to_add=[okta_group.id], sync_to_okta=False).execute()
+    await ModifyGroupUsers(
+        group=okta_group,
+        users_added_ended_at=datetime.now() + timedelta(days=1),
+        owners_to_add=[user.id],
+        sync_to_okta=False,
+    ).execute()
+
+    hook = get_notification_hook()
+    expiring_access_notification_spy = mocker.patch.object(hook, "access_expiring_user")
+
+    await expiring_access_notifications_user()
+
+    assert expiring_access_notification_spy.call_count == 1
+    _, kwargs = expiring_access_notification_spy.call_args
+    assert [(m.group_id, m.is_owner) for m in kwargs["okta_user_group_members"]] == [(okta_group.id, True)]
+
+
 # Test with one owner who owns two groups, each group has a member whose access expires this week
 async def test_owner_expiring_access_notifications(db: Db, mocker: MockerFixture) -> None:
     group1 = await OktaGroupFactory.create_async()

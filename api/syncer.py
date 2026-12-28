@@ -755,15 +755,16 @@ async def expiring_access_notifications_user() -> None:
             .join(OktaUserGroupMember.active_user)
             .join(OktaUserGroupMember.active_group)
             .where(OktaUserGroupMember.role_group_map_id.is_not(None))
+            .where(or_(OktaUserGroupMember.ended_at.is_(None), OktaUserGroupMember.ended_at > func.now()))
         )
     ).all()
 
-    user_id_group_id_roles = {(member.user_id, member.group_id) for member in db_memberships_roles}
+    role_granted_access = {(member.user_id, member.group_id, member.is_owner) for member in db_memberships_roles}
 
     db_memberships_expiring_tomorrow = [
         member
         for member in db_memberships_expiring_tomorrow
-        if (member.user_id, member.group_id) not in user_id_group_id_roles
+        if (member.user_id, member.group_id, member.is_owner) not in role_granted_access
     ]
 
     grouped_tomorrow: dict[OktaUser, list[OktaUserGroupMember]] = {}
@@ -794,7 +795,7 @@ async def expiring_access_notifications_user() -> None:
     db_memberships_expiring_next_week = [
         member
         for member in db_memberships_expiring_next_week
-        if (member.user_id, member.group_id) not in user_id_group_id_roles
+        if (member.user_id, member.group_id, member.is_owner) not in role_granted_access
     ]
 
     grouped_next_week: dict[OktaUser, list[OktaUserGroupMember]] = {}
