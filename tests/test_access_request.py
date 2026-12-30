@@ -25,6 +25,7 @@ from api.operations import (
     ApproveAccessRequest,
     CreateAccessRequest,
     DeleteGroup,
+    DeleteUser,
     ModifyGroupUsers,
     ModifyRoleGroups,
     RejectAccessRequest,
@@ -545,6 +546,40 @@ async def test_get_all_access_request(
     results = rep.json()
     for access_request in access_requests:
         assert any(u["id"] == access_request.id for u in results["items"])
+
+
+async def test_get_access_requests_of_deleted_requester(
+    client: AsyncClient, db: Db, okta_group: OktaGroup, user: OktaUser, url_for: Any
+) -> None:
+    """Requests stay visible in the list and by id after their requester is
+    deleted. Only `active_requester` is empty for them."""
+    db.session.add_all([user, okta_group])
+    await db.session.commit()
+    access_request = await AccessRequestFactory.create_async(
+        requester_user_id=user.id, requested_group_id=okta_group.id
+    )
+    await DeleteUser(user=user, sync_to_okta=False).execute()
+
+    rep = await client.get(url_for("api-access-requests.access_requests"))
+    assert rep.status_code == 200, rep.text
+    results = rep.json()
+    assert results["total"] == 1
+    assert [r["id"] for r in results["items"]] == [access_request.id]
+
+    rep = await client.get(url_for("api-access-requests.access_request_by_id", access_request_id=access_request.id))
+    assert rep.status_code == 200, rep.text
+
+    for result in (results["items"][0], rep.json()):
+        assert result["requester"]["id"] == user.id
+        assert result["requester"]["deleted_at"] is not None
+        assert result["active_requester"] is None
+
+    # Deleting the requester closed the request.
+    rep = await client.put(
+        url_for("api-access-requests.access_request_by_id_put", access_request_id=access_request.id),
+        json=ResolveAccessRequestBodyFactory.json(approved=True, reason="test"),
+    )
+    assert rep.status_code == 409, rep.text
 
 
 async def test_create_access_request_notification(
