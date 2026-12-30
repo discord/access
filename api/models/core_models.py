@@ -880,12 +880,11 @@ class AccessRequest(Base):
         lazy="raise_on_sql",
     )
 
-    active_requester: Mapped[OktaUser] = relationship(
+    active_requester: Mapped[OktaUser | None] = relationship(
         "OktaUser",
         primaryjoin="and_(OktaUser.id == AccessRequest.requester_user_id, OktaUser.deleted_at.is_(None))",
         viewonly=True,
         lazy="raise_on_sql",
-        innerjoin=True,
     )
 
     requested_group: Mapped[OktaGroup] = relationship(

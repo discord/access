@@ -45,7 +45,7 @@ from api.mcp.auth import (
     set_mcp_identity,
 )
 from api.models import App, AppGroup, OktaGroup, OktaUser, RoleGroup
-from api.operations import ModifyGroupUsers, ModifyRoleGroups
+from api.operations import DeleteUser, ModifyGroupUsers, ModifyRoleGroups
 from tests.factories import OktaGroupFactory, RoleGroupFactory
 
 
@@ -1562,6 +1562,28 @@ async def test_list_request_tools_validate_status_and_page(with_mcp_enabled: Non
     payload = await _call_as(user_id, _READ_ONLY, tool_name, status="OPEN")
     assert payload == {"error": "status must be one of PENDING/APPROVED/REJECTED"}
     assert await _call_as(user_id, _READ_ONLY, tool_name, page=-1) == {"error": "page must be >= 0"}
+
+
+async def test_access_request_tools_return_requests_of_deleted_requester(with_mcp_enabled: None, db: Db) -> None:
+    from tests.factories import AccessRequestFactory, OktaUserFactory
+
+    user_id = (await OktaUserFactory.create_async()).id
+    requester_id = (await OktaUserFactory.create_async()).id
+    group_id = (await OktaGroupFactory.create_async()).id
+    access_request = await AccessRequestFactory.create_async(
+        requester_user_id=requester_id, requested_group_id=group_id
+    )
+    access_request_id = access_request.id
+    await DeleteUser(user=requester_id, sync_to_okta=False).execute()
+
+    payload = await _call_as(user_id, _READ_ONLY, "list_access_requests")
+    assert payload["total"] == 1
+    assert [r["id"] for r in payload["results"]] == [access_request_id]
+
+    detail = await _call_as(user_id, _READ_ONLY, "get_access_request", access_request_id=access_request_id)
+    for result in (payload["results"][0], detail):
+        assert result["requester"]["id"] == requester_id
+        assert result["active_requester"] is None
 
 
 async def test_create_group_request_names_owners_members_and_plugin_data(with_mcp_enabled: None, db: Db) -> None:
